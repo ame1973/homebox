@@ -4,6 +4,8 @@
 
 ### Changed
 
+- Expose protected AI review source pages and tighten their complete nullable wire contract without publishing unreviewed OCR to search.
+
 - Read actual AI review candidates through completed-session live pages, while keeping raw unreviewed text out of offline and search projections.
 
 - Backfill one reviewed Item projection from actual source with retained-revision guards and indexed history lookups, without enabling public synchronization.

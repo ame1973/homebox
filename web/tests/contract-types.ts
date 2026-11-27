@@ -1357,3 +1357,18 @@ const invalidMediaCover = mediaForms.mediaLinkCreateBody({ is_cover: 'yes', sort
 // @ts-expect-error An existing edit retains the whole independent link baseline.
 const unprovenMediaForm = mediaForms.mediaLinkPatch(existingMediaValues, { id: 'link', revision: 1 })
 void [newMediaBody, reviewedMediaPatch, retainedMediaValues, roundedMediaPosition, invalidMediaCover, unprovenMediaForm]
+
+// AI review reads include explicit nullable source fields and a terminal cursor.
+const aiReview = { id: 'review', revision: 1, item_id: 'item', field_key: 'keyword', raw_value: 'candidate',
+  corrected_value: null, state: 'needs_review', media_id: null, source_job_id: null, effective_value: null,
+  confidence: null, model_id: null, reviewed_at: null } satisfies components['schemas']['AIReview']
+const aiReviewPage = { data: [aiReview], next_cursor: null } satisfies components['schemas']['AIReviewList']
+// @ts-expect-error A private review source is incomplete without its raw candidate.
+const aiReviewWithoutRaw: components['schemas']['AIReview'] = { id: 'review', revision: 1, item_id: 'item' }
+// @ts-expect-error Effective values are text or explicitly null, never omitted or boolean.
+const aiReviewInvalidEffective: components['schemas']['AIReview'] = { ...aiReview, effective_value: true }
+// @ts-expect-error Every live review page explicitly continues or terminates.
+const aiReviewWithoutCursor: components['schemas']['AIReviewList'] = { data: [] }
+// @ts-expect-error The review state has a finite protocol vocabulary.
+const aiReviewInvalidState: components['schemas']['AIReview'] = { ...aiReview, state: 'published' }
+void [aiReviewPage, aiReviewWithoutRaw, aiReviewInvalidEffective, aiReviewWithoutCursor, aiReviewInvalidState]

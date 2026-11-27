@@ -2,10 +2,13 @@
 
 HomeBox separates machine-produced candidate text from published text. The
 current Go Store includes a completed-session, read-only `Reviews.Page` service
-for retained `ai_review_entries`; it is not yet connected to an HTTP handler or
-browser screen. The optional worker, candidate producer, review mutation,
-rebuild scheduling, model inventory, and complete legacy backfill remain
-unfinished.
+for retained `ai_review_entries`. Protected, bodyless `GET /api/v1/ai/reviews`
+exposes those live pages with `Cache-Control: no-store` and no list ETag. The
+request accepts one each of `state`, `item_id`, `limit` and `cursor`; unknown,
+duplicate, malformed or over-16-KiB query strings are rejected. The session is
+checked again after body reading inside the Store transaction. A browser review
+screen, optional worker, candidate producer, review mutation, rebuild scheduling,
+model inventory, and complete legacy backfill remain unfinished.
 
 ## Source and privacy
 
@@ -46,5 +49,8 @@ administrator may continue while the scope is valid.
 
 These live pages can change between requests. They do not certify complete
 review coverage or enable synchronization. ID, source-field and page-size limits
-do not bound SQLite's internal work, related source lookups or total encoded
-response size; target NAS performance has not been measured.
+do not bound SQLite's internal work or related source lookups, and do not impose
+an explicit JSON response-byte budget; target NAS performance has not been measured. Generated
+TypeScript requires all response properties and the nullable continuation, but
+the generator does not encode the schema's state-dependent conditions; clients
+must also validate those conditions at runtime.

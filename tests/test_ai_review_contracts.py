@@ -1,0 +1,86 @@
+"""AI review source contracts describe private data, not provenance or review writes."""
+import json
+import os
+import subprocess
+import unittest
+
+from jsonschema.exceptions import ValidationError
+
+from tests.test_contracts import API, ROOT, validator
+
+
+PENDING = {
+    "id": "review-1", "revision": 7, "item_id": "item-1", "field_key": "keyword",
+    "raw_value": "Pending machine text", "corrected_value": None, "state": "needs_review",
+    "media_id": None, "source_job_id": None, "effective_value": None, "confidence": 0.75,
+    "model_id": "model-1", "reviewed_at": None,
+}
+REVIEWED_AT = "2026-11-27T00:00:00Z"
+
+
+class AIReviewContractTests(unittest.TestCase):
+    def reject(self, name, *values):
+        for index, value in enumerate(values):
+            with self.subTest(schema=name, case=index), self.assertRaises(ValidationError):
+                validator(name).validate(value)
+
+    def test_source_resources_are_complete_bounded_and_distinguish_pending_from_effective(self):
+        validator("AIReview").validate(PENDING)
+        validator("AIReview").validate({**PENDING, "id": "😀" * 128, "revision": 9007199254740991,
+                                         "raw_value": "😀" * 10000, "confidence": None, "model_id": None})
+        for field in PENDING:
+            self.reject("AIReview", {key: value for key, value in PENDING.items() if key != field})
+        for patch in [{"id": ""}, {"id": "😀" * 129}, {"item_id": ""}, {"field_key": "x" * 101},
+                      {"raw_value": "😀" * 10001}, {"corrected_value": "x" * 10001},
+                      {"revision": 0}, {"revision": 9007199254740992}, {"confidence": -0.01},
+                      {"confidence": 1.01}, {"model_id": ""}, {"source_job_id": "x" * 129},
+                      {"reviewed_at": "not-a-date"}, {"state": "unknown"}, {"extra": True}]:
+            self.reject("AIReview", {**PENDING, **patch})
+        for state in ["needs_review", "rejected"]:
+            value = {**PENDING, "state": state, "reviewed_at": None if state == "needs_review" else REVIEWED_AT}
+            validator("AIReview").validate(value)
+            self.reject("AIReview", {**value, "effective_value": "not reviewed"})
+        for state in ["accepted", "corrected"]:
+            value = {**PENDING, "state": state, "reviewed_at": REVIEWED_AT, "effective_value": ""}
+            if state == "corrected":
+                value["corrected_value"] = ""
+            validator("AIReview").validate(value)
+            self.reject("AIReview", {**value, "effective_value": None}, {**value, "reviewed_at": None})
+        self.reject("AIReview", {**PENDING, "state": "corrected", "reviewed_at": REVIEWED_AT, "effective_value": "corrected"})
+
+    def test_real_http_fixture_responses_match_the_review_schema(self):
+        result = subprocess.run(
+            ["go", "-C", "server", "test", "./internal/httpapi", "-run",
+             "^TestReviewHTTPPagesExposeAuthorizedSourceAndScopedContinuations$", "-count=1", "-v"],
+            cwd=ROOT, env={**os.environ, "CGO_ENABLED": "0"}, capture_output=True,
+            text=True, check=True, timeout=300,
+        )
+        marker = "REVIEW_HTTP_CONTRACT "
+        pages = [json.loads(line.split(marker, 1)[1]) for line in result.stdout.splitlines() if marker in line]
+        self.assertEqual(3, len(pages))
+        for page in pages:
+            validator("AIReviewList").validate(page)
+        self.assertEqual(["needs_review", "corrected", "rejected"], [page["data"][0]["state"] for page in pages])
+
+    def test_live_list_has_required_continuation_and_protected_bodyless_filters(self):
+        validator("AIReviewList").validate({"data": [], "next_cursor": None})
+        validator("AIReviewList").validate({"data": [PENDING] * 100, "next_cursor": "x" * 2048})
+        self.reject("AIReviewList", {"data": []}, {"data": [], "next_cursor": ""},
+                    {"data": [], "next_cursor": "x" * 2049}, {"data": [PENDING] * 101, "next_cursor": None},
+                    {"data": [], "next_cursor": None, "revision": 1})
+        operation = API["paths"]["/ai/reviews"]["get"]
+        parameters = {entry["name"]: entry for entry in operation["parameters"]}
+        self.assertEqual({"state", "item_id", "limit", "cursor"}, set(parameters))
+        self.assertEqual(50, parameters["limit"]["schema"]["default"])
+        self.assertEqual(100, parameters["limit"]["schema"]["maximum"])
+        self.assertEqual(2048, parameters["cursor"]["schema"]["maxLength"])
+        self.assertEqual(0, operation["x-max-body-bytes"])
+        self.assertEqual(16384, operation["x-max-query-bytes"])
+        self.assertNotIn("ETag", operation["responses"]["200"]["headers"])
+        self.assertEqual("no-store", operation["responses"]["200"]["headers"]["Cache-Control"]["schema"]["const"])
+        self.assertNotIn("requestBody", operation)
+        self.assertIn("503", operation["responses"])
+
+
+if __name__ == "__main__":
+    unittest.main()

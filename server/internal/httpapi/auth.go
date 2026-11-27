@@ -24,6 +24,7 @@ type authAPI struct {
 	purchases    *store.Purchases
 	assetFinance *store.Assets
 	media        *store.MediaLibrary
+	reviews      *store.Reviews
 	mediaFiles   *store.MediaFiles
 	origin       originPolicy
 	limiter      *requestLimiter
@@ -59,7 +60,7 @@ func (a *authAPI) serve(w http.ResponseWriter, r *http.Request, requestID string
 		return
 	}
 	if method == "" {
-		if a.serveVersion(w, r, requestID) || a.serveStorage(w, r, requestID) || a.serveConnectivity(w, r, requestID) || a.serveSyncStatus(w, r, requestID) || a.serveMediaRecoveryStatus(w, r, requestID) || a.serveLocations(w, r, requestID) || a.serveTaxonomy(w, r, requestID) || a.serveAssets(w, r, requestID) || a.serveHoldings(w, r, requestID) || a.servePurchases(w, r, requestID) || a.serveMediaReads(w, r, requestID) || a.serveBarcodeSearch(w, r, requestID) || a.serveCatalogLinks(w, r, requestID) || a.serveCatalog(w, r, requestID) {
+		if a.serveVersion(w, r, requestID) || a.serveStorage(w, r, requestID) || a.serveConnectivity(w, r, requestID) || a.serveSyncStatus(w, r, requestID) || a.serveMediaRecoveryStatus(w, r, requestID) || a.serveLocations(w, r, requestID) || a.serveTaxonomy(w, r, requestID) || a.serveAssets(w, r, requestID) || a.serveHoldings(w, r, requestID) || a.servePurchases(w, r, requestID) || a.serveMediaReads(w, r, requestID) || a.serveReviewReads(w, r, requestID) || a.serveBarcodeSearch(w, r, requestID) || a.serveCatalogLinks(w, r, requestID) || a.serveCatalog(w, r, requestID) {
 			return
 		}
 		// Worker credentials are a separate boundary, never an administrator session.

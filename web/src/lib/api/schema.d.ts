@@ -131,7 +131,7 @@ export interface paths {
         };
         /**
          * AI reviews
-         * @description Lists use stable ID ordering, or (occurred_at,id) for events, with opaque scoped cursors.
+         * @description Live, completed-session review-source pages can include private raw candidate text. They do not approve text or add it to search or offline projections. State and Item filters, principal, epoch and limit bind the 15-minute signed continuation. Source, lookahead and session are checked transactionally; a corrupt source withholds the entire page. Job and model metadata are retained claims rather than provenance or verified image bytes.
          */
         readonly get: operations["get_ai_reviews"];
         readonly put?: never;
@@ -2457,24 +2457,25 @@ export interface components {
             readonly models: readonly components["schemas"]["ModelManifest"][];
         };
         readonly AIReview: {
-            readonly confidence?: number | null;
-            readonly corrected_value?: string | null;
-            readonly effective_value?: string | null;
-            readonly field_key?: string;
+            readonly confidence: number | null;
+            readonly corrected_value: string | null;
+            readonly effective_value: string | null;
+            readonly field_key: string;
             readonly id: string;
             readonly item_id: string;
-            readonly media_id?: string | null;
-            readonly model_id?: string | null;
-            readonly raw_value?: string;
-            readonly reviewed_at?: string | null;
+            readonly media_id: string | null;
+            readonly model_id: string | null;
+            /** @description Private candidate text; not published merely by reading it. */
+            readonly raw_value: string;
+            readonly reviewed_at: string | null;
             readonly revision: number;
-            readonly source_job_id?: string | null;
+            readonly source_job_id: string | null;
             /** @enum {unknown} */
-            readonly state?: "needs_review" | "accepted" | "corrected" | "rejected";
-        };
+            readonly state: "needs_review" | "accepted" | "corrected" | "rejected";
+        } & (unknown & unknown & unknown & unknown);
         readonly AIReviewList: {
             readonly data: readonly components["schemas"]["AIReview"][];
-            readonly next_cursor?: string | null;
+            readonly next_cursor: string | null;
         };
         /** @description Independent exact-text alias. Owner identity is immutable; equality preserves whitespace, case and Unicode normalization. */
         readonly Alias: {
@@ -4769,8 +4770,6 @@ export interface operations {
                 headers: {
                     /** @description Protected API data is never cached by the service worker. */
                     readonly "Cache-Control"?: "no-store";
-                    /** @description Quoted resource revision when a versioned resource is returned. */
-                    readonly ETag?: string;
                     readonly [name: string]: unknown;
                 };
                 content: {
