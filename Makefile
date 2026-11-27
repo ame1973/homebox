@@ -11,12 +11,21 @@ test: test-contracts test-go test-web
 test-contracts:
 	uv run --frozen python -m unittest discover -s tests -v
 
-# Keep separate package processes from competing for memory-heavy KDF work.
+# Keep package processes separate and partition Store cases without disabling
+# in-package parallelism; run the large fixture in its own bounded race phase.
 test-go:
-	go -C server test -race -p=1 -count=1 -timeout=20m ./...
+	@set -eu; all="$$(go -C server list ./...)"; printf '%s\n' "$$all" | grep -qx 'homebox/internal/store'; packages="$$(printf '%s\n' "$$all" | grep -vx 'homebox/internal/store')"; test -n "$$packages"; go -C server test -race -p=1 -count=1 -timeout=20m $$packages
+	HOMEBOX_SYNC_SCALE_DEFER=1 go -C server test -race -p=1 -count=1 -timeout=20m -run '^TestA' ./internal/store
+	HOMEBOX_SYNC_SCALE_DEFER=1 go -C server test -race -p=1 -count=1 -timeout=20m -run '^Test[B-F]' ./internal/store
+	HOMEBOX_SYNC_SCALE_DEFER=1 go -C server test -race -p=1 -count=1 -timeout=20m -run '^Test[G-L]' ./internal/store
+	HOMEBOX_SYNC_SCALE_DEFER=1 go -C server test -race -p=1 -count=1 -timeout=20m -run '^TestM' ./internal/store
+	HOMEBOX_SYNC_SCALE_DEFER=1 go -C server test -race -p=1 -count=1 -timeout=20m -run '^Test[N-R]' ./internal/store
+	HOMEBOX_SYNC_SCALE_DEFER=1 go -C server test -race -p=1 -count=1 -timeout=20m -run '^TestS' ./internal/store
+	HOMEBOX_SYNC_SCALE_DEFER=1 go -C server test -race -p=1 -count=1 -timeout=20m -run '^(Test[^A-S]|Test$$|Example|Fuzz)' ./internal/store
+	HOMEBOX_SYNC_SCALE_DEFER=0 go -C server test -race -p=1 -count=1 -timeout=20m -run '^TestCreateSyncSnapshotScaleFiveThousandItemsFifteenThousandMedia$$' ./internal/store
 
 test-go-pure:
-	CGO_ENABLED=0 go -C server test -count=1 ./...
+	HOMEBOX_SYNC_SCALE_DEFER=0 CGO_ENABLED=0 go -C server test -count=1 -timeout=20m ./...
 
 test-web:
 	npm --prefix web test

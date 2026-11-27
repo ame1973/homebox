@@ -26,14 +26,57 @@ class CIConfigurationTests(unittest.TestCase):
 
     def test_backend_checks_keep_the_full_fresh_race_suite_with_a_bounded_runtime(self):
         makefile = (ROOT / "Makefile").read_text()
-        race_target = re.search(r"(?m)^test-go:\n\t([^\n]+)$", makefile)
+        race_target = re.search(r"(?m)^test-go:\n((?:\t[^\n]+\n)+)", makefile)
         self.assertIsNotNone(race_target)
-        self.assertEqual(
-            "go -C server test -race -p=1 -count=1 -timeout=20m ./...",
-            race_target.group(1),
+        store_patterns = [
+            "^TestA", "^Test[B-F]", "^Test[G-L]", "^TestM", "^Test[N-R]", "^TestS",
+            "^(Test[^A-S]|Test$|Example|Fuzz)",
+        ]
+        other_packages = (
+            '@set -eu; all="$$(go -C server list ./...)"; '
+            "printf '%s\\n' \"$$all\" | grep -qx 'homebox/internal/store'; "
+            "packages=\"$$(printf '%s\\n' \"$$all\" | grep -vx 'homebox/internal/store')\"; "
+            'test -n "$$packages"; go -C server test -race -p=1 -count=1 -timeout=20m $$packages'
         )
+        store_prefix = "HOMEBOX_SYNC_SCALE_DEFER=1 go -C server test -race -p=1 -count=1 -timeout=20m "
+        store_commands = [
+            store_prefix + "-run '" + pattern.replace("$", "$$") + "' ./internal/store"
+            for pattern in store_patterns
+        ]
+        scale_name = "TestCreateSyncSnapshotScaleFiveThousandItemsFifteenThousandMedia"
+        scale_command = (
+            "HOMEBOX_SYNC_SCALE_DEFER=0 go -C server test -race -p=1 -count=1 -timeout=20m "
+            f"-run '^{scale_name}$$' ./internal/store"
+        )
+        self.assertEqual(
+            [other_packages, *store_commands, scale_command],
+            [line.removeprefix("\t") for line in race_target.group(1).splitlines()],
+        )
+        store_tests = list((ROOT / "server/internal/store").glob("*_test.go"))
+        names = set()
+        for path in store_tests:
+            source = path.read_text()
+            names.update(re.findall(r"(?m)^func ((?:Test|Fuzz|Example)[A-Za-z0-9_]*)\(", source))
+            if path.name != "sync_snapshot_scale_test.go":
+                self.assertNotIn("HOMEBOX_SYNC_SCALE_DEFER", source)
+        names.discard("TestMain")
+        self.assertGreater(len(names), 0)
+        self.assertIn(scale_name, names)
+        for name in names:
+            self.assertEqual(1, sum(bool(re.search(pattern, name)) for pattern in store_patterns), name)
+        scale_test = (ROOT / "server/internal/store/sync_snapshot_scale_test.go").read_text()
+        self.assertIn('os.Getenv("HOMEBOX_SYNC_SCALE_DEFER") == "1"', scale_test)
+        self.assertIn('t.Skip("the make race target runs this case in its dedicated scale phase")', scale_test)
+        workflow = yaml.safe_load((ROOT / ".github/workflows/ci.yml").read_text())
+        self.assertEqual(180, workflow["jobs"]["backend"]["timeout-minutes"])
+        self.assertEqual(20, workflow["jobs"]["frontend"]["timeout-minutes"])
         self.assertIn("check-backend: test-contracts test-go", makefile)
-        self.assertIn("CGO_ENABLED=0 go -C server test -count=1 ./...", makefile)
+        pure_target = re.search(r"(?m)^test-go-pure:\n\t([^\n]+)$", makefile)
+        self.assertIsNotNone(pure_target)
+        self.assertEqual(
+            "HOMEBOX_SYNC_SCALE_DEFER=0 CGO_ENABLED=0 go -C server test -count=1 -timeout=20m ./...",
+            pure_target.group(1),
+        )
 
     def test_frontend_dependencies_are_exact_and_have_no_lifecycle_scripts(self):
         import json

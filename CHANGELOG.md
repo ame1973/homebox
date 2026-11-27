@@ -4,6 +4,8 @@
 
 ### Changed
 
+- Exercise private snapshot creation and paging with 5,000 Items and 15,000 synthetic Media records; keep all Go race cases within bounded, separate test phases.
+
 - Read protected review pages through a stateless browser adapter with runtime state, scope and continuation validation.
 
 - Expose protected AI review source pages and tighten their complete nullable wire contract without publishing unreviewed OCR to search.
