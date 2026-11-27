@@ -40,14 +40,17 @@ func (value syncSearchBackfillRequest) validate() error {
 	return nil
 }
 
-type syncSearchCurrent struct {
+type syncBackfillCurrent struct {
 	revision int64
 	payload  string
 	updated  string
 }
 
-func readSyncSearchCurrent(ctx context.Context, tx *sql.Tx, identity string) (syncSearchCurrent, bool, error) {
-	var value syncSearchCurrent
+func readSyncBackfillCurrent(ctx context.Context, tx *sql.Tx, kind, identity string) (syncBackfillCurrent, bool, error) {
+	if kind != "search_doc" && kind != "item" {
+		return syncBackfillCurrent{}, false, ErrDomainState
+	}
+	var value syncBackfillCurrent
 	var version int64
 	var counter sql.NullInt64
 	var payload, updated sql.NullString
@@ -55,20 +58,20 @@ func readSyncSearchCurrent(ctx context.Context, tx *sql.Tx, identity string) (sy
  CASE WHEN length(CAST(c.payload_json AS BLOB))<=? THEN c.payload_json END,
  CASE WHEN length(CAST(c.updated_at AS BLOB))<=40000 THEN c.updated_at END,r.revision
  FROM current_projections c LEFT JOIN projection_revisions r ON r.entity_type=c.entity_type AND r.entity_id=c.entity_id
- WHERE c.entity_type='search_doc' AND c.entity_id=?`, maxSyncPageBytes, identity).
+ WHERE c.entity_type=? AND c.entity_id=?`, maxSyncPageBytes, kind, identity).
 		Scan(&value.revision, &version, &payload, &updated, &counter)
 	if errors.Is(err, sql.ErrNoRows) {
-		return syncSearchCurrent{}, false, nil
+		return syncBackfillCurrent{}, false, nil
 	}
 	if err != nil {
-		return syncSearchCurrent{}, false, err
+		return syncBackfillCurrent{}, false, err
 	}
 	if !payload.Valid {
-		return syncSearchCurrent{}, false, errSyncPayloadTooLarge
+		return syncBackfillCurrent{}, false, errSyncPayloadTooLarge
 	}
 	if value.revision < 1 || value.revision > maxSafeInteger || version != 1 || !counter.Valid || counter.Int64 != value.revision ||
 		!updated.Valid || !authString(updated.String, 1, 10000) {
-		return syncSearchCurrent{}, false, ErrDomainState
+		return syncBackfillCurrent{}, false, ErrDomainState
 	}
 	value.payload, value.updated = payload.String, updated.String
 	return value, true, nil
@@ -199,7 +202,7 @@ func (a *Auth) backfillSyncSearch(ctx context.Context, token, grant, key string,
 		if _, err = readSyncSearchCounter(ctx, m.tx, m.dataset, identity); err != nil {
 			return ActionAck{}, err
 		}
-		current, present, err := readSyncSearchCurrent(ctx, m.tx, identity)
+		current, present, err := readSyncBackfillCurrent(ctx, m.tx, "search_doc", identity)
 		if err != nil {
 			return ActionAck{}, err
 		}
@@ -258,7 +261,7 @@ func (a *Auth) backfillSyncSearch(ctx context.Context, token, grant, key string,
 				}
 			}
 			if present {
-				actual, exists, err := readSyncSearchCurrent(ctx, m.tx, identity)
+				actual, exists, err := readSyncBackfillCurrent(ctx, m.tx, "search_doc", identity)
 				if err != nil {
 					return err
 				}

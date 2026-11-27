@@ -4,6 +4,8 @@
 
 ### Changed
 
+- Backfill one reviewed Item projection from actual source with retained-revision guards and indexed history lookups, without enabling public synchronization.
+
 - Create private, transactionally validated and sealed synchronization snapshots with bounded caller-supplied source budgets; public bootstrap remains unavailable.
 
 - Compare all 22 kinds of current sync projections with authoritative source in one private transaction, without enabling bootstrap.

@@ -167,7 +167,7 @@ func readSyncSearchCoverageEntry(ctx context.Context, tx *sql.Tx, dataset syncDa
 	if counter.Valid {
 		entry.SearchRevision = &counter.Int64
 	}
-	current, present, err := readSyncSearchCurrent(ctx, tx, identity)
+	current, present, err := readSyncBackfillCurrent(ctx, tx, "search_doc", identity)
 	if err != nil {
 		return syncSearchCoverageEntry{}, err
 	}
