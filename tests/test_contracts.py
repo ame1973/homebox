@@ -495,9 +495,9 @@ class OpenAPIContractTests(unittest.TestCase):
                 validator("UsageWrite").validate({**base, **extra})
 
     def test_review_correction_and_advisory_draft_contracts(self):
-        validator("ReviewInput").validate({"action": "correct", "corrected_value": "USB-C"})
+        validator("ReviewInput").validate({"action": "correct", "corrected_value": "USB-C", "item_revision": 1})
         with self.assertRaises(ValidationError):
-            validator("ReviewInput").validate({"action": "correct"})
+            validator("ReviewInput").validate({"action": "correct", "item_revision": 1})
         with self.assertRaises(ValidationError):
             validator("DraftValidationResult").validate({"valid": True, "conflicts": [], "requires_user_review": False})
         self.assertNotIn("/drafts/commit", API["paths"])

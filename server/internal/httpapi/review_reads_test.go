@@ -85,11 +85,15 @@ func newReviewHTTPFixture(t *testing.T, corruptLookahead bool, extra ...int) rev
 		raw.Close()
 		t.Fatal(err)
 	}
-	for _, value := range []struct{ id, owner, field, raw, state string }{
+	values := []struct{ id, owner, field, raw, state string }{
 		{"a", first.ID, "keyword", "PrivatePendingOCR", "needs_review"},
 		{"b", first.ID, "specification", "SupersededPrivateRaw", "corrected"},
 		{"c", second.ID, "keyword", "PrivateRejectedOCR", "rejected"},
-	} {
+	}
+	if len(extra) > 1 && extra[1] > 0 {
+		values = append(values, struct{ id, owner, field, raw, state string }{"title", second.ID, "title", "PrivateTitle", "needs_review"})
+	}
+	for _, value := range values {
 		var corrected, reviewed any
 		if value.state == "corrected" {
 			corrected = "ApprovedCorrection"
@@ -250,7 +254,7 @@ func TestReviewHTTPAdmissionRejectsBodiesInvalidQueriesAndUnimplementedWrites(t 
 			t.Fatal("review list advertised an unimplemented write")
 		}
 	}
-	expectError(t, respond(f.handler, domainRequest(http.MethodPatch, path+"/a", `{"action":"accept"}`, f.cookie, f.csrf, "review-unimplemented-write", `"1"`)), 404, "NOT_FOUND")
+	expectError(t, respond(f.handler, domainRequest(http.MethodPatch, path+"/a", `{"action":"accept"}`, f.cookie, f.csrf, "review-missing-item-proof", `"1"`)), 422, "VALIDATION_ERROR")
 	for _, mutate := range []func(*http.Request){
 		func(r *http.Request) { r.Body = io.NopCloser(strings.NewReader("x")); r.ContentLength = -1 },
 		func(r *http.Request) { r.Body = io.NopCloser(strings.NewReader("x")); r.ContentLength = 1 },

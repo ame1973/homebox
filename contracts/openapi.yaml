@@ -7276,8 +7276,7 @@ paths:
           minLength: 3
           maxLength: 64
           pattern: ^"[0-9]+"$
-        description: Quoted current revision of the mutated resource or aggregate.
-          Stock checks the item revision.
+        description: Quoted original independent review revision, not the owning Item revision.
       - name: X-HomeBox-Client-Version
         in: header
         required: true
@@ -7292,8 +7291,14 @@ paths:
           application/json:
             schema:
               $ref: '#/components/schemas/ReviewInput'
-      description: Non-idempotent mutations must use Idempotency-Key and CSRF; domain
-        service validates invariants and commits projections in same SQLite transaction.
+      description: >-
+        Requires the original review revision in If-Match and the original owning
+        Item revision in the body. The current implementation accepts only keyword
+        and specification candidates. Explicit decisions atomically publish the
+        redacted review and approved Item/Unit search changes; no automatic retry or
+        replay is authorized. An original-key reconciliation returns its frozen reply.
+      x-max-body-bytes: 131072
+      x-max-query-bytes: 0
   /ai/index/rebuild:
     post:
       operationId: post_ai_index_rebuild
@@ -13490,14 +13495,22 @@ components:
       type: object
       required:
       - action
+      - item_revision
       properties:
         action:
           enum:
           - accept
           - correct
           - reject
+        item_revision:
+          type: integer
+          minimum: 1
+          maximum: 9007199254740991
+          description: Original revision of the Item reviewed alongside the candidate.
         corrected_value:
           type: string
+          minLength: 1
+          maxLength: 10000
       additionalProperties: false
       allOf:
       - if:
@@ -13507,11 +13520,10 @@ components:
         then:
           required:
           - corrected_value
-          properties:
-            corrected_value:
-              type: string
-              minLength: 1
-              maxLength: 10000
+        else:
+          not:
+            required:
+            - corrected_value
     DraftValidateInput:
       type: object
       required:

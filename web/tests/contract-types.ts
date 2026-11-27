@@ -1382,3 +1382,19 @@ const undocReviewQuery = reviewAPI.fetchReviewPage({ model_id: 'model' }, new Ab
 // @ts-expect-error The review query never accepts an unrecognized review state.
 const invalidReviewQuery = reviewAPI.fetchReviewPage({ state: 'published' }, new AbortController().signal)
 void [fetchedReviews, uncancellableReviews, undocReviewQuery, invalidReviewQuery]
+
+const reviewWireInput = { action: 'correct', corrected_value: 'fixed', item_revision: currentItem.revision } satisfies components['schemas']['ReviewInput']
+// @ts-expect-error The wire decision carries the original Item proof as well as If-Match.
+const reviewWireWithoutItem: components['schemas']['ReviewInput'] = { action: 'accept' }
+const reviewContext = { ...writeContext, review: aiReview, item: currentItem }
+const acceptedReview: Promise<components['schemas']['AIReview']> = reviewAPI.submitReviewDecision({ action: 'accept' }, reviewContext)
+const correctedReview = reviewAPI.submitReviewDecision({ action: 'correct', corrected_value: 'fixed' }, reviewContext)
+// @ts-expect-error Correct requires an explicit nonempty runtime-validated correction.
+const correctionWithoutValue = reviewAPI.submitReviewDecision({ action: 'correct' }, reviewContext)
+// @ts-expect-error Accept cannot include a hidden correction.
+const acceptWithCorrection = reviewAPI.submitReviewDecision({ action: 'accept', corrected_value: 'hidden' }, reviewContext)
+// @ts-expect-error The adapter derives the Item proof from the whole reviewed Item.
+const looseReviewItemProof = reviewAPI.submitReviewDecision({ action: 'accept', item_revision: 1 }, reviewContext)
+// @ts-expect-error Candidate and Item source cannot be replaced with loose revisions.
+const looseReviewProof = reviewAPI.submitReviewDecision({ action: 'reject' }, { ...writeContext, expectedRevision: 1 })
+void [reviewWireInput, reviewWireWithoutItem, acceptedReview, correctedReview, correctionWithoutValue, acceptWithCorrection, looseReviewItemProof, looseReviewProof]

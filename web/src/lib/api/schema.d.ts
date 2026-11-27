@@ -157,7 +157,7 @@ export interface paths {
         readonly head?: never;
         /**
          * Review AI finding
-         * @description Non-idempotent mutations must use Idempotency-Key and CSRF; domain service validates invariants and commits projections in same SQLite transaction.
+         * @description Requires the original review revision in If-Match and the original owning Item revision in the body. The current implementation accepts only keyword and specification candidates. Explicit decisions atomically publish the redacted review and approved Item/Unit search changes; no automatic retry or replay is authorized. An original-key reconciliation returns its frozen reply.
          */
         readonly patch: operations["patch_ai_reviews_id"];
         readonly trace?: never;
@@ -4010,6 +4010,8 @@ export interface components {
             /** @enum {unknown} */
             readonly action: "accept" | "correct" | "reject";
             readonly corrected_value?: string;
+            /** @description Original revision of the Item reviewed alongside the candidate. */
+            readonly item_revision: number;
         } & unknown;
         readonly SearchCoverage: {
             readonly compatible_images: number;
@@ -4793,7 +4795,7 @@ export interface operations {
             readonly query?: never;
             readonly header: {
                 readonly "Idempotency-Key": string;
-                /** @description Quoted current revision of the mutated resource or aggregate. Stock checks the item revision. */
+                /** @description Quoted original independent review revision, not the owning Item revision. */
                 readonly "If-Match": string;
                 readonly "X-CSRF-Token": string;
                 /** @description Semantic application version. Incompatible writes return 426. */

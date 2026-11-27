@@ -1,13 +1,16 @@
 import { createQuerySerializer } from 'openapi-fetch'
 import { z } from 'zod'
-import { apiClient, requestData, validText } from './client'
-import { cursorSchema, idSchema, input, pageQuerySchema, revisionSchema, text } from './domain'
+import { apiClient, requestData, validText, type WriteContext } from './client'
+import { itemSchema, type Item } from './catalog'
+import { cursorSchema, idSchema, input, pageQuerySchema, pathIDSchema, revisionHeaders, revisionSchema, text } from './domain'
 import { purchaseInstantSchema, validLivePage } from './purchases'
 import type { components, operations } from './schema'
 
 export type Review = components['schemas']['AIReview']
 export type ReviewPage = components['schemas']['AIReviewList']
 export type ReviewPageQuery = NonNullable<operations['get_ai_reviews']['parameters']['query']>
+export type ReviewDecision = Readonly<{ action: 'accept' | 'reject'; corrected_value?: never } | { action: 'correct'; corrected_value: string }>
+export type ReviewWriteContext = WriteContext & Readonly<{ review: Review; item: Item; expectedRevision?: never }>
 
 const stateSchema = z.enum(['needs_review', 'accepted', 'corrected', 'rejected'])
 
@@ -32,10 +35,35 @@ const serializeQuery = createQuerySerializer<ReviewPageQuery>()
 const reviewPageQuerySchema: z.ZodType<ReviewPageQuery> = pageQuerySchema.extend({ state: stateSchema.optional(), item_id: idSchema.optional() })
   .refine((query) => Object.values(query).every((value) => typeof value !== 'string' || validText(value, 0, value.length)) && serializeQuery(query).length <= 16_384)
 
+const reviewDecisionSchema: z.ZodType<ReviewDecision> = z.union([
+  z.strictObject({ action: z.enum(['accept', 'reject']) }),
+  z.strictObject({ action: z.literal('correct'), corrected_value: text(1, 10000) }),
+])
+
 // One live page only; callers own cancellation and never treat the cursor as a proof.
 export async function fetchReviewPage(query: ReviewPageQuery, signal: AbortSignal): Promise<ReviewPage> {
   const values = input(reviewPageQuerySchema, query)
   return requestData(signal, (signal) => apiClient.GET('/ai/reviews', { signal, params: { query: values } }), reviewPageSchema, 8_000,
     (page, response) => validLivePage(page, response, values) && page.data.every((review) =>
       (values.item_id === undefined || review.item_id === values.item_id) && (values.state === undefined || review.state === values.state)))
+}
+
+// A caller must retain the actual reviewed candidate and Item together with the
+// original key. This sends once and never installs a frozen reply as current data.
+export async function submitReviewDecision(decision: ReviewDecision, context: ReviewWriteContext): Promise<Review> {
+  const review = input(reviewSchema, context.review)
+  const item = input(itemSchema, context.item)
+  const id = input(pathIDSchema, review.id)
+  input(z.undefined(), context.expectedRevision)
+  input(z.literal(review.item_id), item.id)
+  input(z.enum(['keyword', 'specification']), review.field_key)
+  const values = input(reviewDecisionSchema, decision)
+  const body = { ...values, item_revision: item.revision }
+  const headers = revisionHeaders({ ...context, expectedRevision: review.revision })
+  return requestData(context.signal, (signal) => apiClient.PATCH('/ai/reviews/{id}', { signal, body, params: { path: { id }, header: headers } }), reviewSchema, 30_000,
+    (result, response) => response.headers.get('ETag') === `"${result.revision}"` && result.id === review.id && result.item_id === item.id &&
+      result.revision === review.revision + 1 && result.field_key === review.field_key && result.raw_value === review.raw_value &&
+      result.media_id === review.media_id && result.source_job_id === review.source_job_id && result.confidence === review.confidence && result.model_id === review.model_id &&
+      result.state === (values.action === 'accept' ? 'accepted' : values.action === 'correct' ? 'corrected' : 'rejected') &&
+      result.corrected_value === (values.action === 'correct' ? values.corrected_value : review.corrected_value))
 }

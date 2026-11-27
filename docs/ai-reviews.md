@@ -6,15 +6,15 @@ for retained `ai_review_entries`. Protected, bodyless `GET /api/v1/ai/reviews`
 exposes those live pages with `Cache-Control: no-store` and no list ETag. The
 request accepts one each of `state`, `item_id`, `limit` and `cursor`; unknown,
 duplicate, malformed or over-16-KiB query strings are rejected. The session is
-checked again after body reading inside the Store transaction. The private
-`Reviews.Decide` service supports explicit decisions only for retained `keyword`
-and `specification` candidates; no HTTP review-decision endpoint or browser
-review screen is implemented. Title, brand, model, Category and Tag decisions,
-the optional worker, candidate producer, rebuild scheduling, model inventory and
-complete legacy backfill remain unfinished. The stateless browser
-`fetchReviewPage` adapter makes one caller-cancellable network request,
-validates complete source, state-dependent effective values, page scope and
-continuation, and does not persist or automatically replay private data.
+checked again after body reading inside the Store transaction. Protected
+`PATCH /api/v1/ai/reviews/{id}` delegates explicit decisions to `Reviews.Decide`
+for retained `keyword` and `specification` candidates only. Title, brand, model,
+Category and Tag decisions, the browser review screen, optional worker, candidate
+producer, rebuild scheduling, model inventory and complete legacy backfill remain
+unfinished. The stateless browser `fetchReviewPage` adapter makes one
+caller-cancellable network request, validates complete source, state-dependent
+effective values, page scope and continuation, and does not persist or
+automatically replay private data.
 
 ## Source and privacy
 
@@ -42,16 +42,19 @@ this service must be valid bounded RFC 3339 instants. Rows whose independent
 revision is missing fail closed; migration and operator reconciliation for such
 legacy rows are not yet provided.
 
-## Private free-text decisions
+## Free-text decisions
 
 A caller must explicitly supply a completed session, an original review revision,
 the owning Item revision, a unique idempotency key and one action. `correct`
 requires a nonempty, bounded UTF-8 correction; `accept` and `reject` must not
 include a correction. Both the input pointer and the idempotency fingerprint
 preserve the submitted correction rather than adopting a later edit. A stale
-review or Item proof is a conflict. The current private method rejects other field
-keys instead of silently treating a title, brand, model, Category or Tag as free
-text. A new action always records a decision, including repeated equal intent.
+review or Item proof is a conflict. A matching revision assumes all legitimate
+candidate changes advance their counter atomically; it cannot detect every
+out-of-band database rewrite between a source read and a decision. The current
+method rejects other field keys instead of silently treating a title, brand,
+model, Category or Tag as free text. A new action always records a decision,
+including repeated equal intent.
 
 For the selected free-text candidate, `accept` makes the original raw text
 effective, `correct` makes the submitted correction effective, and `reject`
@@ -90,7 +93,31 @@ An exact original-key reconciliation returns its frozen response before checking
 current candidate and Item state, including after source deletion, provided a
 completed session is still authorized and the receipt has not expired. A key
 cannot be reused for different intent. Reconciliation is caller-initiated, never
-an automatic retry; no HTTP or browser writer currently exposes this method.
+an automatic retry.
+
+### HTTP and browser boundaries
+
+The PATCH route accepts an exact path-safe review ID, no query, a strong quoted
+original review revision in `If-Match`, and an `application/json` body up to
+128 KiB with `action`, original `item_revision`, and `corrected_value` only for
+`correct`. It requires the configured Origin, completed session, CSRF token,
+client version and idempotency key. Unknown/duplicate fields, invalid Unicode,
+unsafe integers, unsupported content encoding and malformed revisions are
+rejected; the Store revalidates the session and source after body reading.
+Successful responses are private `no-store` review resources with their own
+strong ETag. A stale review or Item revision returns a conflict; invalid or
+inconsistent persisted source returns a generic service error. Unsupported
+candidate fields fail validation instead of applying an incomplete classification.
+
+The stateless browser `submitReviewDecision` adapter requires the whole original
+review and Item resources, derives the two revision proofs from those snapshots,
+and checks the exact response identity, source fields, decision, independent
+revision and ETag. It sends once with caller-owned cancellation and does not
+persist, automatically retry or install a frozen response as current state. A
+timeout or cancellation after dispatch does not prove the server rolled back: a
+future screen must retain the complete original intent/key/proofs and offer
+explicit reconciliation, then invalidate affected reads. Runtime checks do not
+replace server validation or make a stale reviewed page authoritative.
 
 ## Live pagination
 

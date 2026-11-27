@@ -62,6 +62,34 @@ class AIReviewContractTests(unittest.TestCase):
             validator("AIReviewList").validate(page)
         self.assertEqual(["needs_review", "corrected", "rejected"], [page["data"][0]["state"] for page in pages])
 
+    def test_real_http_decision_responses_match_the_review_schema(self):
+        result = subprocess.run(
+            ["go", "-C", "server", "test", "./internal/httpapi", "-run",
+             "^TestReviewHTTPDecisionUsesOriginalProofsAndFrozenReply$", "-count=1", "-v"],
+            cwd=ROOT, env={**os.environ, "CGO_ENABLED": "0"}, capture_output=True,
+            text=True, check=True, timeout=300,
+        )
+        marker = "REVIEW_HTTP_DECISION_CONTRACT "
+        values = [json.loads(line.split(marker, 1)[1]) for line in result.stdout.splitlines() if marker in line]
+        self.assertEqual(["accepted", "corrected", "rejected"], [value["state"] for value in values])
+        for value in values:
+            validator("AIReview").validate(value)
+
+    def test_review_decision_requires_original_item_revision_and_exact_correction_intent(self):
+        for action in ("accept", "reject"):
+            validator("ReviewInput").validate({"action": action, "item_revision": 7})
+            self.reject("ReviewInput", {"action": action}, {"action": action, "item_revision": 7, "corrected_value": "unexpected"})
+        validator("ReviewInput").validate({"action": "correct", "item_revision": 1, "corrected_value": "😀" * 10000})
+        for patch in ({"item_revision": 0}, {"item_revision": 9007199254740992}, {"item_revision": 1.5},
+                      {"corrected_value": ""}, {"corrected_value": "😀" * 10001}, {"corrected_value": None}, {"extra": True}):
+            self.reject("ReviewInput", {"action": "correct", "item_revision": 1, "corrected_value": "valid", **patch})
+        self.reject("ReviewInput", {"action": "correct", "item_revision": 1})
+        operation = API["paths"]["/ai/reviews/{id}"]["patch"]
+        self.assertEqual(131072, operation["x-max-body-bytes"])
+        self.assertEqual(0, operation["x-max-query-bytes"])
+        self.assertIn("If-Match", {entry["name"] for entry in operation["parameters"]})
+        self.assertEqual("no-store", operation["responses"]["200"]["headers"]["Cache-Control"]["schema"]["const"])
+
     def test_live_list_has_required_continuation_and_protected_bodyless_filters(self):
         validator("AIReviewList").validate({"data": [], "next_cursor": None})
         validator("AIReviewList").validate({"data": [PENDING] * 100, "next_cursor": "x" * 2048})
