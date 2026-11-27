@@ -1372,3 +1372,13 @@ const aiReviewWithoutCursor: components['schemas']['AIReviewList'] = { data: [] 
 // @ts-expect-error The review state has a finite protocol vocabulary.
 const aiReviewInvalidState: components['schemas']['AIReview'] = { ...aiReview, state: 'published' }
 void [aiReviewPage, aiReviewWithoutRaw, aiReviewInvalidEffective, aiReviewWithoutCursor, aiReviewInvalidState]
+
+declare const reviewAPI: typeof import('../src/lib/api/reviews')
+const fetchedReviews: Promise<components['schemas']['AIReviewList']> = reviewAPI.fetchReviewPage({ item_id: 'item', state: 'needs_review', limit: 20 }, new AbortController().signal)
+// @ts-expect-error Review source reads require caller-owned cancellation.
+const uncancellableReviews = reviewAPI.fetchReviewPage({})
+// @ts-expect-error The review query accepts only documented filter fields.
+const undocReviewQuery = reviewAPI.fetchReviewPage({ model_id: 'model' }, new AbortController().signal)
+// @ts-expect-error The review query never accepts an unrecognized review state.
+const invalidReviewQuery = reviewAPI.fetchReviewPage({ state: 'published' }, new AbortController().signal)
+void [fetchedReviews, uncancellableReviews, undocReviewQuery, invalidReviewQuery]

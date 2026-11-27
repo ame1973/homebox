@@ -8,7 +8,10 @@ request accepts one each of `state`, `item_id`, `limit` and `cursor`; unknown,
 duplicate, malformed or over-16-KiB query strings are rejected. The session is
 checked again after body reading inside the Store transaction. A browser review
 screen, optional worker, candidate producer, review mutation, rebuild scheduling,
-model inventory, and complete legacy backfill remain unfinished.
+model inventory, and complete legacy backfill remain unfinished. The stateless
+browser `fetchReviewPage` adapter makes one caller-cancellable network request,
+validates complete source, state-dependent effective values, page scope and
+continuation, and does not persist or automatically replay private data.
 
 ## Source and privacy
 

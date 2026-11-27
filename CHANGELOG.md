@@ -4,6 +4,8 @@
 
 ### Changed
 
+- Read protected review pages through a stateless browser adapter with runtime state, scope and continuation validation.
+
 - Expose protected AI review source pages and tighten their complete nullable wire contract without publishing unreviewed OCR to search.
 
 - Read actual AI review candidates through completed-session live pages, while keeping raw unreviewed text out of offline and search projections.
