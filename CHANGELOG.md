@@ -4,6 +4,8 @@
 
 ### Changed
 
+- Create private, transactionally validated and sealed synchronization snapshots with bounded caller-supplied source budgets; public bootstrap remains unavailable.
+
 - Compare all 22 kinds of current sync projections with authoritative source in one private transaction, without enabling bootstrap.
 
 - Verify current AI review projection coverage against redacted retained source without enabling public synchronization.

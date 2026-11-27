@@ -21,9 +21,9 @@ type syncSnapshotPage struct {
 	Complete          bool
 }
 
-// This is a private reader, not an HTTP or replica boundary. It can only trust
-// a seal created by a future transaction that validates all eligible source,
-// including reviewed search provenance. No such producer or coverage gate exists.
+// This is a private reader, not an HTTP or replica boundary. The internal
+// producer validates present source before sealing; deleted history, retention
+// and the remaining public synchronization gates are not established here.
 func (a *Auth) readSyncSnapshotPage(ctx context.Context, token, signed string, limits syncPageLimits) (syncSnapshotPage, error) {
 	if ctx == nil || a == nil || a.store == nil || a.store.db == nil || !limits.valid() {
 		return syncSnapshotPage{}, ErrDomainInput
