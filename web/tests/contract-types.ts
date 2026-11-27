@@ -1398,3 +1398,16 @@ const looseReviewItemProof = reviewAPI.submitReviewDecision({ action: 'accept', 
 // @ts-expect-error Candidate and Item source cannot be replaced with loose revisions.
 const looseReviewProof = reviewAPI.submitReviewDecision({ action: 'reject' }, { ...writeContext, expectedRevision: 1 })
 void [reviewWireInput, reviewWireWithoutItem, acceptedReview, correctedReview, correctionWithoutValue, acceptWithCorrection, looseReviewItemProof, looseReviewProof]
+
+declare const reviewModels: typeof import('../src/features/ai/model')
+declare const reviewCommands: typeof import('../src/features/ai/commands')
+const selectedReviewContext = reviewModels.readReviewContext({ itemID: currentItem.id, reviewID: aiReview.id }, new AbortController().signal)
+const frozenReview = reviewCommands.freezeReviewCommand({ source: { item: currentItem, review: aiReview }, decision: { action: 'correct', corrected_value: 'fixed' } })
+const confirmedReview = reviewCommands.sendReviewCommand(frozenReview, 'csrf', new AbortController().signal)
+// @ts-expect-error A selected live context needs caller-owned cancellation.
+const uncancellableReviewContext = reviewModels.readReviewContext({ itemID: 'item', reviewID: 'review' })
+// @ts-expect-error A reviewed command needs the whole original Item and candidate, not loose proofs.
+const missingReviewSource = reviewCommands.freezeReviewCommand({ decision: { action: 'accept' }, itemRevision: 1 })
+// @ts-expect-error Credentials are supplied at dispatch, never embedded in a reviewed command.
+const credentialInReview = reviewCommands.freezeReviewCommand({ source: { item: currentItem, review: aiReview }, decision: { action: 'reject' }, csrfToken: 'secret' })
+void [selectedReviewContext, frozenReview, confirmedReview, uncancellableReviewContext, missingReviewSource, credentialInReview]

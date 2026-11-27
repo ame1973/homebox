@@ -35,7 +35,7 @@ const serializeQuery = createQuerySerializer<ReviewPageQuery>()
 const reviewPageQuerySchema: z.ZodType<ReviewPageQuery> = pageQuerySchema.extend({ state: stateSchema.optional(), item_id: idSchema.optional() })
   .refine((query) => Object.values(query).every((value) => typeof value !== 'string' || validText(value, 0, value.length)) && serializeQuery(query).length <= 16_384)
 
-const reviewDecisionSchema: z.ZodType<ReviewDecision> = z.union([
+export const reviewDecisionSchema: z.ZodType<ReviewDecision> = z.union([
   z.strictObject({ action: z.enum(['accept', 'reject']) }),
   z.strictObject({ action: z.literal('correct'), corrected_value: text(1, 10000) }),
 ])

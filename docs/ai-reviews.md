@@ -119,6 +119,24 @@ future screen must retain the complete original intent/key/proofs and offer
 explicit reconciliation, then invalidate affected reads. Runtime checks do not
 replace server validation or make a stale reviewed page authoritative.
 
+A separate volatile review model can prepare a selected candidate for a future
+screen. It reads the exact Item by identity, completes all live review pages for
+that Item while rejecting duplicate IDs and cyclic cursors, and then rereads the
+Item. Both complete Item snapshots must match before returning the selected actual
+candidate; an absent candidate or failed page is not an empty successful review.
+This bracket is not a frozen traversal or proof of every concurrent candidate
+change, and the number and total bytes of Item review pages are not bounded by a
+single page size. Callers must cancel reads and clear private source when session
+or foreground authority is lost.
+
+A reviewed command freezes copies of the selected Item, candidate, decision and
+a fresh key without credentials. Dispatch revalidates that context, uses the
+caller-provided CSRF and signal, and never reads/rebases/retries automatically.
+After any dispatched attempt, a future foreground controller must invalidate
+review, catalog, holding, purchase, Asset, Media and sync-status reads rather
+than install a frozen acknowledgement. These model and command helpers are not a
+review screen, image viewer, batch workflow or legacy backfill.
+
 ## Live pagination
 
 Pages accept an optional exact Item identity and state filter, a limit from 1 to
