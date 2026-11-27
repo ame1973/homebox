@@ -6,10 +6,13 @@ for retained `ai_review_entries`. Protected, bodyless `GET /api/v1/ai/reviews`
 exposes those live pages with `Cache-Control: no-store` and no list ETag. The
 request accepts one each of `state`, `item_id`, `limit` and `cursor`; unknown,
 duplicate, malformed or over-16-KiB query strings are rejected. The session is
-checked again after body reading inside the Store transaction. A browser review
-screen, optional worker, candidate producer, review mutation, rebuild scheduling,
-model inventory, and complete legacy backfill remain unfinished. The stateless
-browser `fetchReviewPage` adapter makes one caller-cancellable network request,
+checked again after body reading inside the Store transaction. The private
+`Reviews.Decide` service supports explicit decisions only for retained `keyword`
+and `specification` candidates; no HTTP review-decision endpoint or browser
+review screen is implemented. Title, brand, model, Category and Tag decisions,
+the optional worker, candidate producer, rebuild scheduling, model inventory and
+complete legacy backfill remain unfinished. The stateless browser
+`fetchReviewPage` adapter makes one caller-cancellable network request,
 validates complete source, state-dependent effective values, page scope and
 continuation, and does not persist or automatically replay private data.
 
@@ -38,6 +41,56 @@ the entire page without truncation or repair. Reviewed timestamps returned by
 this service must be valid bounded RFC 3339 instants. Rows whose independent
 revision is missing fail closed; migration and operator reconciliation for such
 legacy rows are not yet provided.
+
+## Private free-text decisions
+
+A caller must explicitly supply a completed session, an original review revision,
+the owning Item revision, a unique idempotency key and one action. `correct`
+requires a nonempty, bounded UTF-8 correction; `accept` and `reject` must not
+include a correction. Both the input pointer and the idempotency fingerprint
+preserve the submitted correction rather than adopting a later edit. A stale
+review or Item proof is a conflict. The current private method rejects other field
+keys instead of silently treating a title, brand, model, Category or Tag as free
+text. A new action always records a decision, including repeated equal intent.
+
+For the selected free-text candidate, `accept` makes the original raw text
+effective, `correct` makes the submitted correction effective, and `reject`
+removes any effective contribution. A later explicit decision may change a
+previous decision. Raw text remains private; acceptance or rejection retains the
+current corrected value, while a later correction replaces it. Earlier decisions
+made by this service retain their responses in immutable events, but old review
+history is not inferred. An accepted value can be empty if that is the retained
+raw source. Existing manually curated Item fields are not overwritten.
+
+In one immediate transaction the service validates actual source and independent
+counters, checks retained revision bounds and any present current projections,
+then advances the review and Item revisions and stages the Item and all actual
+Unit search scopes. It publishes redacted review and Item upserts, source-derived
+approved search and FTS rows, signed search changes, the idempotent response and
+an immutable mutation event together. After audit and session activity it
+rechecks the original expected source, affected Unit membership, caches,
+counters, exact new current/frozen bytes, search proofs, dataset and session;
+a failed check or failed COMMIT returns no result. Missing current projections
+for these identities may be published by this explicit decision if their real
+source and retained counters pass; a conflicting present projection fails
+without repair. This is not a general legacy-backfill operation.
+
+The private mutation event and 30-day idempotent response contain the full review
+response, including raw and corrected candidate text; protect the database and
+its backups accordingly. The audit associates the result with the authenticated
+administrator and dataset, but the original request and Item proof are retained
+only as a fingerprint, not as a readable complete before-image. This is not proof
+that legacy states were human-approved or that a model or source image is genuine.
+The retained-history counter check relies on a truthful retention floor; cache
+checks do not certify FTS shadow-table integrity against unrestricted database
+or schema changes. Source aggregation and per-Unit checks have no measured NAS
+resource bound.
+
+An exact original-key reconciliation returns its frozen response before checking
+current candidate and Item state, including after source deletion, provided a
+completed session is still authorized and the receipt has not expired. A key
+cannot be reused for different intent. Reconciliation is caller-initiated, never
+an automatic retry; no HTTP or browser writer currently exposes this method.
 
 ## Live pagination
 

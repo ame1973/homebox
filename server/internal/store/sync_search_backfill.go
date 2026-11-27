@@ -47,7 +47,7 @@ type syncBackfillCurrent struct {
 }
 
 func readSyncBackfillCurrent(ctx context.Context, tx *sql.Tx, kind, identity string) (syncBackfillCurrent, bool, error) {
-	if kind != "search_doc" && kind != "item" {
+	if kind != "search_doc" && kind != "item" && kind != "ai_review" {
 		return syncBackfillCurrent{}, false, ErrDomainState
 	}
 	var value syncBackfillCurrent

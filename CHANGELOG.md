@@ -4,6 +4,8 @@
 
 ### Changed
 
+- Record private, explicitly reviewed free-text decisions with original review/Item proofs, atomic approved search publication and indexed retained revision checks; the public review writer remains unfinished.
+
 - Exercise private snapshot creation and paging with 5,000 Items and 15,000 synthetic Media records; keep all Go race cases within bounded, separate test phases.
 
 - Read protected review pages through a stateless browser adapter with runtime state, scope and continuation validation.
