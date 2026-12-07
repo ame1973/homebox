@@ -4,6 +4,8 @@
 
 ### Changed
 
+- Read exact AI model registry sources and a bounded complete registry with completed-session revalidation, without inventing manifests or verifying artifact bytes.
+
 - Document and test retained AI job index limitations without rewriting ambiguous legacy records.
 
 - Validate explicitly bound normalized float32 image vectors and compute compatible-model cosine similarity without claiming image or model provenance.

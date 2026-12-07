@@ -16,7 +16,9 @@ labels and digests are not normalized or inferred. The utility requires a
 separate caller-supplied expected binding to match the vector's complete claimed
 binding before accepting components. Identical caller-supplied values are not
 proof of authority: the caller must independently validate the active model,
-its actual artifact bytes and preprocessing implementation, and the source.
+its actual artifact bytes and preprocessing implementation, and the source. A
+[registry-source diagnostic](ai-models.md) reads the retained model fields, but
+neither verifies bytes nor supplies a complete model manifest.
 
 A retained Media vector claims the exact Media ID and source-image SHA-256. Its
 caller must compare the claim against current authoritative Media metadata and

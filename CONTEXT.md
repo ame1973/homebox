@@ -16,6 +16,10 @@ _Avoid_: Review candidate, verified model result
 The exact model and preprocessing context needed to interpret a representation. Representations from different interpretations are not directly comparable.
 _Avoid_: Generic model name, interchangeable model version
 
+**Model registry claim**:
+A recorded description of a model interpretation and whether it is marked active. It is not proof that the artifact is installed or usable.
+_Avoid_: Verified installation, active worker
+
 **Image embedding**:
 A numerical representation used to compare visual similarity under one model interpretation. Similarity is not proof that two possessions or images are identical.
 _Avoid_: Identity match, probability of identity
