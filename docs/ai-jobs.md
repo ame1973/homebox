@@ -42,6 +42,23 @@ used as authorization or an optimistic-concurrency proof for a future command.
 Reading a page does not repair missing metadata, produce a projection, or
 change jobs, search or the outbox.
 
+## Legacy deduplication limits
+
+The original active-Media unique index includes kind, Media, model ID/revision,
+content digest and parameter hash, but not Item ID. It can therefore reject
+otherwise identical jobs for distinct Item targets sharing one Media record.
+It does not index Item-only jobs, and nullable indexed fields such as a missing
+parameter hash permit multiple matching rows because SQLite treats nulls as
+distinct for uniqueness. Terminal jobs are outside its predicate. These facts do
+not by themselves establish whether any two historic jobs are equivalent or
+whether their results can be shared.
+
+The future producer must define target, model/preprocessing, source and parameter
+identity explicitly and enforce it transactionally, including ambiguous legacy
+rows, without guessing missing values or silently merging/deleting history. The
+current code neither enqueues nor deduplicates jobs; a successful legacy insert
+or migration is not evidence of complete deduplication.
+
 ## Live paging and failure
 
 A page uses stable job-ID order and an optional exact status filter, with a

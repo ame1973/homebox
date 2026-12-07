@@ -4,6 +4,8 @@
 
 ### Changed
 
+- Document and test retained AI job index limitations without rewriting ambiguous legacy records.
+
 - Validate explicitly bound normalized float32 image vectors and compute compatible-model cosine similarity without claiming image or model provenance.
 
 - Expose protected live AI job status pages and a strict stateless browser reader, without exposing raw worker errors or treating status as a write proof.
