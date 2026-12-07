@@ -58,6 +58,26 @@ func readReviewCategoryTarget(ctx context.Context, tx *sql.Tx, proof []ReviewCat
 	return actual, nil
 }
 
+func verifyReviewCategoryHistory(ctx context.Context, tx *sql.Tx, dataset syncDataset, paths ...[]reviewCategoryAuthority) error {
+	seen := make(map[string]bool)
+	for _, path := range paths {
+		for _, entry := range path {
+			if seen[entry.category.ID] {
+				continue
+			}
+			seen[entry.category.ID] = true
+			counter, err := readSyncClassificationCounter(ctx, tx, dataset, "category", entry.category.ID)
+			if err != nil {
+				return err
+			}
+			if !counter.Valid || counter.Int64 != entry.category.Revision {
+				return ErrDomainState
+			}
+		}
+	}
+	return nil
+}
+
 // A classification change touches each old/new ancestor once. Existing missing
 // ancestor projections are materialized only because their aggregate changed.
 func expectedReviewCategoryPath(m *mutationTx, before []reviewCategoryAuthority, changed bool, instant string) ([]reviewCategoryAuthority, error) {

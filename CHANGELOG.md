@@ -4,6 +4,8 @@
 
 ### Changed
 
+- Guard reviewed Category decisions against classification counters trailing retained changes or same-dataset snapshots, with targeted revision indexes.
+
 - Apply an explicitly reviewed Category target using its complete original path, with atomic classification aggregates, search, audit and frozen reconciliation.
 
 - Allow explicit rejection of Category and Tag candidates without changing curated Item classification; acceptance and correction remain unavailable.

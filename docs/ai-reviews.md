@@ -91,8 +91,13 @@ once, including shared ancestors, and publishes its source-derived current and
 frozen projections with the Item, review, Item/Unit search, audit and reply in the
 same transaction. Missing ancestor projections may be materialized only when an
 explicit assignment actually touches their aggregate; an unchanged assignment
-does not repair them. Late source, projection, frozen-change or authorization
-failure rolls back the entire decision. The audit note records the prior Category
+does not repair them. Before and after either a changed or equal assignment, every
+old/selected Category counter must not trail its retained changes or same-dataset
+snapshot rows. Migration 0032 adds classification-identity indexes for those
+checks without changing historical bytes. This relies on a truthful retention
+floor and does not recover history removed outside the protocol. Late source,
+projection, frozen-change, retained-history or authorization failure rolls back
+the entire decision. The audit note records the prior Category
 identity and the selected leaf's original identity, name and revision; the full
 submitted path is bound by the request fingerprint but is not stored as a readable
 before-image. An exact original-key reconciliation does not reapply the Category,

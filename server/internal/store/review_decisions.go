@@ -97,6 +97,13 @@ func (reviews *Reviews) Decide(ctx context.Context, token, key, id string, revis
 				return Review{}, ErrDomainInput
 			}
 		}
+		categorySelected := before.FieldKey == "category" && input.Action != "reject"
+		categoryChanged := categorySelected && !sameParent(previousCategory, &input.CategoryPath[0].ID)
+		if categorySelected {
+			if err = verifyReviewCategoryHistory(ctx, m.tx, m.dataset, categories, targetCategories); err != nil {
+				return Review{}, err
+			}
+		}
 		tags, err := readReviewTagAuthority(ctx, m.tx, item.ID)
 		if err != nil {
 			return Review{}, err
@@ -212,10 +219,8 @@ func (reviews *Reviews) Decide(ctx context.Context, token, key, id string, revis
 				item.ItemData = after
 			}
 		}
-		categoryChanged := false
 		if before.FieldKey == "category" && input.Action != "reject" {
 			targetID := input.CategoryPath[0].ID
-			categoryChanged = !sameParent(previousCategory, &targetID)
 			if categoryChanged {
 				if err = requireDomainRow(m.tx.ExecContext(ctx, "UPDATE items SET category_id=? WHERE id=?", targetID, item.ID)); err != nil {
 					return Review{}, err
@@ -355,6 +360,11 @@ func (reviews *Reviews) Decide(ctx context.Context, token, key, id string, revis
 							return err
 						}
 					}
+				}
+			}
+			if categorySelected {
+				if err = verifyReviewCategoryHistory(ctx, m.tx, dataset, expectedCategories, expectedTargets); err != nil {
+					return err
 				}
 			}
 			actualTags, err := readReviewTagAuthority(ctx, m.tx, item.ID)
