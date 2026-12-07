@@ -69,6 +69,32 @@ it('retains the original Category proof after an uncertain sent result and recon
   work.dispose()
 })
 
+it.each(['confirmed', 'uncertain'] as const)('invalidates Tag reads after a %s Tag application without invalidating Category reads', async (outcome) => {
+  const work = fixture()
+  const candidate = { ...review, field_key: 'tag' }
+  const tagProposal = { source: { item, review: candidate }, decision: { action: 'accept', tag_target: { id: 'tag', name: 'Selected', revision: 8 } } } as const
+  const tagReply = { ...reply, field_key: 'tag' }
+  vi.mocked(sendReviewCommand).mockReset()
+  if (outcome === 'uncertain') vi.mocked(sendReviewCommand).mockRejectedValueOnce(new ApiError('NETWORK_ERROR')).mockResolvedValueOnce(tagReply)
+  else vi.mocked(sendReviewCommand).mockResolvedValueOnce(tagReply)
+  act(() => { work.result.current.review(tagProposal) })
+  const original = work.result.current.command
+  await act(async () => { await work.result.current.confirm() })
+  expect(work.client.getQueryState(tagKey)?.isInvalidated).toBe(true)
+  expect(work.client.getQueryState(categoryKey)?.isInvalidated).toBe(false)
+  expect(work.client.getQueryData(tagKey)).toEqual({ current: true })
+  if (outcome === 'uncertain') {
+    expect(work.result.current.phase).toBe('uncertain')
+    expect(work.result.current.command).toBe(original)
+    act(() => { window.dispatchEvent(new Event('online')) })
+    expect(sendReviewCommand).toHaveBeenCalledTimes(1)
+    await act(async () => { await work.result.current.confirm() })
+    expect(sendReviewCommand).toHaveBeenNthCalledWith(2, original, 'csrf', expect.any(AbortSignal))
+  }
+  expect(work.onConfirmed).toHaveBeenCalledWith(original, tagReply)
+  work.dispose()
+})
+
 it('does not invalidate Category reads for a rejected candidate or a pre-send failure', async () => {
   const rejected = fixture()
   act(() => { rejected.result.current.review({ source, decision: { action: 'reject' } }) })

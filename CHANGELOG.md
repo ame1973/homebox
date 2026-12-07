@@ -4,6 +4,8 @@
 
 ### Changed
 
+- Apply an explicitly reviewed Tag target without removing existing memberships, preserving independent link history and atomic search publication.
+
 - Guard reviewed Category decisions against classification counters trailing retained changes or same-dataset snapshots, with targeted revision indexes.
 
 - Apply an explicitly reviewed Category target using its complete original path, with atomic classification aggregates, search, audit and frozen reconciliation.

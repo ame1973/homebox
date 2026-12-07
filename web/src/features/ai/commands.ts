@@ -31,5 +31,6 @@ export async function sendReviewCommand(command: ReviewCommand, csrfToken: strin
 export function reviewCommandReadRoots(command: ReviewCommand): readonly (readonly string[])[] {
   const roots = [['reviews'], ['catalog'], ['holdings'], ['purchases'], ['assets'], ['media'], ['system', 'sync-status']]
   if (command.source.review.field_key === 'category' && command.decision.action !== 'reject') roots.push(['taxonomy', 'categories'])
+  if (command.source.review.field_key === 'tag' && command.decision.action !== 'reject') roots.push(['taxonomy', 'tags'])
   return roots
 }

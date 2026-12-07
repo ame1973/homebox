@@ -10,10 +10,15 @@ export type Review = components['schemas']['AIReview']
 export type ReviewPage = components['schemas']['AIReviewList']
 export type ReviewPageQuery = NonNullable<operations['get_ai_reviews']['parameters']['query']>
 export type ReviewCategoryProof = NonNullable<components['schemas']['ReviewInput']['category_path']>[number]
+export type ReviewTagProof = NonNullable<components['schemas']['ReviewInput']['tag_target']>
+type ReviewTarget =
+  | Readonly<{ category_path?: never; tag_target?: never }>
+  | Readonly<{ category_path: readonly ReviewCategoryProof[]; tag_target?: never }>
+  | Readonly<{ category_path?: never; tag_target: ReviewTagProof }>
 export type ReviewDecision = Readonly<
-  { action: 'accept'; corrected_value?: never; category_path?: readonly ReviewCategoryProof[] } |
-  { action: 'reject'; corrected_value?: never; category_path?: never } |
-  { action: 'correct'; corrected_value: string; category_path?: readonly ReviewCategoryProof[] }
+  ({ action: 'accept'; corrected_value?: never } & ReviewTarget) |
+  { action: 'reject'; corrected_value?: never; category_path?: never; tag_target?: never } |
+  ({ action: 'correct'; corrected_value: string } & ReviewTarget)
 >
 export type ReviewWriteContext = WriteContext & Readonly<{ review: Review; item: Item; expectedRevision?: never }>
 
@@ -40,13 +45,17 @@ const serializeQuery = createQuerySerializer<ReviewPageQuery>()
 const reviewPageQuerySchema: z.ZodType<ReviewPageQuery> = pageQuerySchema.extend({ state: stateSchema.optional(), item_id: idSchema.optional() })
   .refine((query) => Object.values(query).every((value) => typeof value !== 'string' || validText(value, 0, value.length)) && serializeQuery(query).length <= 16_384)
 
-const categoryProofSchema: z.ZodType<ReviewCategoryProof> = z.strictObject({ id: idSchema, name: text(1, 200), revision: revisionSchema })
-const categoryPathSchema = z.array(categoryProofSchema).min(1).max(1024)
+const classificationProofSchema: z.ZodType<ReviewTagProof> = z.strictObject({ id: idSchema, name: text(1, 200), revision: revisionSchema })
+const categoryPathSchema = z.array(classificationProofSchema).min(1).max(1024)
   .refine((path) => new Set(path.map((category) => category.id)).size === path.length)
 export const reviewDecisionSchema: z.ZodType<ReviewDecision> = z.union([
-  z.strictObject({ action: z.literal('accept'), category_path: categoryPathSchema.optional() }),
+  z.strictObject({ action: z.literal('accept'), category_path: z.undefined().optional(), tag_target: z.undefined().optional() }),
+  z.strictObject({ action: z.literal('accept'), category_path: categoryPathSchema, tag_target: z.undefined().optional() }),
+  z.strictObject({ action: z.literal('accept'), category_path: z.undefined().optional(), tag_target: classificationProofSchema }),
   z.strictObject({ action: z.literal('reject') }),
-  z.strictObject({ action: z.literal('correct'), corrected_value: text(1, 10000), category_path: categoryPathSchema.optional() }),
+  z.strictObject({ action: z.literal('correct'), corrected_value: text(1, 10000), category_path: z.undefined().optional(), tag_target: z.undefined().optional() }),
+  z.strictObject({ action: z.literal('correct'), corrected_value: text(1, 10000), category_path: categoryPathSchema, tag_target: z.undefined().optional() }),
+  z.strictObject({ action: z.literal('correct'), corrected_value: text(1, 10000), category_path: z.undefined().optional(), tag_target: classificationProofSchema }),
 ])
 export const reviewWritableField = z.enum(['keyword', 'specification', 'title', 'brand', 'model'])
 export const reviewRejectableField = z.union([reviewWritableField, z.enum(['category', 'tag'])])
@@ -57,10 +66,14 @@ export function checkedReviewDecision(review: Review, decision: unknown, itemRev
   if (field === 'category' && values.action !== 'reject') {
     const path = input(categoryPathSchema, values.category_path)
     if (values.action === 'correct') input(z.literal(path[0]!.name), values.corrected_value)
+  } else if (field === 'tag' && values.action !== 'reject') {
+    const target = input(classificationProofSchema, values.tag_target)
+    if (values.action === 'correct') input(z.literal(target.name), values.corrected_value)
   } else if (values.action !== 'reject') {
     input(reviewWritableField, field)
   }
   if (field !== 'category') input(z.undefined(), values.category_path)
+  if (field !== 'tag') input(z.undefined(), values.tag_target)
   if ((field === 'title' || field === 'brand' || field === 'model') && values.action !== 'reject') {
     input(text(field === 'title' ? 1 : 0, 300), values.action === 'accept' ? review.raw_value : values.corrected_value)
   }

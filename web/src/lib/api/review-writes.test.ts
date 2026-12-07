@@ -62,7 +62,7 @@ describe('explicit review decision transport', () => {
     expect(sent().headers.get('If-Match')).toBe('"7"')
   })
 
-  it.each(['category', 'tag'] as const)('allows only explicit rejection for a %s candidate', async (field) => {
+  it.each(['category', 'tag'] as const)('permits %s rejection but requires a target for application', async (field) => {
     const api = await import('./reviews')
     const original = { ...context(), review: { ...source, field_key: field, corrected_value: 'Private prior correction' } }
     await expect(api.submitReviewDecision({ action: 'accept' }, original)).rejects.toMatchObject({ code: 'VALIDATION_ERROR' })
@@ -108,6 +108,51 @@ describe('explicit review decision transport', () => {
     ]) await expect(api.submitReviewDecision(decision as never, original)).rejects.toMatchObject({ code: 'VALIDATION_ERROR' })
     await expect(api.submitReviewDecision({ action: 'accept', category_path: [category] }, context())).rejects.toMatchObject({ code: 'VALIDATION_ERROR' })
     await expect(api.submitReviewDecision({ action: 'accept', category_path: [category] }, { ...original, review: { ...original.review, field_key: 'tag' } })).rejects.toMatchObject({ code: 'VALIDATION_ERROR' })
+    expect(fetchMock).not.toHaveBeenCalled()
+  })
+
+  it('preserves omitted optional target fields as absent on the wire', async () => {
+    const api = await import('./reviews')
+    fetchMock.mockResolvedValueOnce(reply(accepted))
+    expect(await api.submitReviewDecision({ action: 'accept', category_path: undefined }, context())).toEqual(accepted)
+    expect(await sent().json()).toEqual({ action: 'accept', item_revision: item.revision })
+    const original = { ...context(), review: { ...source, field_key: 'category' } }
+    const response = { ...accepted, field_key: 'category' }
+    const path = [{ id: 'leaf', name: 'Selected', revision: 1 }] as const
+    fetchMock.mockResolvedValueOnce(reply(response))
+    expect(await api.submitReviewDecision({ action: 'accept', category_path: path, tag_target: undefined }, original)).toEqual(response)
+    expect(await sent().json()).toEqual({ action: 'accept', item_revision: item.revision, category_path: path })
+  })
+
+  it('sends an explicit Tag target for acceptance and correction', async () => {
+    const api = await import('./reviews')
+    const target = { id: 'tag/家\0', name: 'Selected', revision: 8 } as const
+    const original = { ...context(), review: { ...source, field_key: 'tag' } }
+    const applied = { ...accepted, field_key: 'tag' }
+    fetchMock.mockResolvedValueOnce(reply(applied))
+    expect(await api.submitReviewDecision({ action: 'accept', tag_target: target }, original)).toEqual(applied)
+    expect(await sent().json()).toEqual({ action: 'accept', item_revision: item.revision, tag_target: target })
+    expect(sent().headers.get('If-Match')).toBe('"7"')
+    const response = { ...original.review, revision: 8, state: 'corrected', corrected_value: 'Selected', effective_value: 'Selected', reviewed_at: instant }
+    fetchMock.mockResolvedValueOnce(reply(response))
+    expect(await api.submitReviewDecision({ action: 'correct', corrected_value: 'Selected', tag_target: target }, original)).toEqual(response)
+    expect(await sent().json()).toEqual({ action: 'correct', corrected_value: 'Selected', item_revision: item.revision, tag_target: target })
+  })
+
+  it('rejects malformed, mismatched or cross-field Tag targets before dispatch', async () => {
+    const api = await import('./reviews')
+    const original = { ...context(), review: { ...source, field_key: 'tag' } }
+    const target = { id: 'selected', name: 'Selected', revision: 8 }
+    for (const decision of [
+      { action: 'accept', tag_target: null }, { action: 'accept', tag_target: [] }, { action: 'accept', tag_target: { ...target, id: '' } },
+      { action: 'accept', tag_target: { ...target, name: '\ud800' } }, { action: 'accept', tag_target: { ...target, revision: 0 } },
+      { action: 'accept', tag_target: { ...target, extra: true } },
+      { action: 'accept', tag_target: JSON.parse('{"id":"selected","name":"Selected","revision":8,"__proto__":{"hidden":true}}') },
+      { action: 'correct', corrected_value: 'Different', tag_target: target }, { action: 'reject', tag_target: target },
+      { action: 'accept', tag_target: target, category_path: [{ id: 'leaf', name: 'Category', revision: 1 }] },
+    ]) await expect(api.submitReviewDecision(decision as never, original)).rejects.toMatchObject({ code: 'VALIDATION_ERROR' })
+    await expect(api.submitReviewDecision({ action: 'accept', tag_target: target }, context())).rejects.toMatchObject({ code: 'VALIDATION_ERROR' })
+    await expect(api.submitReviewDecision({ action: 'accept', tag_target: target }, { ...original, review: { ...original.review, field_key: 'category' } })).rejects.toMatchObject({ code: 'VALIDATION_ERROR' })
     expect(fetchMock).not.toHaveBeenCalled()
   })
 

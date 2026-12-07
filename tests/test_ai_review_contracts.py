@@ -106,7 +106,7 @@ class AIReviewContractTests(unittest.TestCase):
         for value in values:
             validator("AIReview").validate(value)
         description = API["paths"]["/ai/reviews/{id}"]["patch"]["description"]
-        for phrase in ("Tag candidates", "rejected", "cannot yet be accepted or corrected", "does not remove"):
+        for phrase in ("Tag rejection", "does not remove", "Category rejection"):
             self.assertIn(phrase, description)
 
     def test_category_target_decisions_match_the_review_schema(self):
@@ -130,6 +130,31 @@ class AIReviewContractTests(unittest.TestCase):
         self.reject("ReviewInput", {"action": "reject", "item_revision": 1, "category_path": [category]})
         description = API["paths"]["/ai/reviews/{id}"]["patch"]["description"]
         for phrase in ("leaf-to-root", "Category identity, name and revision", "selected leaf name"):
+            self.assertIn(phrase, description)
+
+    def test_tag_target_decisions_match_the_review_schema(self):
+        result = subprocess.run(
+            ["go", "-C", "server", "test", "./internal/httpapi", "-run",
+             "^TestReviewHTTPTagSelectionUsesExactTargetAndOriginalProofs$", "-count=1", "-v"],
+            cwd=ROOT, env={**os.environ, "CGO_ENABLED": "0"}, capture_output=True,
+            text=True, check=True, timeout=300,
+        )
+        marker = "REVIEW_HTTP_TAG_TARGET_CONTRACT "
+        values = [json.loads(line.split(marker, 1)[1]) for line in result.stdout.splitlines() if marker in line]
+        self.assertEqual(["accepted", "corrected"], [value["state"] for value in values])
+        self.assertTrue(all(value["field_key"] == "tag" for value in values))
+        for value in values:
+            validator("AIReview").validate(value)
+        tag = {"id": "tag", "name": "Selected", "revision": 7}
+        validator("ReviewInput").validate({"action": "accept", "item_revision": 1, "tag_target": tag})
+        validator("ReviewInput").validate({"action": "correct", "item_revision": 1, "corrected_value": "Selected", "tag_target": tag})
+        for target in (None, {**tag, "revision": 0}, {**tag, "name": ""}, {**tag, "extra": True}):
+            self.reject("ReviewInput", {"action": "accept", "item_revision": 1, "tag_target": target})
+        category = [{"id": "leaf", "name": "Category", "revision": 1}]
+        self.reject("ReviewInput", {"action": "reject", "item_revision": 1, "tag_target": tag},
+                    {"action": "accept", "item_revision": 1, "category_path": category, "tag_target": tag})
+        description = API["paths"]["/ai/reviews/{id}"]["patch"]["description"]
+        for phrase in ("tag_target", "without removing other memberships", "100 Tags"):
             self.assertIn(phrase, description)
 
     def test_review_decision_requires_original_item_revision_and_exact_correction_intent(self):

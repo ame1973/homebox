@@ -167,7 +167,7 @@ func (a *Auth) backfillSyncItem(ctx context.Context, token, grant, key string, r
 // The current and newly frozen payload must both remain exact after audit and
 // session activity; a retained revision may never acquire a second change here.
 func verifySyncFrozenUpsert(ctx context.Context, tx *sql.Tx, kind, id string, revision, watermark int64, expected, created string) error {
-	if kind != "item" && kind != "ai_review" && kind != "category" {
+	if kind != "item" && kind != "ai_review" && kind != "category" && kind != "tag" && kind != "item_tag" {
 		return ErrDomainState
 	}
 	// Keep the allowlisted kind literal so SQLite can use Item/Review partial indexes.

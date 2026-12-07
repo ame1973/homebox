@@ -157,7 +157,7 @@ export interface paths {
         readonly head?: never;
         /**
          * Review AI finding
-         * @description Requires the original review revision in If-Match and the original owning Item revision in the body. Keyword, specification, title, brand and model candidates support accept, correct and reject. Category acceptance or correction requires the explicitly reviewed leaf-to-root category_path, including each real Category identity, name and revision. A Category correction must exactly match the selected leaf name; acceptance retains the original candidate text while applying the explicitly chosen Category. Category rejection leaves the current classification unchanged. Tag candidates may be rejected but cannot yet be accepted or corrected; rejection does not remove existing tags. Accepting or correcting title, brand or model explicitly updates only that curated Item field. The title must contain 1–300 Unicode code points; brand and model allow 0–300. A correction must be nonempty. Rejection does not undo a separately curated Item field. Invalid suggestions can still be rejected. Review, Item, approved Item/Unit search, audit and frozen changes commit atomically. No automatic retry or replay is authorized; original-key reconciliation returns its frozen reply.
+         * @description Requires the original review revision in If-Match and the original owning Item revision in the body. Keyword, specification, title, brand and model candidates support accept, correct and reject. Category acceptance or correction requires the explicitly reviewed leaf-to-root category_path, including each real Category identity, name and revision. A Category correction must exactly match the selected leaf name; acceptance retains the original candidate text while applying the explicitly chosen Category. Category rejection leaves the current classification unchanged. Tag acceptance or correction requires an explicitly reviewed tag_target containing the selected existing Tag identity, name and revision. Tag correction must exactly match that Tag's name. Acceptance or correction adds the selected Tag if absent without removing other memberships; a new assignment must not exceed 100 Tags. Tag rejection does not remove existing tags. Accepting or correcting title, brand or model explicitly updates only that curated Item field. The title must contain 1–300 Unicode code points; brand and model allow 0–300. A correction must be nonempty. Rejection does not undo a separately curated Item field. Invalid suggestions can still be rejected. Review, Item, approved Item/Unit search, audit and frozen changes commit atomically. No automatic retry or replay is authorized; original-key reconciliation returns its frozen reply.
          */
         readonly patch: operations["patch_ai_reviews_id"];
         readonly trace?: never;
@@ -4015,11 +4015,17 @@ export interface components {
                 readonly name: string;
                 readonly revision: number;
             }[];
-            /** @description Required only for correction; title, brand and model corrections are limited to 300 code points by the reviewed source field. A Category correction must match the selected leaf's current name. */
+            /** @description Required only for correction; title, brand and model corrections are limited to 300 code points by the reviewed source field. A classification correction must match the selected Category or Tag name. */
             readonly corrected_value?: string;
             /** @description Original revision of the Item reviewed alongside the candidate. */
             readonly item_revision: number;
-        } & (unknown & unknown);
+            /** @description Exact original identity, name and revision of the selected existing Tag, required only for Tag acceptance or correction. */
+            readonly tag_target?: {
+                readonly id: string;
+                readonly name: string;
+                readonly revision: number;
+            };
+        } & (unknown & unknown & unknown);
         readonly SearchCoverage: {
             readonly compatible_images: number;
             readonly complete: boolean;

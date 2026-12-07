@@ -1404,8 +1404,18 @@ const correctedCategoryReview = reviewAPI.submitReviewDecision({ action: 'correc
 const incompleteCategoryProof = reviewAPI.submitReviewDecision({ action: 'accept', category_path: [{ id: 'leaf', revision: 2 }] }, reviewContext)
 // @ts-expect-error Rejection must not carry a target classification.
 const categoryPathOnRejection = reviewAPI.submitReviewDecision({ action: 'reject', category_path: categoryProof }, reviewContext)
+const tagProof = { id: 'tag', name: 'Selected', revision: 2 } as const
+const selectedTagReview = reviewAPI.submitReviewDecision({ action: 'accept', tag_target: tagProof }, reviewContext)
+const correctedTagReview = reviewAPI.submitReviewDecision({ action: 'correct', corrected_value: 'Selected', tag_target: tagProof }, reviewContext)
+// @ts-expect-error A Tag proof must contain its original identity, name and revision.
+const incompleteTagProof = reviewAPI.submitReviewDecision({ action: 'accept', tag_target: { id: 'tag', revision: 2 } }, reviewContext)
+// @ts-expect-error A single decision cannot simultaneously select a Category and a Tag.
+const competingReviewTargets = reviewAPI.submitReviewDecision({ action: 'accept', category_path: categoryProof, tag_target: tagProof }, reviewContext)
+// @ts-expect-error Rejection carries no Tag target.
+const tagTargetOnRejection = reviewAPI.submitReviewDecision({ action: 'reject', tag_target: tagProof }, reviewContext)
 void [reviewWireInput, reviewWireWithoutItem, acceptedReview, correctedReview, correctionWithoutValue, acceptWithCorrection, looseReviewItemProof, looseReviewProof,
-  selectedCategoryReview, correctedCategoryReview, incompleteCategoryProof, categoryPathOnRejection]
+  selectedCategoryReview, correctedCategoryReview, incompleteCategoryProof, categoryPathOnRejection, selectedTagReview, correctedTagReview,
+  incompleteTagProof, competingReviewTargets, tagTargetOnRejection]
 
 declare const reviewModels: typeof import('../src/features/ai/model')
 declare const reviewCommands: typeof import('../src/features/ai/commands')

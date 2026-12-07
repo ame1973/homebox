@@ -11,9 +11,8 @@ request accepts one each of `state`, `item_id`, `limit` and `cursor`; unknown,
 duplicate, malformed or over-16-KiB query strings are rejected. The session is
 checked again after body reading inside the Store transaction. Protected
 `PATCH /api/v1/ai/reviews/{id}` delegates explicit decisions to `Reviews.Decide`
-for retained `keyword`, `specification`, `title`, `brand`, `model` and `category`
-candidates. Tag candidates currently support rejection only. Tag acceptance or
-correction, the browser review screen, optional worker, candidate producer,
+for retained `keyword`, `specification`, `title`, `brand`, `model`, `category` and
+`tag` candidates. The browser review screen, optional worker, candidate producer,
 rebuild scheduling, model inventory and complete legacy backfill remain
 unfinished. The stateless browser `fetchReviewPage` adapter makes one
 caller-cancellable network request, validates complete source, state-dependent
@@ -56,17 +55,15 @@ preserve the submitted correction rather than adopting a later edit. A stale
 review or Item proof is a conflict. A matching revision assumes all legitimate
 candidate changes advance their counter atomically; it cannot detect every
 out-of-band database rewrite between a source read and a decision. The current
-method permits Category acceptance or correction only with an explicit reviewed
-Category path; Tag candidates support rejection only. Unknown field keys fail
-closed. A new action always records a decision, including repeated equal intent.
+method permits Category and Tag acceptance or correction only with their explicit
+reviewed targets. Unknown field keys fail closed. A new action always records a
+decision, including repeated equal intent.
 
 A Category/Tag rejection sets the review's effective value to null without
 removing or changing the Item's existing category or Tag memberships, even if
 the review was previously accepted or corrected. It does not interpret candidate
 text as a classification identity. The same original review and Item revisions,
 transactional publication and explicit original-key reconciliation apply.
-Choosing a Tag target for acceptance or correction is not yet implemented; use
-the separate curated Tag workflow in the meantime.
 
 ### Explicit Category target
 
@@ -103,6 +100,35 @@ submitted path is bound by the request fingerprint but is not stored as a readab
 before-image. An exact original-key reconciliation does not reapply the Category,
 even after it was changed or the originally selected Category was deleted.
 
+### Explicit Tag target
+
+To accept or correct a Tag candidate, the caller selects an existing Tag and
+sends its exact original `{id, name, revision}` as `tag_target`. The server checks
+that target against its actual source, retained revision history and current
+projection in the same transaction. It never chooses a Tag from candidate text
+and does not create a new Tag. `accept` retains the original candidate as its
+effective review value; `correct` requires the selected Tag's exact name. Either
+action adds the selected Tag when absent, preserving all existing memberships.
+Rejection never removes a previously assigned Tag; removal is a separate explicit
+curated Tag action.
+
+A new assignment may create at most 100 total Tag memberships, matching the normal
+Tag-set write limit. Retained larger legacy sets are never truncated; an explicit
+decision for a Tag already in such a set is still allowed, but adding another
+requires reducing the set first. When an absent pair is added, its independent
+canonical Item/Tag counter advances from its retained value, or starts at one
+only when the counter/history/floor checks permit it. The Tag aggregate, membership,
+Item, review, search, audit and frozen changes commit together. Already-present
+membership is left unchanged, including a missing derived membership projection.
+The audit note records the reviewed Tag proof and whether it was already assigned;
+original-key reconciliation returns the frozen review without re-adding a later
+removed Tag, even after the Tag has been deleted. The transaction snapshots and
+rechecks every other actual Item/Tag owner of the selected Tag, including each
+owner's source, independent Item/link counters, their retained revision bounds and
+any present Item/link projection; missing unrelated derived rows are not repaired. Matching retained changes and
+same-dataset snapshots are checked before and after the transaction. This relies
+on a truthful retention floor, not proof of history removed outside the protocol.
+
 For the selected free-text candidate, `accept` makes the original raw text
 effective, `correct` makes the submitted correction effective, and `reject`
 removes any effective contribution. A later explicit decision may change a
@@ -131,20 +157,21 @@ Item/Tag memberships, including their source counters and any existing current
 projection bytes and timestamps. It validates them again after the last mandatory
 transaction write. Comparing approved search text alone is insufficient: different
 classification sources can produce identical text. A present Item Category and
-an explicitly selected Category must each have a valid current projection. Missing
-ancestor, Tag or membership current projections are not silently repaired; an
-explicit Category reassignment publishes the ancestor aggregates it changes.
+an explicitly selected Category or Tag must each have a valid current projection.
+Missing unrelated ancestor, Tag or membership current projections are not silently
+repaired; an explicit Category reassignment or Tag addition publishes the
+classification aggregates it changes.
 An invalid source or unexpected changed, inserted or removed current projection
 fails the decision and rolls it back. These
 checks do not prove historical classification completeness or detect every
-out-of-band rewrite before the original proof was obtained. Full membership and
-ancestor traversal, SQLite allocations and target-NAS latency are not bounded by
-one page or measured here.
+out-of-band rewrite before the original proof was obtained. Full Item membership,
+selected-Tag owner and Category-ancestor traversal, SQLite allocations and target-NAS
+latency are not bounded by one page or measured here.
 
 The private mutation event and 30-day idempotent response contain the full review
 response, including raw and corrected candidate text; protect the database and
 its backups accordingly. The audit associates the result with the authenticated
-administrator and dataset. Except for the Category target details described
+administrator and dataset. Except for the classification target details described
 above, the original request and Item proof are retained only as a fingerprint,
 not as a readable complete before-image. This is not proof
 that legacy states were human-approved or that a model or source image is genuine.
@@ -188,8 +215,9 @@ authoritative.
 The PATCH route accepts an exact path-safe review ID, no query, a strong quoted
 original review revision in `If-Match`, and an `application/json` body up to
 128 KiB with `action`, original `item_revision`, `corrected_value` only for
-`correct`, and `category_path` only for an explicit Category acceptance or
-correction. It requires the configured Origin, completed session, CSRF token,
+`correct`, and exactly one applicable `category_path` or `tag_target` for an
+explicit classification acceptance or correction. It requires the configured
+Origin, completed session, CSRF token,
 client version and idempotency key. Unknown/duplicate fields, invalid Unicode,
 unsafe integers, unsupported content encoding and malformed revisions are
 rejected; the Store revalidates the session and source after body reading.
@@ -201,9 +229,10 @@ candidate fields fail validation instead of applying an incomplete classificatio
 The stateless browser `submitReviewDecision` adapter requires the whole original
 review and Item resources, derives the two revision proofs from those snapshots,
 and checks the exact response identity, source fields, decision, independent
-revision and ETag. For a Category application it validates proof shape, unique
-identities, correction/leaf-name agreement and serialized body size; it cannot
-independently certify that the supplied path is complete or current. It sends
+revision and ETag. For a classification application it validates target shape,
+unique Category identities, correction/target-name agreement and serialized body
+size; it cannot independently certify that the supplied target is complete or
+current. It sends
 once with caller-owned cancellation and does not
 persist, automatically retry or install a frozen response as current state. A
 timeout or cancellation after dispatch does not prove the server rolled back: a
@@ -226,8 +255,9 @@ a fresh key without credentials. Dispatch revalidates that context, uses the
 caller-provided CSRF and signal, and never reads/rebases/retries automatically.
 After any dispatched attempt, a future foreground controller must invalidate
 review, catalog, holding, purchase, Asset, Media and sync-status reads rather
-than install a frozen acknowledgement. For Category acceptance or correction it
-also invalidates Category reads after a possible dispatch. These model and command
+than install a frozen acknowledgement. For Category or Tag acceptance or
+correction it also invalidates the corresponding taxonomy reads after a possible
+dispatch. These model and command
 helpers are not a review screen, image viewer, batch workflow or legacy backfill.
 
 ## Live pagination

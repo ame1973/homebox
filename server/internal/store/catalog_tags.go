@@ -2,10 +2,12 @@ package store
 
 import "context"
 
+const maxItemTags = 100
+
 // ReplaceTags applies one complete reviewed set, not a truncated membership page.
 // A nil slice is not the contracted empty JSON array; callers must be explicit.
 func (catalog *Catalog) ReplaceTags(ctx context.Context, token, key, itemID string, revision int64, tagIDs []string) (Item, error) {
-	if tagIDs == nil || len(tagIDs) > 100 {
+	if tagIDs == nil || len(tagIDs) > maxItemTags {
 		return Item{}, ErrDomainInput
 	}
 	ids := append([]string{}, tagIDs...)

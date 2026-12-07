@@ -24,6 +24,10 @@ _Avoid_: Automatic approval, model result
 An existing Category explicitly chosen by a reviewer as the target of a classification decision. Its path provides context; candidate text alone does not identify it.
 _Avoid_: Inferred Category, candidate label as identity
 
+**Selected Tag**:
+An existing Tag explicitly chosen by a reviewer as the target of a classification decision. Adding it does not imply removing other Tags.
+_Avoid_: Inferred Tag, candidate label as identity
+
 **Effective review value**:
 The value selected by an acceptance or correction; a pending or rejected candidate has none. It can differ from a curated Item field after a later manual edit.
 _Avoid_: Current Item value, original candidate
