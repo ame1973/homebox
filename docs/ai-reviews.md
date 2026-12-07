@@ -66,7 +66,8 @@ previous decision. Raw text remains private; acceptance or rejection retains the
 current corrected value, while a later correction replaces it. Earlier decisions
 made by this service retain their responses in immutable events, but old review
 history is not inferred. An accepted value can be empty if that is the retained
-raw source. Existing manually curated Item fields are not overwritten.
+raw source. Keyword and specification decisions do not overwrite manually curated
+Item fields.
 
 In one immediate transaction the service validates actual source and independent
 counters, checks retained revision bounds and any present current projections,
@@ -80,6 +81,19 @@ a failed check or failed COMMIT returns no result. Missing current projections
 for these identities may be published by this explicit decision if their real
 source and retained counters pass; a conflicting present projection fails
 without repair. This is not a general legacy-backfill operation.
+
+The decision also snapshots the actual Category path, assigned Tags and canonical
+Item/Tag memberships, including their source counters and any existing current
+projection bytes and timestamps. It validates them again after the last mandatory
+transaction write. Comparing approved search text alone is insufficient: different
+classification sources can produce identical text. A selected Category's current
+projection is required; a missing ancestor, Tag or membership current projection
+is left missing rather than silently repaired. An invalid source or changed,
+inserted or removed current projection fails the decision and rolls it back. These
+checks do not prove historical classification completeness or detect every
+out-of-band rewrite before the original proof was obtained. Full membership and
+ancestor traversal, SQLite allocations and target-NAS latency are not bounded by
+one page or measured here.
 
 The private mutation event and 30-day idempotent response contain the full review
 response, including raw and corrected candidate text; protect the database and

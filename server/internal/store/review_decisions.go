@@ -63,6 +63,14 @@ func (reviews *Reviews) Decide(ctx context.Context, token, key, id string, revis
 				return Review{}, err
 			}
 		}
+		categories, err := readReviewCategoryAuthority(ctx, m.tx, item.CategoryID)
+		if err != nil {
+			return Review{}, err
+		}
+		tags, err := readReviewTagAuthority(ctx, m.tx, item.ID)
+		if err != nil {
+			return Review{}, err
+		}
 		for _, target := range []struct {
 			kind, id string
 			revision int64
@@ -240,6 +248,20 @@ func (reviews *Reviews) Decide(ctx context.Context, token, key, id string, revis
 				if err = verifySyncTaxonomyCoverageEntry(ctx, m.tx, "category", *item.CategoryID); err != nil {
 					return err
 				}
+			}
+			actualCategories, err := readReviewCategoryAuthority(ctx, m.tx, item.CategoryID)
+			if err != nil {
+				return err
+			}
+			if !reflect.DeepEqual(categories, actualCategories) {
+				return ErrDomainState
+			}
+			actualTags, err := readReviewTagAuthority(ctx, m.tx, item.ID)
+			if err != nil {
+				return err
+			}
+			if !slices.Equal(tags, actualTags) {
+				return ErrDomainState
 			}
 			actualIDs, err := queryIDs(ctx, m.tx, "SELECT id FROM item_units WHERE item_id=? ORDER BY id", item.ID)
 			if err != nil {

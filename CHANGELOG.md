@@ -4,6 +4,8 @@
 
 ### Changed
 
+- Recheck actual Category ancestry, Tag membership and present classification projections before committing a review decision, even when derived search text is unchanged.
+
 - Apply explicit title, brand and model review decisions to the selected Item field using original Item/review proofs, preserving later manual edits and keeping rejection separate from Item-field reversal.
 
 - Prepare volatile reviewed free-text commands from complete, Item-bracketed review pages without automatic replay or a review screen.
