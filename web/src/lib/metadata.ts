@@ -22,6 +22,7 @@ export async function readAllMetadata<T extends Identified>(
   const cursors = new Set<string>()
   let cursor: string | undefined
   do {
+    if (signal.aborted) throw new ApiError('REQUEST_ABORTED')
     const page = await readPage({ limit: 100, ...(cursor ? { cursor } : {}) }, signal)
     if (signal.aborted) throw new ApiError('REQUEST_ABORTED')
     for (const record of page.data) {
