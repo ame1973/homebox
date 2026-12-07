@@ -67,6 +67,20 @@ it.each(['category', 'tag'] as const)('freezes and sends only a %s rejection wit
   expect(() => freezeReviewCommand({ source: selected, decision: { action: 'correct', corrected_value: 'other' } })).toThrowError(expect.objectContaining({ code: 'VALIDATION_ERROR' }))
 })
 
+it('freezes and dispatches the exact reviewed category path without rebasing', async () => {
+  const selected = { item, review: { ...review, field_key: 'category' } }
+  const path = [{ id: 'leaf', name: 'Selected', revision: 8 }, { id: 'root', name: 'Root', revision: 3 }]
+  const command = freezeReviewCommand({ source: selected, decision: { action: 'correct', corrected_value: 'Selected', category_path: path } })
+  path[0]!.name = 'Changed'
+  await sendReviewCommand(command, 'csrf', new AbortController().signal)
+  expect(command.decision).toEqual({ action: 'correct', corrected_value: 'Selected', category_path: [{ id: 'leaf', name: 'Selected', revision: 8 }, { id: 'root', name: 'Root', revision: 3 }] })
+  expect(Object.isFrozen(command.decision.category_path)).toBe(true)
+  expect(Object.isFrozen(command.decision.category_path![0])).toBe(true)
+  expect(api.submitReviewDecision).toHaveBeenCalledExactlyOnceWith(command.decision, expect.objectContaining({ review: selected.review, item, idempotencyKey: command.key }))
+  const tooLarge = Array.from({ length: 200 }, (_, index) => ({ id: String(index), name: '😀'.repeat(200), revision: 1 }))
+  expect(() => freezeReviewCommand({ source: selected, decision: { action: 'accept', category_path: tooLarge } })).toThrowError(expect.objectContaining({ code: 'VALIDATION_ERROR' }))
+})
+
 it('does not accept a caller-supplied key while freezing a new review', () => {
   expect(() => freezeReviewCommand({ source, decision: { action: 'reject' }, key: 'caller-key' } as never)).toThrowError(expect.objectContaining({ code: 'VALIDATION_ERROR' }))
 })
@@ -81,6 +95,13 @@ it('requires explicit original-key reconciliation and never retries after reconn
   await expect(sendReviewCommand({ ...command, key: 'short' }, 'csrf', next)).rejects.toMatchObject({ code: 'VALIDATION_ERROR' })
 })
 
-it('invalidates review and dependent actual-source reads, without unrelated auth invalidation', () => {
-  expect(reviewCommandReadRoots()).toEqual([['reviews'], ['catalog'], ['holdings'], ['purchases'], ['assets'], ['media'], ['system', 'sync-status']])
+it('invalidates taxonomy Categories only for an applied Category decision', () => {
+  const common = [['reviews'], ['catalog'], ['holdings'], ['purchases'], ['assets'], ['media'], ['system', 'sync-status']]
+  const freeText = freezeReviewCommand({ source, decision: { action: 'accept' } })
+  expect(reviewCommandReadRoots(freeText)).toEqual(common)
+  const category = { item, review: { ...review, field_key: 'category' } }
+  const rejected = freezeReviewCommand({ source: category, decision: { action: 'reject' } })
+  expect(reviewCommandReadRoots(rejected)).toEqual(common)
+  const applied = freezeReviewCommand({ source: category, decision: { action: 'accept', category_path: [{ id: 'leaf', name: 'Selected', revision: 2 }] } })
+  expect(reviewCommandReadRoots(applied)).toEqual([...common, ['taxonomy', 'categories']])
 })

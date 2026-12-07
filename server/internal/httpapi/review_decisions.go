@@ -1,6 +1,7 @@
 package httpapi
 
 import (
+	"encoding/json"
 	"errors"
 	"net/http"
 	"strconv"
@@ -11,8 +12,8 @@ import (
 
 const reviewDecisionBodyLimit = 128 << 10
 
-// Free-text and curated Item-field decisions are available; Category and Tag
-// candidates still fail closed until their own workflows are implemented.
+// Classification application requires the exact reviewed Category path;
+// Tag candidates still permit rejection only.
 func (a *authAPI) serveReviewDecision(w http.ResponseWriter, r *http.Request, requestID string) bool {
 	prefix := reviewListPath + "/"
 	if !strings.HasPrefix(r.URL.Path, prefix) {
@@ -54,12 +55,12 @@ func (a *authAPI) serveReviewDecision(w http.ResponseWriter, r *http.Request, re
 }
 
 func reviewDecisionValidation(w http.ResponseWriter, requestID string) bool {
-	writeError(w, http.StatusUnprocessableEntity, "VALIDATION_ERROR", "Supply one review action, the reviewed Item revision and a correction only when correcting.", requestID)
+	writeError(w, http.StatusUnprocessableEntity, "VALIDATION_ERROR", "Supply a valid review action, Item proof and any required reviewed Category path.", requestID)
 	return false
 }
 
 func readReviewDecision(w http.ResponseWriter, r *http.Request, requestID string) (store.ReviewDecision, bool) {
-	values, ok := readJSONObject(w, r, requestID, reviewDecisionBodyLimit, "action", "corrected_value", "item_revision")
+	values, ok := readJSONObject(w, r, requestID, reviewDecisionBodyLimit, "action", "corrected_value", "item_revision", "category_path")
 	if !ok {
 		return store.ReviewDecision{}, false
 	}
@@ -84,6 +85,28 @@ func readReviewDecision(w http.ResponseWriter, r *http.Request, requestID string
 	} else if present {
 		return store.ReviewDecision{}, reviewDecisionValidation(w, requestID)
 	}
+	if raw, present := values["category_path"]; present {
+		var entries []json.RawMessage
+		if input.Action == "reject" || len(raw) == 0 || raw[0] != '[' || json.Unmarshal(raw, &entries) != nil || len(entries) == 0 || len(entries) > store.MaxReviewCategoryPath {
+			return store.ReviewDecision{}, reviewDecisionValidation(w, requestID)
+		}
+		input.CategoryPath = make([]store.ReviewCategoryProof, 0, len(entries))
+		seen := make(map[string]bool, len(entries))
+		for _, entry := range entries {
+			fields, ok := parseJSONObject(w, requestID, entry, "id", "name", "revision")
+			if !ok {
+				return store.ReviewDecision{}, false
+			}
+			id, validID := jsonString(fields["id"], 1, 128)
+			name, validName := jsonString(fields["name"], 1, 200)
+			categoryRevision, validRevision := exactSafeInteger(fields["revision"])
+			if !validID || !validName || !validRevision || categoryRevision < 1 || seen[*id] {
+				return store.ReviewDecision{}, reviewDecisionValidation(w, requestID)
+			}
+			seen[*id] = true
+			input.CategoryPath = append(input.CategoryPath, store.ReviewCategoryProof{ID: *id, Name: *name, Revision: categoryRevision})
+		}
+	}
 	return input, true
 }
 
@@ -97,11 +120,11 @@ func writeReviewDecisionError(w http.ResponseWriter, err error, requestID string
 		reviewDecisionValidation(w, requestID)
 		return
 	case errors.Is(err, store.ErrNotFound):
-		status, code, message = http.StatusNotFound, "NOT_FOUND", "The review or owning resource does not exist."
+		status, code, message = http.StatusNotFound, "NOT_FOUND", "The review, owning Item or selected Category does not exist."
 	case errors.Is(err, store.ErrPreconditionRequired):
 		status, code, message = http.StatusConflict, "PRECONDITION_REQUIRED", "Send the original review and Item revisions."
 	case errors.Is(err, store.ErrRevisionConflict):
-		status, code, message = http.StatusConflict, "REVISION_CONFLICT", "The reviewed candidate or Item changed. Refresh and review before submitting again."
+		status, code, message = http.StatusConflict, "REVISION_CONFLICT", "The reviewed candidate, Item or selected Category changed. Refresh and review before submitting again."
 	case errors.Is(err, store.ErrIdempotencyExpired):
 		status, code, message = http.StatusConflict, "IDEMPOTENCY_EXPIRED", "The original acknowledgement expired. Review current state before using a new key."
 	}

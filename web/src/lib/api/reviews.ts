@@ -9,7 +9,12 @@ import type { components, operations } from './schema'
 export type Review = components['schemas']['AIReview']
 export type ReviewPage = components['schemas']['AIReviewList']
 export type ReviewPageQuery = NonNullable<operations['get_ai_reviews']['parameters']['query']>
-export type ReviewDecision = Readonly<{ action: 'accept' | 'reject'; corrected_value?: never } | { action: 'correct'; corrected_value: string }>
+export type ReviewCategoryProof = NonNullable<components['schemas']['ReviewInput']['category_path']>[number]
+export type ReviewDecision = Readonly<
+  { action: 'accept'; corrected_value?: never; category_path?: readonly ReviewCategoryProof[] } |
+  { action: 'reject'; corrected_value?: never; category_path?: never } |
+  { action: 'correct'; corrected_value: string; category_path?: readonly ReviewCategoryProof[] }
+>
 export type ReviewWriteContext = WriteContext & Readonly<{ review: Review; item: Item; expectedRevision?: never }>
 
 const stateSchema = z.enum(['needs_review', 'accepted', 'corrected', 'rejected'])
@@ -35,19 +40,31 @@ const serializeQuery = createQuerySerializer<ReviewPageQuery>()
 const reviewPageQuerySchema: z.ZodType<ReviewPageQuery> = pageQuerySchema.extend({ state: stateSchema.optional(), item_id: idSchema.optional() })
   .refine((query) => Object.values(query).every((value) => typeof value !== 'string' || validText(value, 0, value.length)) && serializeQuery(query).length <= 16_384)
 
+const categoryProofSchema: z.ZodType<ReviewCategoryProof> = z.strictObject({ id: idSchema, name: text(1, 200), revision: revisionSchema })
+const categoryPathSchema = z.array(categoryProofSchema).min(1).max(1024)
+  .refine((path) => new Set(path.map((category) => category.id)).size === path.length)
 export const reviewDecisionSchema: z.ZodType<ReviewDecision> = z.union([
-  z.strictObject({ action: z.enum(['accept', 'reject']) }),
-  z.strictObject({ action: z.literal('correct'), corrected_value: text(1, 10000) }),
+  z.strictObject({ action: z.literal('accept'), category_path: categoryPathSchema.optional() }),
+  z.strictObject({ action: z.literal('reject') }),
+  z.strictObject({ action: z.literal('correct'), corrected_value: text(1, 10000), category_path: categoryPathSchema.optional() }),
 ])
 export const reviewWritableField = z.enum(['keyword', 'specification', 'title', 'brand', 'model'])
 export const reviewRejectableField = z.union([reviewWritableField, z.enum(['category', 'tag'])])
 
-export function checkedReviewDecision(review: Review, decision: unknown): ReviewDecision {
+export function checkedReviewDecision(review: Review, decision: unknown, itemRevision: number): ReviewDecision {
   const values = input(reviewDecisionSchema, decision)
-  const field = input(values.action === 'reject' ? reviewRejectableField : reviewWritableField, review.field_key)
+  const field = input(reviewRejectableField, review.field_key)
+  if (field === 'category' && values.action !== 'reject') {
+    const path = input(categoryPathSchema, values.category_path)
+    if (values.action === 'correct') input(z.literal(path[0]!.name), values.corrected_value)
+  } else if (values.action !== 'reject') {
+    input(reviewWritableField, field)
+  }
+  if (field !== 'category') input(z.undefined(), values.category_path)
   if ((field === 'title' || field === 'brand' || field === 'model') && values.action !== 'reject') {
     input(text(field === 'title' ? 1 : 0, 300), values.action === 'accept' ? review.raw_value : values.corrected_value)
   }
+  input(z.number().max(128 * 1024), new TextEncoder().encode(JSON.stringify({ ...values, item_revision: itemRevision })).byteLength)
   return values
 }
 
@@ -67,7 +84,7 @@ export async function submitReviewDecision(decision: ReviewDecision, context: Re
   const id = input(pathIDSchema, review.id)
   input(z.undefined(), context.expectedRevision)
   input(z.literal(review.item_id), item.id)
-  const values = checkedReviewDecision(review, decision)
+  const values = checkedReviewDecision(review, decision, item.revision)
   const body = { ...values, item_revision: item.revision }
   const headers = revisionHeaders({ ...context, expectedRevision: review.revision })
   return requestData(context.signal, (signal) => apiClient.PATCH('/ai/reviews/{id}', { signal, body, params: { path: { id }, header: headers } }), reviewSchema, 30_000,

@@ -11,11 +11,12 @@ import (
 )
 
 // ReviewDecision carries the Item proof actually reviewed alongside the candidate.
-// Category and Tag candidates can be rejected but not applied by this command.
+// A Category application also requires its complete explicitly reviewed path.
 type ReviewDecision struct {
-	Action         string  `json:"action"`
-	CorrectedValue *string `json:"corrected_value,omitempty"`
-	ItemRevision   int64   `json:"item_revision"`
+	Action         string                `json:"action"`
+	CorrectedValue *string               `json:"corrected_value,omitempty"`
+	ItemRevision   int64                 `json:"item_revision"`
+	CategoryPath   []ReviewCategoryProof `json:"category_path,omitempty"`
 }
 
 // Decide records one explicit review and publishes its derived search in the same
@@ -24,7 +25,14 @@ func (reviews *Reviews) Decide(ctx context.Context, token, key, id string, revis
 	if ctx == nil || reviews == nil || reviews.auth == nil || reviews.auth.store == nil || reviews.auth.store.db == nil || !validDomainID(id) {
 		return Review{}, ErrDomainInput
 	}
+	if len(input.CategoryPath) > MaxReviewCategoryPath {
+		return Review{}, ErrDomainInput
+	}
 	input.CorrectedValue = snapshotPurchaseString(input.CorrectedValue)
+	input.CategoryPath = slices.Clone(input.CategoryPath)
+	if input.CategoryPath != nil && (!validReviewCategoryPath(input.CategoryPath) || input.Action == "reject") {
+		return Review{}, ErrDomainInput
+	}
 	if err := validExpectedRevision(revision); err != nil {
 		return Review{}, err
 	}
@@ -51,8 +59,15 @@ func (reviews *Reviews) Decide(ctx context.Context, token, key, id string, revis
 		}
 		switch before.FieldKey {
 		case "keyword", "specification", "title", "brand", "model":
-		case "category", "tag":
-			if input.Action != "reject" {
+			if input.CategoryPath != nil {
+				return Review{}, ErrDomainInput
+			}
+		case "category":
+			if input.Action != "reject" && len(input.CategoryPath) == 0 {
+				return Review{}, ErrDomainInput
+			}
+		case "tag":
+			if input.Action != "reject" || input.CategoryPath != nil {
 				return Review{}, ErrDomainInput
 			}
 		default:
@@ -70,6 +85,17 @@ func (reviews *Reviews) Decide(ctx context.Context, token, key, id string, revis
 		categories, err := readReviewCategoryAuthority(ctx, m.tx, item.CategoryID)
 		if err != nil {
 			return Review{}, err
+		}
+		previousCategory := snapshotPurchaseString(item.CategoryID)
+		var targetCategories []reviewCategoryAuthority
+		if before.FieldKey == "category" && input.Action != "reject" {
+			targetCategories, err = readReviewCategoryTarget(ctx, m.tx, input.CategoryPath)
+			if err != nil {
+				return Review{}, err
+			}
+			if input.Action == "correct" && *input.CorrectedValue != targetCategories[0].category.Name {
+				return Review{}, ErrDomainInput
+			}
 		}
 		tags, err := readReviewTagAuthority(ctx, m.tx, item.ID)
 		if err != nil {
@@ -186,6 +212,53 @@ func (reviews *Reviews) Decide(ctx context.Context, token, key, id string, revis
 				item.ItemData = after
 			}
 		}
+		categoryChanged := false
+		if before.FieldKey == "category" && input.Action != "reject" {
+			targetID := input.CategoryPath[0].ID
+			categoryChanged = !sameParent(previousCategory, &targetID)
+			if categoryChanged {
+				if err = requireDomainRow(m.tx.ExecContext(ctx, "UPDATE items SET category_id=? WHERE id=?", targetID, item.ID)); err != nil {
+					return Review{}, err
+				}
+				for _, categoryID := range []*string{previousCategory, &targetID} {
+					if categoryID != nil {
+						if err = m.touchCategoryPath(*categoryID); err != nil {
+							return Review{}, err
+						}
+					}
+				}
+				item.CategoryID = &targetID
+			}
+			audit, err := json.Marshal(struct {
+				PreviousCategoryID *string             `json:"previous_category_id"`
+				Category           ReviewCategoryProof `json:"category"`
+			}{previousCategory, input.CategoryPath[0]})
+			if err != nil {
+				return Review{}, err
+			}
+			m.note = string(audit)
+		}
+		expectedCategories, err := expectedReviewCategoryPath(m, categories, categoryChanged, instant)
+		if err != nil {
+			return Review{}, err
+		}
+		expectedTargets, err := expectedReviewCategoryPath(m, targetCategories, categoryChanged, instant)
+		if err != nil {
+			return Review{}, err
+		}
+		if categoryChanged {
+			expectedIDs := make(map[string]bool, len(expectedCategories)+len(expectedTargets))
+			for _, path := range [][]reviewCategoryAuthority{expectedCategories, expectedTargets} {
+				for _, entry := range path {
+					expectedIDs[entry.category.ID] = true
+				}
+			}
+			for key := range m.pending {
+				if key.kind == "category" && !expectedIDs[key.id] {
+					return Review{}, ErrDomainState
+				}
+			}
+		}
 		if err = requireDomainRow(m.tx.ExecContext(ctx, `UPDATE ai_review_entries SET state=?,corrected_value=?,reviewed_at=?,updated_at=? WHERE id=?`,
 			expected.State, expected.CorrectedValue, instant, instant, id)); err != nil {
 			return Review{}, err
@@ -253,12 +326,36 @@ func (reviews *Reviews) Decide(ctx context.Context, token, key, id string, revis
 					return err
 				}
 			}
-			actualCategories, err := readReviewCategoryAuthority(ctx, m.tx, item.CategoryID)
-			if err != nil {
-				return err
+			paths := []struct {
+				id       *string
+				expected []reviewCategoryAuthority
+			}{{previousCategory, expectedCategories}}
+			if len(input.CategoryPath) > 0 {
+				paths = append(paths, struct {
+					id       *string
+					expected []reviewCategoryAuthority
+				}{&input.CategoryPath[0].ID, expectedTargets})
 			}
-			if !reflect.DeepEqual(categories, actualCategories) {
-				return ErrDomainState
+			checked := make(map[string]bool)
+			for _, path := range paths {
+				actualCategories, err := readReviewCategoryAuthority(ctx, m.tx, path.id)
+				if err != nil {
+					return err
+				}
+				if !reflect.DeepEqual(path.expected, actualCategories) {
+					return ErrDomainState
+				}
+				if categoryChanged {
+					for _, entry := range path.expected {
+						if checked[entry.category.ID] {
+							continue
+						}
+						checked[entry.category.ID] = true
+						if err = verifySyncFrozenUpsert(ctx, m.tx, "category", entry.category.ID, entry.category.Revision, watermark, entry.current.payload, instant); err != nil {
+							return err
+						}
+					}
+				}
 			}
 			actualTags, err := readReviewTagAuthority(ctx, m.tx, item.ID)
 			if err != nil {

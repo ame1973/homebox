@@ -7294,9 +7294,14 @@ paths:
       description: >-
         Requires the original review revision in If-Match and the original owning
         Item revision in the body. Keyword, specification, title, brand and model
-        candidates support accept, correct and reject. Category and Tag candidates
-        may be rejected but cannot be accepted or corrected by this operation.
-        Rejection does not remove the Item's current category or tags. Accepting or
+        candidates support accept, correct and reject. Category acceptance or
+        correction requires the explicitly reviewed leaf-to-root category_path,
+        including each real Category identity, name and revision. A Category
+        correction must exactly match the selected leaf name; acceptance retains
+        the original candidate text while applying the explicitly chosen Category.
+        Category rejection leaves the current classification unchanged. Tag
+        candidates may be rejected but cannot yet be accepted or corrected;
+        rejection does not remove existing tags. Accepting or
         correcting title, brand or model explicitly updates only that curated Item
         field. The title must contain 1–300 Unicode code points;
         brand and model allow 0–300. A correction must be nonempty. Rejection
@@ -13518,7 +13523,32 @@ components:
           type: string
           minLength: 1
           maxLength: 10000
-          description: Required only for correction; title, brand and model corrections are limited to 300 code points by the reviewed source field.
+          description: Required only for correction; title, brand and model corrections are limited to 300 code points by the reviewed source field. A Category correction must match the selected leaf's current name.
+        category_path:
+          type: array
+          minItems: 1
+          maxItems: 1024
+          description: Complete explicitly reviewed Category path in leaf-to-root order, required only for Category acceptance or correction. Every entry is validated against current source; the 128-KiB request budget also applies.
+          items:
+            type: object
+            additionalProperties: false
+            required:
+            - id
+            - name
+            - revision
+            properties:
+              id:
+                type: string
+                minLength: 1
+                maxLength: 128
+              name:
+                type: string
+                minLength: 1
+                maxLength: 200
+              revision:
+                type: integer
+                minimum: 1
+                maximum: 9007199254740991
       additionalProperties: false
       allOf:
       - if:
@@ -13532,6 +13562,14 @@ components:
           not:
             required:
             - corrected_value
+      - if:
+          properties:
+            action:
+              const: reject
+        then:
+          not:
+            required:
+            - category_path
     DraftValidateInput:
       type: object
       required:

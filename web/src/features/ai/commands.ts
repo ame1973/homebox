@@ -13,7 +13,7 @@ function checkedProposal(value: unknown): ReviewCommandInput {
   const proposal = input(proposalSchema, value)
   const source = reviewedReviewContext(proposal.source)
   input(pathIDSchema, source.review.id)
-  const decision = checkedReviewDecision(source.review, proposal.decision)
+  const decision = checkedReviewDecision(source.review, proposal.decision, source.item.revision)
   return { source, decision }
 }
 
@@ -28,6 +28,8 @@ export async function sendReviewCommand(command: ReviewCommand, csrfToken: strin
   return submitReviewDecision(checked.decision, { ...context, review: checked.source.review, item: checked.source.item })
 }
 
-export function reviewCommandReadRoots(): readonly (readonly string[])[] {
-  return [['reviews'], ['catalog'], ['holdings'], ['purchases'], ['assets'], ['media'], ['system', 'sync-status']]
+export function reviewCommandReadRoots(command: ReviewCommand): readonly (readonly string[])[] {
+  const roots = [['reviews'], ['catalog'], ['holdings'], ['purchases'], ['assets'], ['media'], ['system', 'sync-status']]
+  if (command.source.review.field_key === 'category' && command.decision.action !== 'reject') roots.push(['taxonomy', 'categories'])
+  return roots
 }

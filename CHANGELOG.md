@@ -4,6 +4,8 @@
 
 ### Changed
 
+- Apply an explicitly reviewed Category target using its complete original path, with atomic classification aggregates, search, audit and frozen reconciliation.
+
 - Allow explicit rejection of Category and Tag candidates without changing curated Item classification; acceptance and correction remain unavailable.
 
 - Recheck actual Category ancestry, Tag membership and present classification projections before committing a review decision, even when derived search text is unchanged.

@@ -11,13 +11,12 @@ request accepts one each of `state`, `item_id`, `limit` and `cursor`; unknown,
 duplicate, malformed or over-16-KiB query strings are rejected. The session is
 checked again after body reading inside the Store transaction. Protected
 `PATCH /api/v1/ai/reviews/{id}` delegates explicit decisions to `Reviews.Decide`
-for retained `keyword`, `specification`, `title`, `brand` and `model` candidates.
-It also accepts explicit rejection of `category` and `tag` candidates without
-applying them. Category/Tag acceptance or correction, the browser review screen,
-optional worker, candidate producer, rebuild scheduling, model inventory and
-complete legacy backfill remain unfinished. The stateless browser
-`fetchReviewPage` adapter makes one caller-cancellable network request, validates
-complete source, state-dependent
+for retained `keyword`, `specification`, `title`, `brand`, `model` and `category`
+candidates. Tag candidates currently support rejection only. Tag acceptance or
+correction, the browser review screen, optional worker, candidate producer,
+rebuild scheduling, model inventory and complete legacy backfill remain
+unfinished. The stateless browser `fetchReviewPage` adapter makes one
+caller-cancellable network request, validates complete source, state-dependent
 effective values, page scope and continuation, and does not persist or
 automatically replay private data.
 
@@ -57,17 +56,47 @@ preserve the submitted correction rather than adopting a later edit. A stale
 review or Item proof is a conflict. A matching revision assumes all legitimate
 candidate changes advance their counter atomically; it cannot detect every
 out-of-band database rewrite between a source read and a decision. The current
-method permits Category and Tag rejection but rejects their acceptance and
-correction, as well as all actions for unknown field keys. A new action always
-records a decision, including repeated equal intent.
+method permits Category acceptance or correction only with an explicit reviewed
+Category path; Tag candidates support rejection only. Unknown field keys fail
+closed. A new action always records a decision, including repeated equal intent.
 
 A Category/Tag rejection sets the review's effective value to null without
 removing or changing the Item's existing category or Tag memberships, even if
 the review was previously accepted or corrected. It does not interpret candidate
 text as a classification identity. The same original review and Item revisions,
 transactional publication and explicit original-key reconciliation apply.
-Choosing a Category or Tag target for acceptance or correction is not yet
-implemented; use the separate curated classification workflows in the meantime.
+Choosing a Tag target for acceptance or correction is not yet implemented; use
+the separate curated Tag workflow in the meantime.
+
+### Explicit Category target
+
+To accept or correct a Category candidate, the caller selects an actual Category
+and sends `category_path` as a complete leaf-to-root array of its original
+`{id, name, revision}` proofs. The server compares every supplied identity,
+exact name and revision with the real source and parent chain in the mutation
+transaction; missing, reordered, duplicate, stale or changed proofs do not apply
+a classification. The existing Item category and the selected leaf must each have
+a valid current Category projection when present. A path contains at most 1,024
+entries, and the entire request is still limited to 128 KiB.
+
+`accept` keeps the original candidate as its effective review value but assigns
+the explicitly selected Category, even when the candidate text differs from its
+name. `correct` requires the exact selected leaf name as `corrected_value` and
+assigns that Category. Neither action interprets text as an identity or creates
+a new Category. Rejection carries no target, clears only the review's effective
+value and never reverses a previous or subsequent curated classification.
+
+A changed assignment advances each affected old/new Category ancestor aggregate
+once, including shared ancestors, and publishes its source-derived current and
+frozen projections with the Item, review, Item/Unit search, audit and reply in the
+same transaction. Missing ancestor projections may be materialized only when an
+explicit assignment actually touches their aggregate; an unchanged assignment
+does not repair them. Late source, projection, frozen-change or authorization
+failure rolls back the entire decision. The audit note records the prior Category
+identity and the selected leaf's original identity, name and revision; the full
+submitted path is bound by the request fingerprint but is not stored as a readable
+before-image. An exact original-key reconciliation does not reapply the Category,
+even after it was changed or the originally selected Category was deleted.
 
 For the selected free-text candidate, `accept` makes the original raw text
 effective, `correct` makes the submitted correction effective, and `reject`
@@ -96,10 +125,12 @@ The decision also snapshots the actual Category path, assigned Tags and canonica
 Item/Tag memberships, including their source counters and any existing current
 projection bytes and timestamps. It validates them again after the last mandatory
 transaction write. Comparing approved search text alone is insufficient: different
-classification sources can produce identical text. A selected Category's current
-projection is required; a missing ancestor, Tag or membership current projection
-is left missing rather than silently repaired. An invalid source or changed,
-inserted or removed current projection fails the decision and rolls it back. These
+classification sources can produce identical text. A present Item Category and
+an explicitly selected Category must each have a valid current projection. Missing
+ancestor, Tag or membership current projections are not silently repaired; an
+explicit Category reassignment publishes the ancestor aggregates it changes.
+An invalid source or unexpected changed, inserted or removed current projection
+fails the decision and rolls it back. These
 checks do not prove historical classification completeness or detect every
 out-of-band rewrite before the original proof was obtained. Full membership and
 ancestor traversal, SQLite allocations and target-NAS latency are not bounded by
@@ -108,8 +139,9 @@ one page or measured here.
 The private mutation event and 30-day idempotent response contain the full review
 response, including raw and corrected candidate text; protect the database and
 its backups accordingly. The audit associates the result with the authenticated
-administrator and dataset, but the original request and Item proof are retained
-only as a fingerprint, not as a readable complete before-image. This is not proof
+administrator and dataset. Except for the Category target details described
+above, the original request and Item proof are retained only as a fingerprint,
+not as a readable complete before-image. This is not proof
 that legacy states were human-approved or that a model or source image is genuine.
 The retained-history counter check relies on a truthful retention floor; cache
 checks do not certify FTS shadow-table integrity against unrestricted database
@@ -150,20 +182,24 @@ authoritative.
 
 The PATCH route accepts an exact path-safe review ID, no query, a strong quoted
 original review revision in `If-Match`, and an `application/json` body up to
-128 KiB with `action`, original `item_revision`, and `corrected_value` only for
-`correct`. It requires the configured Origin, completed session, CSRF token,
+128 KiB with `action`, original `item_revision`, `corrected_value` only for
+`correct`, and `category_path` only for an explicit Category acceptance or
+correction. It requires the configured Origin, completed session, CSRF token,
 client version and idempotency key. Unknown/duplicate fields, invalid Unicode,
 unsafe integers, unsupported content encoding and malformed revisions are
 rejected; the Store revalidates the session and source after body reading.
 Successful responses are private `no-store` review resources with their own
-strong ETag. A stale review or Item revision returns a conflict; invalid or
-inconsistent persisted source returns a generic service error. Unsupported
+strong ETag. A stale review, Item or selected Category-path proof returns a
+conflict; invalid or inconsistent persisted source returns a generic service error. Unsupported
 candidate fields fail validation instead of applying an incomplete classification.
 
 The stateless browser `submitReviewDecision` adapter requires the whole original
 review and Item resources, derives the two revision proofs from those snapshots,
 and checks the exact response identity, source fields, decision, independent
-revision and ETag. It sends once with caller-owned cancellation and does not
+revision and ETag. For a Category application it validates proof shape, unique
+identities, correction/leaf-name agreement and serialized body size; it cannot
+independently certify that the supplied path is complete or current. It sends
+once with caller-owned cancellation and does not
 persist, automatically retry or install a frozen response as current state. A
 timeout or cancellation after dispatch does not prove the server rolled back: a
 future screen must retain the complete original intent/key/proofs and offer
@@ -185,8 +221,9 @@ a fresh key without credentials. Dispatch revalidates that context, uses the
 caller-provided CSRF and signal, and never reads/rebases/retries automatically.
 After any dispatched attempt, a future foreground controller must invalidate
 review, catalog, holding, purchase, Asset, Media and sync-status reads rather
-than install a frozen acknowledgement. These model and command helpers are not a
-review screen, image viewer, batch workflow or legacy backfill.
+than install a frozen acknowledgement. For Category acceptance or correction it
+also invalidates Category reads after a possible dispatch. These model and command
+helpers are not a review screen, image viewer, batch workflow or legacy backfill.
 
 ## Live pagination
 

@@ -77,6 +77,40 @@ describe('explicit review decision transport', () => {
     expect(fetchMock).toHaveBeenCalledTimes(1)
   })
 
+  it('sends a complete explicit category path for acceptance and correction', async () => {
+    const api = await import('./reviews')
+    const categoryPath = [{ id: 'leaf/家', name: 'Selected', revision: 8 }, { id: 'root', name: 'Root', revision: 3 }] as const
+    const original = { ...context(), review: { ...source, field_key: 'category' } }
+    const applied = { ...accepted, field_key: 'category' }
+    fetchMock.mockResolvedValueOnce(reply(applied))
+    expect(await api.submitReviewDecision({ action: 'accept', category_path: categoryPath }, original)).toEqual(applied)
+    expect(await sent().json()).toEqual({ action: 'accept', item_revision: item.revision, category_path: categoryPath })
+    expect(sent().headers.get('If-Match')).toBe('"7"')
+    const response = { ...original.review, revision: 8, state: 'corrected', corrected_value: 'Selected', effective_value: 'Selected', reviewed_at: instant }
+    fetchMock.mockResolvedValueOnce(reply(response))
+    expect(await api.submitReviewDecision({ action: 'correct', corrected_value: 'Selected', category_path: categoryPath }, original)).toEqual(response)
+    expect(await sent().json()).toEqual({ action: 'correct', corrected_value: 'Selected', item_revision: item.revision, category_path: categoryPath })
+  })
+
+  it('rejects malformed or mismatched category target proofs before dispatch', async () => {
+    const api = await import('./reviews')
+    const original = { ...context(), review: { ...source, field_key: 'category' } }
+    const category = { id: 'selected', name: 'Selected', revision: 8 }
+    for (const decision of [
+      { action: 'accept', category_path: [] }, { action: 'accept', category_path: [null] }, { action: 'accept', category_path: [4] },
+      { action: 'accept', category_path: [category, category] },
+      { action: 'accept', category_path: [{ ...category, id: '' }] }, { action: 'accept', category_path: [{ ...category, name: '\ud800' }] },
+      { action: 'accept', category_path: [{ ...category, revision: 0 }] }, { action: 'accept', category_path: [{ ...category, extra: true }] },
+      { action: 'accept', category_path: [JSON.parse('{"id":"selected","name":"Selected","revision":8,"__proto__":{"hidden":true}}')] },
+      { action: 'correct', corrected_value: 'Different', category_path: [category] }, { action: 'reject', category_path: [category] },
+      { action: 'accept', category_path: Array.from({ length: 1025 }, (_, index) => ({ ...category, id: String(index) })) },
+      { action: 'accept', category_path: Array.from({ length: 200 }, (_, index) => ({ ...category, id: String(index), name: '😀'.repeat(200) })) },
+    ]) await expect(api.submitReviewDecision(decision as never, original)).rejects.toMatchObject({ code: 'VALIDATION_ERROR' })
+    await expect(api.submitReviewDecision({ action: 'accept', category_path: [category] }, context())).rejects.toMatchObject({ code: 'VALIDATION_ERROR' })
+    await expect(api.submitReviewDecision({ action: 'accept', category_path: [category] }, { ...original, review: { ...original.review, field_key: 'tag' } })).rejects.toMatchObject({ code: 'VALIDATION_ERROR' })
+    expect(fetchMock).not.toHaveBeenCalled()
+  })
+
   it('enforces Item field limits without preventing rejection of invalid suggestions', async () => {
     const api = await import('./reviews')
     for (const field of ['title', 'brand', 'model'] as const) {

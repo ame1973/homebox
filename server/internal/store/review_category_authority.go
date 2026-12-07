@@ -3,8 +3,84 @@ package store
 import (
 	"context"
 	"database/sql"
+	"encoding/json"
 	"errors"
+	"slices"
 )
+
+// MaxReviewCategoryPath bounds an explicit classification proof, not stored ancestry.
+const MaxReviewCategoryPath = 1024
+
+// ReviewCategoryProof is one explicitly reviewed Category in leaf-to-root order.
+// Name and revision are both checked against actual source before applying it.
+type ReviewCategoryProof struct {
+	ID       string `json:"id"`
+	Name     string `json:"name"`
+	Revision int64  `json:"revision"`
+}
+
+func validReviewCategoryPath(path []ReviewCategoryProof) bool {
+	if len(path) == 0 || len(path) > MaxReviewCategoryPath {
+		return false
+	}
+	seen := make(map[string]bool, len(path))
+	for _, proof := range path {
+		if !validDomainID(proof.ID) || !authString(proof.Name, 1, 200) || proof.Revision < 1 || proof.Revision > maxSafeInteger || seen[proof.ID] {
+			return false
+		}
+		seen[proof.ID] = true
+	}
+	return true
+}
+
+func readReviewCategoryTarget(ctx context.Context, tx *sql.Tx, proof []ReviewCategoryProof) ([]reviewCategoryAuthority, error) {
+	if !validReviewCategoryPath(proof) {
+		return nil, ErrDomainInput
+	}
+	if _, err := loadCategory(ctx, tx, proof[0].ID); err != nil {
+		return nil, err
+	}
+	if err := verifySyncTaxonomyCoverageEntry(ctx, tx, "category", proof[0].ID); err != nil {
+		return nil, err
+	}
+	actual, err := readReviewCategoryAuthority(ctx, tx, &proof[0].ID)
+	if err != nil {
+		return nil, err
+	}
+	if len(actual) != len(proof) {
+		return nil, ErrRevisionConflict
+	}
+	for i := range actual {
+		if actual[i].category.ID != proof[i].ID || actual[i].category.Name != proof[i].Name || actual[i].category.Revision != proof[i].Revision {
+			return nil, ErrRevisionConflict
+		}
+	}
+	return actual, nil
+}
+
+// A classification change touches each old/new ancestor once. Existing missing
+// ancestor projections are materialized only because their aggregate changed.
+func expectedReviewCategoryPath(m *mutationTx, before []reviewCategoryAuthority, changed bool, instant string) ([]reviewCategoryAuthority, error) {
+	result := slices.Clone(before)
+	if !changed {
+		return result, nil
+	}
+	for i := range result {
+		value := &result[i]
+		pending, ok := m.pending[projectionKey{"category", value.category.ID}]
+		if !ok || pending.deleted || value.category.Revision >= maxSafeInteger || pending.revision != value.category.Revision+1 {
+			return nil, ErrDomainState
+		}
+		payload, err := json.Marshal(value.category.CategoryData)
+		if err != nil {
+			return nil, err
+		}
+		value.category.Revision++
+		value.current = syncBackfillCurrent{revision: value.category.Revision, payload: string(payload), updated: instant}
+		value.present = true
+	}
+	return result, nil
+}
 
 type reviewCategoryAuthority struct {
 	category Category

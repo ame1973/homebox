@@ -296,6 +296,8 @@ func TestReviewHTTPDecisionThroughVerifiedTLS(t *testing.T) {
 
 func FuzzReviewDecisionBody(f *testing.F) {
 	for _, body := range []string{`{"action":"accept","item_revision":1}`, `{"action":"correct","corrected_value":"家","item_revision":2}`,
+		`{"action":"accept","item_revision":1,"category_path":[{"id":"leaf","name":"家","revision":1}]}`,
+		`{"action":"accept","item_revision":1,"category_path":[{"id":"leaf","name":"家","revision":1,"revision":2}]}`,
 		`{"action":"correct","item_revision":1}`, `{"action":"reject","corrected_value":null,"item_revision":1}`,
 		`{"action":"accept","action":"reject","item_revision":1}`, `{"action":"accept","item_revision":9007199254740992}`} {
 		f.Add(body)
@@ -316,6 +318,19 @@ func FuzzReviewDecisionBody(f *testing.F) {
 		}
 		if value.ItemRevision < 1 || value.ItemRevision > maxJSONInteger {
 			t.Fatal("review parser accepted an unsafe Item revision")
+		}
+		if value.CategoryPath != nil {
+			if value.Action == "reject" || len(value.CategoryPath) == 0 || len(value.CategoryPath) > store.MaxReviewCategoryPath {
+				t.Fatal("review parser accepted an invalid Category path")
+			}
+			seen := make(map[string]bool, len(value.CategoryPath))
+			for _, category := range value.CategoryPath {
+				if !boundedString(category.ID, 1, 128) || !boundedString(category.Name, 1, 200) ||
+					category.Revision < 1 || category.Revision > maxJSONInteger || seen[category.ID] {
+					t.Fatal("review parser accepted an invalid Category proof")
+				}
+				seen[category.ID] = true
+			}
 		}
 		switch value.Action {
 		case "accept", "reject":

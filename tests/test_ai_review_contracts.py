@@ -106,7 +106,30 @@ class AIReviewContractTests(unittest.TestCase):
         for value in values:
             validator("AIReview").validate(value)
         description = API["paths"]["/ai/reviews/{id}"]["patch"]["description"]
-        for phrase in ("Category and Tag", "rejected", "cannot be accepted or corrected", "does not remove"):
+        for phrase in ("Tag candidates", "rejected", "cannot yet be accepted or corrected", "does not remove"):
+            self.assertIn(phrase, description)
+
+    def test_category_target_decisions_match_the_review_schema(self):
+        result = subprocess.run(
+            ["go", "-C", "server", "test", "./internal/httpapi", "-run",
+             "^TestReviewHTTPCategorySelectionUsesExactPathAndOriginalProofs$", "-count=1", "-v"],
+            cwd=ROOT, env={**os.environ, "CGO_ENABLED": "0"}, capture_output=True,
+            text=True, check=True, timeout=300,
+        )
+        marker = "REVIEW_HTTP_CATEGORY_TARGET_CONTRACT "
+        values = [json.loads(line.split(marker, 1)[1]) for line in result.stdout.splitlines() if marker in line]
+        self.assertEqual(["accepted", "corrected"], [value["state"] for value in values])
+        self.assertTrue(all(value["field_key"] == "category" for value in values))
+        for value in values:
+            validator("AIReview").validate(value)
+        category = {"id": "leaf", "name": "Selected", "revision": 7}
+        validator("ReviewInput").validate({"action": "accept", "item_revision": 1, "category_path": [category]})
+        validator("ReviewInput").validate({"action": "correct", "item_revision": 1, "corrected_value": "Selected", "category_path": [category]})
+        for path in ([], [category] * 1025, [{**category, "revision": 0}], [{**category, "name": ""}], [{**category, "extra": True}]):
+            self.reject("ReviewInput", {"action": "accept", "item_revision": 1, "category_path": path})
+        self.reject("ReviewInput", {"action": "reject", "item_revision": 1, "category_path": [category]})
+        description = API["paths"]["/ai/reviews/{id}"]["patch"]["description"]
+        for phrase in ("leaf-to-root", "Category identity, name and revision", "selected leaf name"):
             self.assertIn(phrase, description)
 
     def test_review_decision_requires_original_item_revision_and_exact_correction_intent(self):

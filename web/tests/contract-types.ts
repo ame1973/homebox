@@ -1397,7 +1397,15 @@ const acceptWithCorrection = reviewAPI.submitReviewDecision({ action: 'accept', 
 const looseReviewItemProof = reviewAPI.submitReviewDecision({ action: 'accept', item_revision: 1 }, reviewContext)
 // @ts-expect-error Candidate and Item source cannot be replaced with loose revisions.
 const looseReviewProof = reviewAPI.submitReviewDecision({ action: 'reject' }, { ...writeContext, expectedRevision: 1 })
-void [reviewWireInput, reviewWireWithoutItem, acceptedReview, correctedReview, correctionWithoutValue, acceptWithCorrection, looseReviewItemProof, looseReviewProof]
+const categoryProof = [{ id: 'leaf', name: 'Selected', revision: 2 }, { id: 'root', name: 'Root', revision: 1 }] as const
+const selectedCategoryReview = reviewAPI.submitReviewDecision({ action: 'accept', category_path: categoryProof }, reviewContext)
+const correctedCategoryReview = reviewAPI.submitReviewDecision({ action: 'correct', corrected_value: 'Selected', category_path: categoryProof }, reviewContext)
+// @ts-expect-error A category proof must retain the reviewed name as well as identity and revision.
+const incompleteCategoryProof = reviewAPI.submitReviewDecision({ action: 'accept', category_path: [{ id: 'leaf', revision: 2 }] }, reviewContext)
+// @ts-expect-error Rejection must not carry a target classification.
+const categoryPathOnRejection = reviewAPI.submitReviewDecision({ action: 'reject', category_path: categoryProof }, reviewContext)
+void [reviewWireInput, reviewWireWithoutItem, acceptedReview, correctedReview, correctionWithoutValue, acceptWithCorrection, looseReviewItemProof, looseReviewProof,
+  selectedCategoryReview, correctedCategoryReview, incompleteCategoryProof, categoryPathOnRejection]
 
 declare const reviewModels: typeof import('../src/features/ai/model')
 declare const reviewCommands: typeof import('../src/features/ai/commands')
