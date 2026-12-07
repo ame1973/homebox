@@ -59,13 +59,41 @@ func newReviewHTTPFixture(t *testing.T, corruptLookahead bool, extra ...int) rev
 	if err != nil {
 		t.Fatal(err)
 	}
+	reportCreateFailure := func(stage string, started time.Time, cause error) {
+		t.Helper()
+		ended := time.Now().UTC()
+		if closeErr := db.Close(); closeErr != nil {
+			t.Fatalf("%s: %v; close fixture for diagnosis: %v", stage, cause, closeErr)
+		}
+		db = nil
+		inspection, openErr := sql.Open("sqlite", path)
+		if openErr != nil {
+			t.Fatalf("%s: %v; open fixture for diagnosis: %v", stage, cause, openErr)
+		}
+		defer inspection.Close()
+		var created, seen, expires string
+		if queryErr := inspection.QueryRowContext(t.Context(), `SELECT created_at,last_seen_at,expires_at FROM sessions
+ WHERE revoked_at IS NULL ORDER BY created_at DESC LIMIT 1`).Scan(&created, &seen, &expires); queryErr != nil {
+			t.Fatalf("%s: %v; read fixture session for diagnosis: %v", stage, cause, queryErr)
+		}
+		creation, firstErr := time.Parse(time.RFC3339Nano, created)
+		activity, secondErr := time.Parse(time.RFC3339Nano, seen)
+		expiry, thirdErr := time.Parse(time.RFC3339Nano, expires)
+		if firstErr != nil || secondErr != nil || thirdErr != nil {
+			t.Fatalf("%s: %v; fixture session timestamps are invalid", stage, cause)
+		}
+		t.Fatalf("%s: %v; clock comparisons: end_before_start=%t start_before_creation=%t start_before_activity=%t end_before_activity=%t start_at_or_after_expiry=%t end_at_or_after_expiry=%t",
+			stage, cause, ended.Before(started), started.Before(creation), started.Before(activity), ended.Before(activity), !started.Before(expiry), !ended.Before(expiry))
+	}
+	started := time.Now().UTC()
 	first, err := catalog.Create(t.Context(), cookie.Value, "review-http-first", store.ItemCreate{Name: "Review Item"})
 	if err != nil {
-		t.Fatal(err)
+		reportCreateFailure("create first review Item", started, err)
 	}
+	started = time.Now().UTC()
 	second, err := catalog.Create(t.Context(), cookie.Value, "review-http-second", store.ItemCreate{Name: "Other Item"})
 	if err != nil {
-		t.Fatal(err)
+		reportCreateFailure("create second review Item", started, err)
 	}
 	if err = db.Close(); err != nil {
 		t.Fatal(err)

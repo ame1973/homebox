@@ -64,18 +64,18 @@ func setupAccount(t *testing.T, auth *store.Auth, complete bool) {
 	t.Helper()
 	bootstrap, _, err := auth.IssueBootstrap(t.Context())
 	if err != nil {
-		t.Fatal(err)
+		t.Fatal("issue bootstrap:", err)
 	}
 	if _, err = auth.Setup(t.Context(), bootstrap, "管理員", initialPassword); err != nil {
-		t.Fatal(err)
+		t.Fatal("provision account:", err)
 	}
 	if complete {
 		_, token, err := auth.Login(t.Context(), "管理員", initialPassword)
 		if err != nil {
-			t.Fatal(err)
+			t.Fatal("initial fixture login:", err)
 		}
 		if _, err = auth.ChangePassword(t.Context(), token, "fixture-password-key", initialPassword, changedPassword); err != nil {
-			t.Fatal(err)
+			t.Fatal("fixture password change:", err)
 		}
 	}
 }
@@ -84,11 +84,11 @@ func testCredentials(t *testing.T, auth *store.Auth, secret string) (*http.Cooki
 	t.Helper()
 	_, token, err := auth.Login(t.Context(), "管理員", secret)
 	if err != nil {
-		t.Fatal(err)
+		t.Fatal("fixture login:", err)
 	}
 	csrf, err := auth.CSRFToken(t.Context(), token)
 	if err != nil {
-		t.Fatal(err)
+		t.Fatal("fixture CSRF:", err)
 	}
 	return &http.Cookie{Name: sessionCookieName, Value: token}, csrf
 }
