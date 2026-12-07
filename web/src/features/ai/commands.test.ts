@@ -38,7 +38,7 @@ it.each([{ action: 'accept' } as const, { action: 'correct', corrected_value: 'f
 it.each([
   { source: { ...source, item: { ...item, id: 'other' } }, decision: { action: 'accept' } },
   { source: { ...source, review: { ...review, id: 'unsafe/review' } }, decision: { action: 'accept' } },
-  { source: { ...source, review: { ...review, field_key: 'title' } }, decision: { action: 'accept' } },
+  { source: { ...source, review: { ...review, field_key: 'category' } }, decision: { action: 'accept' } },
   { source, decision: { action: 'correct' } }, { source, decision: { action: 'correct', corrected_value: '' } },
   { source, decision: { action: 'accept', corrected_value: 'hidden' } },
 ])('rejects malformed or unsupported reviewed proposals %# before dispatch', async (proposal) => {
@@ -46,6 +46,16 @@ it.each([
   expect(api.submitReviewDecision).not.toHaveBeenCalled()
   await expect(sendReviewCommand({ ...proposal, key: 'original-key' } as never, 'csrf', new AbortController().signal)).rejects.toMatchObject({ code: 'VALIDATION_ERROR' })
   expect(api.submitReviewDecision).not.toHaveBeenCalled()
+})
+
+it.each(['title', 'brand', 'model'] as const)('freezes a bounded %s decision with the unchanged Item and review proofs', async (field) => {
+  const selected = { item, review: { ...review, field_key: field, raw_value: '家'.repeat(300) } }
+  const command = freezeReviewCommand({ source: selected, decision: { action: 'accept' } })
+  await sendReviewCommand(command, 'csrf', new AbortController().signal)
+  expect(api.submitReviewDecision).toHaveBeenCalledExactlyOnceWith(command.decision, expect.objectContaining({ review: selected.review, item, idempotencyKey: command.key }))
+  const invalid = { source: { item, review: { ...selected.review, raw_value: '家'.repeat(301) } }, decision: { action: 'accept' as const } }
+  expect(() => freezeReviewCommand(invalid)).toThrowError(expect.objectContaining({ code: 'VALIDATION_ERROR' }))
+  expect(freezeReviewCommand({ ...invalid, decision: { action: 'reject' } }).decision).toEqual({ action: 'reject' })
 })
 
 it('does not accept a caller-supplied key while freezing a new review', () => {

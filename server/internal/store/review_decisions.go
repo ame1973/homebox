@@ -11,7 +11,7 @@ import (
 )
 
 // ReviewDecision carries the Item proof actually reviewed alongside the candidate.
-// This private command currently supports only keyword and specification sources.
+// Category and Tag decisions are not supported by this command.
 type ReviewDecision struct {
 	Action         string  `json:"action"`
 	CorrectedValue *string `json:"corrected_value,omitempty"`
@@ -49,7 +49,9 @@ func (reviews *Reviews) Decide(ctx context.Context, token, key, id string, revis
 		if before.Revision != revision {
 			return Review{}, ErrRevisionConflict
 		}
-		if before.FieldKey != "keyword" && before.FieldKey != "specification" {
+		switch before.FieldKey {
+		case "keyword", "specification", "title", "brand", "model":
+		default:
 			return Review{}, ErrDomainInput
 		}
 		item, err := itemAtRevision(ctx, m.tx, before.ItemID, input.ItemRevision)
@@ -149,6 +151,28 @@ func (reviews *Reviews) Decide(ctx context.Context, token, key, id string, revis
 			expected.EffectiveValue = input.CorrectedValue
 		case "reject":
 			expected.State, expected.EffectiveValue = "rejected", nil
+		}
+		if input.Action != "reject" && (before.FieldKey == "title" || before.FieldKey == "brand" || before.FieldKey == "model") {
+			value := *expected.EffectiveValue
+			after := item.ItemData
+			var statement string
+			switch before.FieldKey {
+			case "title":
+				after.Name, statement = value, "UPDATE items SET name=? WHERE id=?"
+			case "brand":
+				after.Brand, statement = &value, "UPDATE items SET brand=? WHERE id=?"
+			case "model":
+				after.Model, statement = &value, "UPDATE items SET model=? WHERE id=?"
+			}
+			if !validItemData(after, true) {
+				return Review{}, ErrDomainInput
+			}
+			if !reflect.DeepEqual(after, item.ItemData) {
+				if err = requireDomainRow(m.tx.ExecContext(ctx, statement, value, item.ID)); err != nil {
+					return Review{}, err
+				}
+				item.ItemData = after
+			}
 		}
 		if err = requireDomainRow(m.tx.ExecContext(ctx, `UPDATE ai_review_entries SET state=?,corrected_value=?,reviewed_at=?,updated_at=? WHERE id=?`,
 			expected.State, expected.CorrectedValue, instant, instant, id)); err != nil {

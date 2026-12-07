@@ -39,6 +39,16 @@ export const reviewDecisionSchema: z.ZodType<ReviewDecision> = z.union([
   z.strictObject({ action: z.enum(['accept', 'reject']) }),
   z.strictObject({ action: z.literal('correct'), corrected_value: text(1, 10000) }),
 ])
+const reviewWritableField = z.enum(['keyword', 'specification', 'title', 'brand', 'model'])
+
+export function checkedReviewDecision(review: Review, decision: unknown): ReviewDecision {
+  const field = input(reviewWritableField, review.field_key)
+  const values = input(reviewDecisionSchema, decision)
+  if (field !== 'keyword' && field !== 'specification' && values.action !== 'reject') {
+    input(text(field === 'title' ? 1 : 0, 300), values.action === 'accept' ? review.raw_value : values.corrected_value)
+  }
+  return values
+}
 
 // One live page only; callers own cancellation and never treat the cursor as a proof.
 export async function fetchReviewPage(query: ReviewPageQuery, signal: AbortSignal): Promise<ReviewPage> {
@@ -56,8 +66,7 @@ export async function submitReviewDecision(decision: ReviewDecision, context: Re
   const id = input(pathIDSchema, review.id)
   input(z.undefined(), context.expectedRevision)
   input(z.literal(review.item_id), item.id)
-  input(z.enum(['keyword', 'specification']), review.field_key)
-  const values = input(reviewDecisionSchema, decision)
+  const values = checkedReviewDecision(review, decision)
   const body = { ...values, item_revision: item.revision }
   const headers = revisionHeaders({ ...context, expectedRevision: review.revision })
   return requestData(context.signal, (signal) => apiClient.PATCH('/ai/reviews/{id}', { signal, body, params: { path: { id }, header: headers } }), reviewSchema, 30_000,

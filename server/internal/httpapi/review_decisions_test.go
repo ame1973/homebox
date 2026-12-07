@@ -68,6 +68,52 @@ func TestReviewHTTPDecisionUsesOriginalProofsAndFrozenReply(t *testing.T) {
 	}
 }
 
+func TestReviewHTTPCuratedDecisionUsesOriginalItemProof(t *testing.T) {
+	f := newReviewHTTPFixture(t, false, 0, 1)
+	catalog, err := store.NewCatalog(f.auth)
+	if err != nil {
+		t.Fatal(err)
+	}
+	path := reviewListPath + "/title"
+	invalid := `{"action":"correct","corrected_value":"` + strings.Repeat("😀", 301) + `","item_revision":1}`
+	expectError(t, reviewPatch(f, path, invalid, "review-http-title-too-long", `"1"`), 422, "VALIDATION_ERROR")
+	body := `{"action":"accept","item_revision":1}`
+	first := reviewPatch(f, path, body, "review-http-title-accept", `"1"`)
+	accepted := reviewDecisionReply(t, first, `"2"`)
+	t.Logf("REVIEW_HTTP_CURATED_CONTRACT %s", strings.TrimSpace(first.Body.String()))
+	if accepted.State != "accepted" || accepted.EffectiveValue == nil || *accepted.EffectiveValue != "PrivateTitle" {
+		t.Fatal("curated title acceptance returned the wrong source", accepted)
+	}
+	item, err := catalog.Get(t.Context(), f.cookie.Value, f.other)
+	if err != nil || item.Name != "PrivateTitle" || item.Revision != 2 {
+		t.Fatal("curated title was not applied to the actual Item", item, err)
+	}
+	expectError(t, reviewPatch(f, path, `{"action":"reject","item_revision":1}`, "review-http-title-stale", `"2"`), 409, "REVISION_CONFLICT")
+	correctedResponse := reviewPatch(f, path, `{"action":"correct","corrected_value":"Corrected \u0000 家","item_revision":2}`, "review-http-title-correct", `"2"`)
+	corrected := reviewDecisionReply(t, correctedResponse, `"3"`)
+	t.Logf("REVIEW_HTTP_CURATED_CONTRACT %s", strings.TrimSpace(correctedResponse.Body.String()))
+	item, err = catalog.Get(t.Context(), f.cookie.Value, f.other)
+	if err != nil || item.Name != "Corrected \x00 家" || item.Revision != 3 || corrected.State != "corrected" {
+		t.Fatal("curated title correction did not update the actual Item", item, corrected, err)
+	}
+	manual := "Manual override"
+	item, err = catalog.Patch(t.Context(), f.cookie.Value, "review-http-title-manual", item.ID, item.Revision, store.ItemPatch{Name: &manual})
+	if err != nil {
+		t.Fatal(err)
+	}
+	rejectedResponse := reviewPatch(f, path, `{"action":"reject","item_revision":4}`, "review-http-title-reject", `"3"`)
+	rejected := reviewDecisionReply(t, rejectedResponse, `"4"`)
+	t.Logf("REVIEW_HTTP_CURATED_CONTRACT %s", strings.TrimSpace(rejectedResponse.Body.String()))
+	after, err := catalog.Get(t.Context(), f.cookie.Value, f.other)
+	if err != nil || after.Name != manual || after.Revision != item.Revision+1 || rejected.EffectiveValue != nil {
+		t.Fatal("rejecting a candidate changed a separately curated title", after, rejected, err)
+	}
+	replay := reviewPatch(f, path, body, "review-http-title-accept", `"1"`)
+	if replay.Code != http.StatusOK || replay.Body.String() != first.Body.String() || replay.Header().Get("ETag") != first.Header().Get("ETag") {
+		t.Fatal("curated decision replay did not preserve the original response")
+	}
+}
+
 func TestReviewHTTPDecisionRejectsInvalidAdmissionAndBody(t *testing.T) {
 	f := newReviewHTTPFixture(t, false)
 	path, body := reviewListPath+"/c", `{"action":"accept","item_revision":1}`
@@ -253,7 +299,7 @@ func TestReviewHTTPDecisionFailsClosedForMissingUnsupportedAndCorruptSource(t *t
 	f := newReviewHTTPFixture(t, false, 0, 1)
 	body := `{"action":"accept","item_revision":1}`
 	expectError(t, reviewPatch(f, reviewListPath+"/missing", body, "review-http-missing", `"1"`), 404, "NOT_FOUND")
-	expectError(t, reviewPatch(f, reviewListPath+"/title", body, "review-http-title", `"1"`), 422, "VALIDATION_ERROR")
+	expectError(t, reviewPatch(f, reviewListPath+"/category", body, "review-http-category", `"1"`), 422, "VALIDATION_ERROR")
 	corrupt := newReviewHTTPFixture(t, true)
 	response := reviewPatch(corrupt, reviewListPath+"/b", body, "review-http-corrupt", `"1"`)
 	expectError(t, response, 503, "SERVICE_UNAVAILABLE")

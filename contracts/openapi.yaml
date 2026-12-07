@@ -7293,10 +7293,15 @@ paths:
               $ref: '#/components/schemas/ReviewInput'
       description: >-
         Requires the original review revision in If-Match and the original owning
-        Item revision in the body. The current implementation accepts only keyword
-        and specification candidates. Explicit decisions atomically publish the
-        redacted review and approved Item/Unit search changes; no automatic retry or
-        replay is authorized. An original-key reconciliation returns its frozen reply.
+        Item revision in the body. Keyword, specification, title, brand and model
+        candidates are supported; Category and Tag decisions remain unavailable.
+        Accepting or correcting title, brand or model explicitly updates only that
+        curated Item field. The title must contain 1–300 Unicode code points;
+        brand and model allow 0–300. A correction must be nonempty. Rejection
+        does not undo a separately curated Item field. Invalid suggestions can
+        still be rejected. Review, Item, approved Item/Unit search, audit and
+        frozen changes commit atomically. No automatic retry or replay is
+        authorized; original-key reconciliation returns its frozen reply.
       x-max-body-bytes: 131072
       x-max-query-bytes: 0
   /ai/index/rebuild:
@@ -13511,6 +13516,7 @@ components:
           type: string
           minLength: 1
           maxLength: 10000
+          description: Required only for correction; title, brand and model corrections are limited to 300 code points by the reviewed source field.
       additionalProperties: false
       allOf:
       - if:

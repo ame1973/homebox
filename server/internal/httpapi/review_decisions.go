@@ -11,8 +11,8 @@ import (
 
 const reviewDecisionBodyLimit = 128 << 10
 
-// Only the retained free-text decision service is available here; other
-// candidate fields still fail closed until their own workflows are implemented.
+// Free-text and curated Item-field decisions are available; Category and Tag
+// candidates still fail closed until their own workflows are implemented.
 func (a *authAPI) serveReviewDecision(w http.ResponseWriter, r *http.Request, requestID string) bool {
 	prefix := reviewListPath + "/"
 	if !strings.HasPrefix(r.URL.Path, prefix) {

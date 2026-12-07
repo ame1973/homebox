@@ -102,7 +102,7 @@ func TestReviewFreeTextDecisionRejectsStaleProofsAndUnreviewedIntent(t *testing.
 			item := createCatalogItem(t, catalog, token, ItemCreate{Name: "Review precondition owner"})
 			field := "specification"
 			if failure == "wrong field" {
-				field = "title"
+				field = "category"
 			}
 			seedSyncReviewSource(t, s, item.ID, "review", field, "needs_review", "private", nil, nil, nil, nil)
 			revision := int64(1)

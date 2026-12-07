@@ -119,7 +119,10 @@ func newReviewHTTPFixture(t *testing.T, corruptLookahead bool, extra ...int) rev
 		{"c", second.ID, "keyword", "PrivateRejectedOCR", "rejected"},
 	}
 	if len(extra) > 1 && extra[1] > 0 {
-		values = append(values, struct{ id, owner, field, raw, state string }{"title", second.ID, "title", "PrivateTitle", "needs_review"})
+		values = append(values,
+			struct{ id, owner, field, raw, state string }{"title", second.ID, "title", "PrivateTitle", "needs_review"},
+			struct{ id, owner, field, raw, state string }{"category", second.ID, "category", "PrivateCategory", "needs_review"},
+		)
 	}
 	for _, value := range values {
 		var corrected, reviewed any

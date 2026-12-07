@@ -1,5 +1,8 @@
 # AI Review Sources
 
+The [HomeBox domain language](../CONTEXT.md) distinguishes review candidates,
+effective review values and curated Item fields.
+
 HomeBox separates machine-produced candidate text from published text. The
 current Go Store includes a completed-session, read-only `Reviews.Page` service
 for retained `ai_review_entries`. Protected, bodyless `GET /api/v1/ai/reviews`
@@ -8,7 +11,7 @@ request accepts one each of `state`, `item_id`, `limit` and `cursor`; unknown,
 duplicate, malformed or over-16-KiB query strings are rejected. The session is
 checked again after body reading inside the Store transaction. Protected
 `PATCH /api/v1/ai/reviews/{id}` delegates explicit decisions to `Reviews.Decide`
-for retained `keyword` and `specification` candidates only. Title, brand, model,
+for retained `keyword`, `specification`, `title`, `brand` and `model` candidates.
 Category and Tag decisions, the browser review screen, optional worker, candidate
 producer, rebuild scheduling, model inventory and complete legacy backfill remain
 unfinished. The stateless browser `fetchReviewPage` adapter makes one
@@ -52,9 +55,9 @@ preserve the submitted correction rather than adopting a later edit. A stale
 review or Item proof is a conflict. A matching revision assumes all legitimate
 candidate changes advance their counter atomically; it cannot detect every
 out-of-band database rewrite between a source read and a decision. The current
-method rejects other field keys instead of silently treating a title, brand,
-model, Category or Tag as free text. A new action always records a decision,
-including repeated equal intent.
+method rejects Category, Tag and unknown field keys rather than silently applying
+an incomplete classification. A new action always records a decision, including
+repeated equal intent.
 
 For the selected free-text candidate, `accept` makes the original raw text
 effective, `correct` makes the submitted correction effective, and `reject`
@@ -94,6 +97,30 @@ current candidate and Item state, including after source deletion, provided a
 completed session is still authorized and the receipt has not expired. A key
 cannot be reused for different intent. Reconciliation is caller-initiated, never
 an automatic retry.
+
+### Curated title, brand and model
+
+For these three candidate fields, an explicit `accept` applies the exact raw
+value to the corresponding Item name, brand or model; `correct` applies the exact
+supplied correction instead. Only the selected field changes. The original Item
+and review revisions must both still match. The Item title must contain 1–300
+Unicode code points; brand and model may contain 0–300. Corrections are always
+nonempty. An overlong or empty-title suggestion can still be rejected without
+being applied. No trimming or Unicode normalization occurs.
+
+The Item field write, independent review and Item revisions, current and frozen
+projections, affected Item/Unit search, audit and idempotent reply share the
+same transaction. A rejected candidate has no effective review value, but rejection
+does not undo an existing curated field or a later manual edit; the same text can
+therefore remain searchable if it is still the actual Item value. If the user later
+edits the Item, search reflects that actual Item rather than resurrecting an old
+accepted suggestion. Offline search must likewise use the approved `search_doc`
+projection, not independently re-index historical curated-field review values.
+Reapplying a suggestion requires another explicit decision
+with the current Item and review proofs; reconciling the original key returns its
+frozen acknowledgement without reapplying it. The browser adapter and command
+validator enforce the same field bounds before dispatch; the server remains
+authoritative.
 
 ### HTTP and browser boundaries
 

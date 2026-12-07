@@ -37,6 +37,40 @@ describe('explicit free-text review transport', () => {
     expect(await sent().json()).toEqual({ ...decision, item_revision: 3 })
   })
 
+  it.each(['title', 'brand', 'model'] as const)('sends the original proofs for an explicit %s decision', async (field) => {
+    const api = await import('./reviews')
+    const original = { ...context(), review: { ...source, field_key: field } }
+    const response = { ...accepted, field_key: field }
+    fetchMock.mockResolvedValueOnce(reply(response))
+    expect(await api.submitReviewDecision({ action: 'accept' }, original)).toEqual(response)
+    expect(await sent().json()).toEqual({ action: 'accept', item_revision: item.revision })
+    expect(sent().headers.get('If-Match')).toBe('"7"')
+  })
+
+  it('enforces Item field limits without preventing rejection of invalid suggestions', async () => {
+    const api = await import('./reviews')
+    for (const field of ['title', 'brand', 'model'] as const) {
+      const original = { ...context(), review: { ...source, field_key: field, raw_value: '😀'.repeat(301) } }
+      await expect(api.submitReviewDecision({ action: 'accept' }, original)).rejects.toMatchObject({ code: 'VALIDATION_ERROR' })
+      await expect(api.submitReviewDecision({ action: 'correct', corrected_value: '😀'.repeat(301) }, original)).rejects.toMatchObject({ code: 'VALIDATION_ERROR' })
+      const response = { ...original.review, revision: 8, state: 'rejected', reviewed_at: instant }
+      fetchMock.mockResolvedValueOnce(reply(response))
+      expect(await api.submitReviewDecision({ action: 'reject' }, original)).toEqual(response)
+      const fixed = '家'.repeat(300)
+      const correctedResponse = { ...original.review, revision: 8, state: 'corrected', corrected_value: fixed, effective_value: fixed, reviewed_at: instant }
+      fetchMock.mockResolvedValueOnce(reply(correctedResponse))
+      expect(await api.submitReviewDecision({ action: 'correct', corrected_value: fixed }, original)).toEqual(correctedResponse)
+    }
+    const emptyTitle = { ...context(), review: { ...source, field_key: 'title', raw_value: '' } }
+    await expect(api.submitReviewDecision({ action: 'accept' }, emptyTitle)).rejects.toMatchObject({ code: 'VALIDATION_ERROR' })
+    for (const field of ['brand', 'model'] as const) {
+      const original = { ...context(), review: { ...source, field_key: field, raw_value: '' } }
+      const response = { ...original.review, revision: 8, state: 'accepted', effective_value: '', reviewed_at: instant }
+      fetchMock.mockResolvedValueOnce(reply(response))
+      expect(await api.submitReviewDecision({ action: 'accept' }, original)).toEqual(response)
+    }
+  })
+
   it('rejects invalid action, correction, original proof or owner before sending', async () => {
     const api = await import('./reviews')
     for (const decision of [{ action: 'undo' }, { action: 'correct' }, { action: 'correct', corrected_value: '' },
@@ -46,7 +80,7 @@ describe('explicit free-text review transport', () => {
       await expect(api.submitReviewDecision(decision as never, context())).rejects.toMatchObject({ code: 'VALIDATION_ERROR' })
     }
     for (const invalid of [
-      { ...context(), review: { ...source, id: 'bad/id' } }, { ...context(), review: { ...source, field_key: 'title' } },
+      { ...context(), review: { ...source, id: 'bad/id' } }, { ...context(), review: { ...source, field_key: 'category' } },
       { ...context(), review: { ...source, raw_value: '\ud800' } }, { ...context(), item: { ...item, id: 'other' } },
       { ...context(), item: { ...item, revision: 0 } }, { ...context(), expectedRevision: 7 },
     ]) await expect(api.submitReviewDecision({ action: 'accept' }, invalid as never)).rejects.toMatchObject({ code: 'VALIDATION_ERROR' })

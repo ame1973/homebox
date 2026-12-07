@@ -1,7 +1,7 @@
 import { z } from 'zod'
 import { type WriteContext } from '@/lib/api/client'
 import { input, pathIDSchema, text } from '@/lib/api/domain'
-import { reviewDecisionSchema, submitReviewDecision, type Review, type ReviewDecision } from '@/lib/api/reviews'
+import { checkedReviewDecision, submitReviewDecision, type Review, type ReviewDecision } from '@/lib/api/reviews'
 import { freezeReviewedCommand } from '@/lib/reviewed-command'
 import { reviewedReviewContext, type ReviewContext } from './model'
 
@@ -13,8 +13,7 @@ function checkedProposal(value: unknown): ReviewCommandInput {
   const proposal = input(proposalSchema, value)
   const source = reviewedReviewContext(proposal.source)
   input(pathIDSchema, source.review.id)
-  input(z.enum(['keyword', 'specification']), source.review.field_key)
-  const decision = input(reviewDecisionSchema, proposal.decision)
+  const decision = checkedReviewDecision(source.review, proposal.decision)
   return { source, decision }
 }
 

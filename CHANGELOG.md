@@ -4,6 +4,8 @@
 
 ### Changed
 
+- Apply explicit title, brand and model review decisions to the selected Item field using original Item/review proofs, preserving later manual edits and keeping rejection separate from Item-field reversal.
+
 - Prepare volatile reviewed free-text commands from complete, Item-bracketed review pages without automatic replay or a review screen.
 
 - Expose protected free-text review decisions with original review/Item revisions and a stateless, no-retry browser writer; classification and the review screen remain unfinished.

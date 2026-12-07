@@ -157,7 +157,7 @@ export interface paths {
         readonly head?: never;
         /**
          * Review AI finding
-         * @description Requires the original review revision in If-Match and the original owning Item revision in the body. The current implementation accepts only keyword and specification candidates. Explicit decisions atomically publish the redacted review and approved Item/Unit search changes; no automatic retry or replay is authorized. An original-key reconciliation returns its frozen reply.
+         * @description Requires the original review revision in If-Match and the original owning Item revision in the body. Keyword, specification, title, brand and model candidates are supported; Category and Tag decisions remain unavailable. Accepting or correcting title, brand or model explicitly updates only that curated Item field. The title must contain 1–300 Unicode code points; brand and model allow 0–300. A correction must be nonempty. Rejection does not undo a separately curated Item field. Invalid suggestions can still be rejected. Review, Item, approved Item/Unit search, audit and frozen changes commit atomically. No automatic retry or replay is authorized; original-key reconciliation returns its frozen reply.
          */
         readonly patch: operations["patch_ai_reviews_id"];
         readonly trace?: never;
@@ -4009,6 +4009,7 @@ export interface components {
         readonly ReviewInput: {
             /** @enum {unknown} */
             readonly action: "accept" | "correct" | "reject";
+            /** @description Required only for correction; title, brand and model corrections are limited to 300 code points by the reviewed source field. */
             readonly corrected_value?: string;
             /** @description Original revision of the Item reviewed alongside the candidate. */
             readonly item_revision: number;
