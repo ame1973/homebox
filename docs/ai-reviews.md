@@ -212,12 +212,20 @@ authoritative.
 
 ### HTTP and browser boundaries
 
-The PATCH route accepts an exact path-safe review ID, no query, a strong quoted
-original review revision in `If-Match`, and an `application/json` body up to
-128 KiB with `action`, original `item_revision`, `corrected_value` only for
-`correct`, and exactly one applicable `category_path` or `tag_target` for an
-explicit classification acceptance or correction. It requires the configured
-Origin, completed session, CSRF token,
+The existing `PATCH /ai/reviews/{id}` route accepts an exact path-safe review ID
+and no query. `PATCH /ai/reviews-by-identity?id=...` accepts one exact retained
+review ID, including slash, backslash, NUL, dot segments and path-encoding edge
+cases, in a URL-encoded query capped at 16 KiB. Both use the same Store operation,
+original-key receipt and decision semantics; a caller can explicitly reconcile a
+path request through the query form or vice versa without reapplying it. Query
+identities may appear in access or proxy logs; do not put candidate text or
+credentials in an identity.
+
+Both forms require a strong quoted original review revision in `If-Match` and an
+`application/json` body up to 128 KiB with `action`, original `item_revision`,
+`corrected_value` only for `correct`, and exactly one applicable `category_path`
+or `tag_target` for an explicit classification acceptance or correction. They
+require the configured Origin, completed session, CSRF token,
 client version and idempotency key. Unknown/duplicate fields, invalid Unicode,
 unsafe integers, unsupported content encoding and malformed revisions are
 rejected; the Store revalidates the session and source after body reading.
@@ -228,8 +236,10 @@ candidate fields fail validation instead of applying an incomplete classificatio
 
 The stateless browser `submitReviewDecision` adapter requires the whole original
 review and Item resources, derives the two revision proofs from those snapshots,
-and checks the exact response identity, source fields, decision, independent
-revision and ETag. For a classification application it validates target shape,
+and uses the existing path for unreserved ASCII review IDs and the exact-identity
+query for other valid retained IDs. It checks the exact response identity, source
+fields, decision, independent revision and ETag. For a classification application
+it validates target shape,
 unique Category identities, correction/target-name agreement and serialized body
 size; it cannot independently certify that the supplied target is complete or
 current. It sends

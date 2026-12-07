@@ -1,6 +1,6 @@
 import { z } from 'zod'
 import { ApiError, type WriteContext } from '@/lib/api/client'
-import { input, pathIDSchema, text } from '@/lib/api/domain'
+import { input, text } from '@/lib/api/domain'
 import { checkedReviewDecision, submitReviewDecision, type Review, type ReviewDecision } from '@/lib/api/reviews'
 import { freezeReviewedCommand } from '@/lib/reviewed-command'
 import { classificationDecision, reviewedClassificationChoice, type ClassificationChoice } from './classification'
@@ -14,7 +14,6 @@ const proposalSchema = z.unknown().refine((value) => !!value && typeof value ===
 function checkedProposal(value: unknown): ReviewCommandInput {
   const proposal = input(proposalSchema, value)
   const source = reviewedReviewContext(proposal.source)
-  input(pathIDSchema, source.review.id)
   const decision = checkedReviewDecision(source.review, proposal.decision, source.item.revision)
   if (proposal.classification === undefined) return { source, decision }
   const classification = reviewedClassificationChoice(proposal.classification)

@@ -189,7 +189,7 @@ describe('explicit review decision transport', () => {
       await expect(api.submitReviewDecision(decision as never, context())).rejects.toMatchObject({ code: 'VALIDATION_ERROR' })
     }
     for (const invalid of [
-      { ...context(), review: { ...source, id: 'bad/id' } }, { ...context(), review: { ...source, field_key: 'category' } },
+      { ...context(), review: { ...source, id: '' } }, { ...context(), review: { ...source, field_key: 'category' } },
       { ...context(), review: { ...source, raw_value: '\ud800' } }, { ...context(), item: { ...item, id: 'other' } },
       { ...context(), item: { ...item, revision: 0 } }, { ...context(), expectedRevision: 7 },
     ]) await expect(api.submitReviewDecision({ action: 'accept' }, invalid as never)).rejects.toMatchObject({ code: 'VALIDATION_ERROR' })

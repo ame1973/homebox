@@ -94,13 +94,18 @@ export async function fetchReviewPage(query: ReviewPageQuery, signal: AbortSigna
 export async function submitReviewDecision(decision: ReviewDecision, context: ReviewWriteContext): Promise<Review> {
   const review = input(reviewSchema, context.review)
   const item = input(itemSchema, context.item)
-  const id = input(pathIDSchema, review.id)
+  const id = input(idSchema, review.id)
   input(z.undefined(), context.expectedRevision)
   input(z.literal(review.item_id), item.id)
   const values = checkedReviewDecision(review, decision, item.revision)
   const body = { ...values, item_revision: item.revision }
   const headers = revisionHeaders({ ...context, expectedRevision: review.revision })
-  return requestData(context.signal, (signal) => apiClient.PATCH('/ai/reviews/{id}', { signal, body, params: { path: { id }, header: headers } }), reviewSchema, 30_000,
+  // Go and browser path escaping differ for some valid retained IDs. Keep the
+  // original path only for unreserved ASCII; all other IDs use the exact query.
+  const pathSafe = pathIDSchema.safeParse(id).success && !/[^A-Za-z0-9._~-]/u.test(id)
+  return requestData(context.signal, (signal) => pathSafe
+    ? apiClient.PATCH('/ai/reviews/{id}', { signal, body, params: { path: { id }, header: headers } })
+    : apiClient.PATCH('/ai/reviews-by-identity', { signal, body, params: { query: { id }, header: headers } }), reviewSchema, 30_000,
     (result, response) => response.headers.get('ETag') === `"${result.revision}"` && result.id === review.id && result.item_id === item.id &&
       result.revision === review.revision + 1 && result.field_key === review.field_key && result.raw_value === review.raw_value &&
       result.media_id === review.media_id && result.source_job_id === review.source_job_id && result.confidence === review.confidence && result.model_id === review.model_id &&

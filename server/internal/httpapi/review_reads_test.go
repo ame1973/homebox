@@ -32,6 +32,10 @@ type reviewHTTPFixture struct {
 
 // Seed retained candidate claims only while Store is closed; no image files are opened.
 func newReviewHTTPFixture(t *testing.T, corruptLookahead bool, extra ...int) reviewHTTPFixture {
+	return newReviewHTTPFixtureWithIDs(t, corruptLookahead, nil, extra...)
+}
+
+func newReviewHTTPFixtureWithIDs(t *testing.T, corruptLookahead bool, ids []string, extra ...int) reviewHTTPFixture {
 	t.Helper()
 	dir := t.TempDir()
 	if err := os.Chmod(dir, 0o700); err != nil {
@@ -117,6 +121,9 @@ func newReviewHTTPFixture(t *testing.T, corruptLookahead bool, extra ...int) rev
 		{"a", first.ID, "keyword", "PrivatePendingOCR", "needs_review"},
 		{"b", first.ID, "specification", "SupersededPrivateRaw", "corrected"},
 		{"c", second.ID, "keyword", "PrivateRejectedOCR", "rejected"},
+	}
+	for _, id := range ids {
+		values = append(values, struct{ id, owner, field, raw, state string }{id, second.ID, "keyword", "Exact retained candidate", "needs_review"})
 	}
 	if len(extra) > 1 && extra[1] > 0 {
 		values = append(values,

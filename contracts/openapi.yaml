@@ -7206,7 +7206,7 @@ paths:
       summary: Review AI finding
       tags:
       - ai
-      responses:
+      responses: &reviewDecisionResponses
         '200':
           description: Success
           content:
@@ -7254,21 +7254,24 @@ paths:
           type: string
           minLength: 1
           maxLength: 128
-      - name: X-CSRF-Token
+      - &reviewDecisionCSRF
+        name: X-CSRF-Token
         in: header
         required: true
         schema:
           type: string
           minLength: 16
           maxLength: 256
-      - name: Idempotency-Key
+      - &reviewDecisionKey
+        name: Idempotency-Key
         in: header
         required: true
         schema:
           type: string
           minLength: 8
           maxLength: 128
-      - name: If-Match
+      - &reviewDecisionRevision
+        name: If-Match
         in: header
         required: true
         schema:
@@ -7277,7 +7280,8 @@ paths:
           maxLength: 64
           pattern: ^"[0-9]+"$
         description: Quoted original independent review revision, not the owning Item revision.
-      - name: X-HomeBox-Client-Version
+      - &reviewDecisionClient
+        name: X-HomeBox-Client-Version
         in: header
         required: true
         schema:
@@ -7285,7 +7289,16 @@ paths:
           minLength: 1
           maxLength: 32
         description: Semantic application version. Incompatible writes return 426.
-      requestBody:
+      - &reviewDecisionOrigin
+        name: Origin
+        in: header
+        required: true
+        schema:
+          type: string
+          minLength: 1
+          maxLength: 2048
+        description: Exact configured public origin; independent of the session and CSRF proof.
+      requestBody: &reviewDecisionBody
         required: true
         content:
           application/json:
@@ -7315,6 +7328,37 @@ paths:
         authorized; original-key reconciliation returns its frozen reply.
       x-max-body-bytes: 131072
       x-max-query-bytes: 0
+  /ai/reviews-by-identity:
+    patch:
+      operationId: patch_ai_review_by_identity
+      summary: Review AI finding by exact identity
+      description: >-
+        Apply the same explicit decision as the path form using one exact retained
+        review identity, including IDs that cannot be used as path segments. Both
+        forms use the same original review and Item proofs, Store operation and
+        idempotency receipt; an explicit original-key reconciliation may cross
+        forms without reapplying a decision. The completed session is revalidated
+        in SQL after body reading. The query accepts only one id, with no Unicode
+        normalization; this is not a list or automatic retry.
+      x-max-body-bytes: 131072
+      x-max-query-bytes: 16384
+      tags:
+      - ai
+      responses: *reviewDecisionResponses
+      parameters:
+      - name: id
+        in: query
+        required: true
+        schema:
+          type: string
+          minLength: 1
+          maxLength: 128
+      - *reviewDecisionCSRF
+      - *reviewDecisionKey
+      - *reviewDecisionRevision
+      - *reviewDecisionClient
+      - *reviewDecisionOrigin
+      requestBody: *reviewDecisionBody
   /ai/index/rebuild:
     post:
       operationId: post_ai_index_rebuild

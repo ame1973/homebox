@@ -37,7 +37,7 @@ it.each([{ action: 'accept' } as const, { action: 'correct', corrected_value: 'f
 
 it.each([
   { source: { ...source, item: { ...item, id: 'other' } }, decision: { action: 'accept' } },
-  { source: { ...source, review: { ...review, id: 'unsafe/review' } }, decision: { action: 'accept' } },
+  { source: { ...source, review: { ...review, id: '' } }, decision: { action: 'accept' } },
   { source: { ...source, review: { ...review, field_key: 'category' } }, decision: { action: 'accept' } },
   { source, decision: { action: 'correct' } }, { source, decision: { action: 'correct', corrected_value: '' } },
   { source, decision: { action: 'accept', corrected_value: 'hidden' } },
@@ -104,6 +104,17 @@ it('requires explicit original-key reconciliation and never retries after reconn
   expect(await sendReviewCommand(command, 'next-csrf', next)).toEqual(accepted)
   expect(api.submitReviewDecision).toHaveBeenNthCalledWith(2, command.decision, { review, item, csrfToken: 'next-csrf', idempotencyKey: command.key, signal: next })
   await expect(sendReviewCommand({ ...command, key: 'short' }, 'csrf', next)).rejects.toMatchObject({ code: 'VALIDATION_ERROR' })
+})
+
+it('freezes and explicitly reconciles a retained review identity that cannot be a path', async () => {
+  const selected = { item, review: { ...review, id: 'legacy/review\0😀' } }
+  const command = freezeReviewCommand({ source: selected, decision: { action: 'reject' } })
+  vi.mocked(api.submitReviewDecision).mockRejectedValueOnce(new ApiError('NETWORK_ERROR')).mockResolvedValueOnce({ ...accepted, id: selected.review.id })
+  await expect(sendReviewCommand(command, 'first-csrf', new AbortController().signal)).rejects.toMatchObject({ code: 'NETWORK_ERROR' })
+  window.dispatchEvent(new Event('online')); expect(api.submitReviewDecision).toHaveBeenCalledTimes(1)
+  const again = new AbortController().signal
+  await sendReviewCommand(command, 'fresh-csrf', again)
+  expect(api.submitReviewDecision).toHaveBeenNthCalledWith(2, command.decision, { review: selected.review, item, csrfToken: 'fresh-csrf', idempotencyKey: command.key, signal: again })
 })
 
 it('invalidates only the affected taxonomy for an applied classification', () => {

@@ -1394,6 +1394,19 @@ const invalidReviewQuery = reviewAPI.fetchReviewPage({ state: 'published' }, new
 void [fetchedReviews, uncancellableReviews, undocReviewQuery, invalidReviewQuery]
 
 const reviewWireInput = { action: 'correct', corrected_value: 'fixed', item_revision: currentItem.revision } satisfies components['schemas']['ReviewInput']
+type ExactReviewQuery = operations['patch_ai_review_by_identity']['parameters']['query']
+type ExactReviewHeaders = operations['patch_ai_review_by_identity']['parameters']['header']
+const exactReviewQuery = { id: 'legacy/review\0😀' } satisfies ExactReviewQuery
+const exactReviewHeaders = { ...authHeaders, 'If-Match': '"7"' } satisfies ExactReviewHeaders
+// @ts-expect-error The exact-identity review route needs its original identity.
+const missingExactReviewIdentity: ExactReviewQuery = {}
+// @ts-expect-error The identity is not a filter or an unbounded search query.
+const extraExactReviewFilter: ExactReviewQuery = { id: 'review', state: 'needs_review' }
+// @ts-expect-error A review decision requires the original independent review proof.
+const missingExactReviewProof: ExactReviewHeaders = { ...authHeaders }
+// @ts-expect-error The exact origin is required independently of CSRF.
+const missingExactReviewOrigin: ExactReviewHeaders = { 'X-CSRF-Token': 'csrf', 'Idempotency-Key': 'key', 'X-HomeBox-Client-Version': '0.1.0-dev', 'If-Match': '"7"' }
+void [exactReviewQuery, exactReviewHeaders, missingExactReviewIdentity, extraExactReviewFilter, missingExactReviewProof, missingExactReviewOrigin]
 // @ts-expect-error The wire decision carries the original Item proof as well as If-Match.
 const reviewWireWithoutItem: components['schemas']['ReviewInput'] = { action: 'accept' }
 const reviewContext = { ...writeContext, review: aiReview, item: currentItem }

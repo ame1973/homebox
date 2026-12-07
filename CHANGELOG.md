@@ -4,6 +4,8 @@
 
 ### Changed
 
+- Apply explicit review decisions by exact retained identity while preserving the original path operation and idempotency receipt.
+
 - Retain the explicitly reviewed classification impact with the original volatile command for confirmation and uncertain-result reconciliation.
 
 - Prepare explicit Category and Tag review choices from complete live sources, preserving the original Item, candidate and selected target without inferring identities.

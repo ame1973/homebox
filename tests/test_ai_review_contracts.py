@@ -4,6 +4,7 @@ import os
 import subprocess
 import unittest
 
+from jsonschema import Draft202012Validator
 from jsonschema.exceptions import ValidationError
 
 from tests.test_contracts import API, ROOT, validator
@@ -171,6 +172,46 @@ class AIReviewContractTests(unittest.TestCase):
         self.assertEqual(0, operation["x-max-query-bytes"])
         self.assertIn("If-Match", {entry["name"] for entry in operation["parameters"]})
         self.assertEqual("no-store", operation["responses"]["200"]["headers"]["Cache-Control"]["schema"]["const"])
+
+    def test_exact_review_identity_shares_the_original_decision_contract(self):
+        self.assertEqual({"patch"}, set(API["paths"]["/ai/reviews-by-identity"]))
+        operation = API["paths"]["/ai/reviews-by-identity"]["patch"]
+        original = API["paths"]["/ai/reviews/{id}"]["patch"]
+        self.assertEqual("patch_ai_review_by_identity", operation["operationId"])
+        self.assertEqual((131072, 16384), (operation["x-max-body-bytes"], operation["x-max-query-bytes"]))
+        self.assertNotEqual([], operation.get("security", API["security"]))
+        self.assertEqual(original["responses"], operation["responses"])
+        self.assertEqual(original["requestBody"], operation["requestBody"])
+        params = {p["name"]: p for p in operation["parameters"]}
+        self.assertEqual({"id", "Origin", "X-CSRF-Token", "Idempotency-Key", "If-Match", "X-HomeBox-Client-Version"}, set(params))
+        self.assertEqual(("query", True), (params["id"]["in"], params["id"]["required"]))
+        headers = {p["name"]: p for p in original["parameters"] if p["in"] == "header"}
+        self.assertEqual(headers, {name: value for name, value in params.items() if value["in"] == "header"})
+        self.assertTrue(all(p["required"] for p in headers.values()))
+        identity = Draft202012Validator(params["id"]["schema"])
+        for value in ["legacy/review\x00😀", ".", "..", "😀" * 128]:
+            identity.validate(value)
+        for value in ["", "😀" * 129, None, 1]:
+            with self.subTest(identity=value), self.assertRaises(ValidationError):
+                identity.validate(value)
+        for phrase in ("exact", "path", "idempotency", "completed session", "SQL", "not a list"):
+            self.assertIn(phrase, operation["description"])
+
+    def test_exact_review_http_responses_match_the_review_schema(self):
+        result = subprocess.run(
+            ["go", "-C", "server", "test", "./internal/httpapi", "-run",
+             "^TestReviewIdentityHTTPDecidesExactRetainedIDs$", "-count=1", "-v"],
+            cwd=ROOT, env={**os.environ, "CGO_ENABLED": "0"}, capture_output=True,
+            text=True, check=True, timeout=300,
+        )
+        marker = "REVIEW_IDENTITY_CONTRACT "
+        values = [json.loads(line.split(marker, 1)[1]) for line in result.stdout.splitlines() if marker in line]
+        self.assertEqual(16, len(values))
+        self.assertEqual(16, len({value["id"] for value in values}))
+        self.assertIn("legacy/review\x00😀", {value["id"] for value in values})
+        self.assertTrue(all(value["state"] == "accepted" and value["revision"] == 2 for value in values))
+        for value in values:
+            validator("AIReview").validate(value)
 
     def test_live_list_has_required_continuation_and_protected_bodyless_filters(self):
         validator("AIReviewList").validate({"data": [], "next_cursor": None})

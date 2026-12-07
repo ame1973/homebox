@@ -11,16 +11,21 @@ import (
 )
 
 const reviewDecisionBodyLimit = 128 << 10
+const reviewIdentityDecisionPath = "/api/v1/ai/reviews-by-identity"
 
 // Classification application requires an exact reviewed Category path or Tag.
 func (a *authAPI) serveReviewDecision(w http.ResponseWriter, r *http.Request, requestID string) bool {
-	prefix := reviewListPath + "/"
-	if !strings.HasPrefix(r.URL.Path, prefix) {
-		return false
-	}
-	id := strings.TrimPrefix(r.URL.Path, prefix)
-	if id == "" || strings.Contains(id, "/") {
-		return false
+	identity := r.URL.Path == reviewIdentityDecisionPath
+	id := ""
+	if !identity {
+		prefix := reviewListPath + "/"
+		if !strings.HasPrefix(r.URL.Path, prefix) {
+			return false
+		}
+		id = strings.TrimPrefix(r.URL.Path, prefix)
+		if id == "" || strings.Contains(id, "/") {
+			return false
+		}
 	}
 	if !a.requireAdmin(w, r, requestID) {
 		return true
@@ -30,9 +35,17 @@ func (a *authAPI) serveReviewDecision(w http.ResponseWriter, r *http.Request, re
 		writeError(w, http.StatusMethodNotAllowed, "METHOD_NOT_ALLOWED", "The method is not supported for this route.", requestID)
 		return true
 	}
-	if r.URL.RawPath != "" || r.URL.RawQuery != "" || r.URL.ForceQuery || strings.ContainsAny(id, "\\\x00") || id == "." || id == ".." || !boundedString(id, 1, 128) {
-		writeError(w, http.StatusBadRequest, "INVALID_REVIEW_URL", "Use an exact review path without URL parameters.", requestID)
+	if r.URL.RawPath != "" || !identity && (r.URL.RawQuery != "" || r.URL.ForceQuery || strings.ContainsAny(id, "\\\x00") || id == "." || id == ".." || !boundedString(id, 1, 128)) {
+		writeError(w, http.StatusBadRequest, "INVALID_REVIEW_URL", "Use an exact review path and only documented parameters.", requestID)
 		return true
+	}
+	if identity {
+		var ok bool
+		id, ok = exactIdentityQuery(r)
+		if !ok {
+			writeError(w, http.StatusBadRequest, "INVALID_QUERY", "Use one exact review identity in the id query parameter.", requestID)
+			return true
+		}
 	}
 	revision, _, ok := resourceRevision(w, r, requestID, true)
 	if !ok {

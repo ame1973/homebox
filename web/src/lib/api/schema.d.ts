@@ -142,6 +142,26 @@ export interface paths {
         readonly patch?: never;
         readonly trace?: never;
     };
+    readonly "/ai/reviews-by-identity": {
+        readonly parameters: {
+            readonly query?: never;
+            readonly header?: never;
+            readonly path?: never;
+            readonly cookie?: never;
+        };
+        readonly get?: never;
+        readonly put?: never;
+        readonly post?: never;
+        readonly delete?: never;
+        readonly options?: never;
+        readonly head?: never;
+        /**
+         * Review AI finding by exact identity
+         * @description Apply the same explicit decision as the path form using one exact retained review identity, including IDs that cannot be used as path segments. Both forms use the same original review and Item proofs, Store operation and idempotency receipt; an explicit original-key reconciliation may cross forms without reapplying a decision. The completed session is revalidated in SQL after body reading. The query accepts only one id, with no Unicode normalization; this is not a list or automatic retry.
+         */
+        readonly patch: operations["patch_ai_review_by_identity"];
+        readonly trace?: never;
+    };
     readonly "/ai/reviews/{id}": {
         readonly parameters: {
             readonly query?: never;
@@ -4823,6 +4843,56 @@ export interface operations {
             readonly 503: components["responses"]["Error503"];
         };
     };
+    readonly patch_ai_review_by_identity: {
+        readonly parameters: {
+            readonly query: {
+                readonly id: string;
+            };
+            readonly header: {
+                readonly "Idempotency-Key": string;
+                /** @description Quoted original independent review revision, not the owning Item revision. */
+                readonly "If-Match": string;
+                /** @description Exact configured public origin; independent of the session and CSRF proof. */
+                readonly Origin: string;
+                readonly "X-CSRF-Token": string;
+                /** @description Semantic application version. Incompatible writes return 426. */
+                readonly "X-HomeBox-Client-Version": string;
+            };
+            readonly path?: never;
+            readonly cookie?: never;
+        };
+        readonly requestBody: {
+            readonly content: {
+                readonly "application/json": components["schemas"]["ReviewInput"];
+            };
+        };
+        readonly responses: {
+            /** @description Success */
+            readonly 200: {
+                headers: {
+                    /** @description Protected API data is never cached by the service worker. */
+                    readonly "Cache-Control"?: "no-store";
+                    /** @description Quoted resource revision when a versioned resource is returned. */
+                    readonly ETag?: string;
+                    readonly [name: string]: unknown;
+                };
+                content: {
+                    readonly "application/json": components["schemas"]["AIReview"];
+                };
+            };
+            readonly 400: components["responses"]["Error400"];
+            readonly 401: components["responses"]["Error401"];
+            readonly 403: components["responses"]["Error403"];
+            readonly 404: components["responses"]["Error404"];
+            readonly 409: components["responses"]["Error409"];
+            readonly 413: components["responses"]["Error413"];
+            readonly 415: components["responses"]["Error415"];
+            readonly 422: components["responses"]["Error422"];
+            readonly 426: components["responses"]["Error426"];
+            readonly 429: components["responses"]["Error429"];
+            readonly 503: components["responses"]["Error503"];
+        };
+    };
     readonly patch_ai_reviews_id: {
         readonly parameters: {
             readonly query?: never;
@@ -4830,6 +4900,8 @@ export interface operations {
                 readonly "Idempotency-Key": string;
                 /** @description Quoted original independent review revision, not the owning Item revision. */
                 readonly "If-Match": string;
+                /** @description Exact configured public origin; independent of the session and CSRF proof. */
+                readonly Origin: string;
                 readonly "X-CSRF-Token": string;
                 /** @description Semantic application version. Incompatible writes return 426. */
                 readonly "X-HomeBox-Client-Version": string;
