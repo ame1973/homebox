@@ -4,6 +4,8 @@
 
 ### Changed
 
+- Read retained AI job status through a completed-session diagnostic without returning raw errors or lease-owner values, or inventing job revision proofs.
+
 - Apply explicit review decisions by exact retained identity while preserving the original path operation and idempotency receipt.
 
 - Retain the explicitly reviewed classification impact with the original volatile command for confirmation and uncertain-result reconciliation.

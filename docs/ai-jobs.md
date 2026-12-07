@@ -1,0 +1,64 @@
+# AI Job Status
+
+An [AI job](../CONTEXT.md) is a retained request for deferred work, distinct
+from a human-reviewed candidate. Core inventory operations do not require an AI
+worker.
+
+The Go Store provides `Auth.PageAIJobStatus` as a completed-session diagnostic
+over retained `ai_jobs` rows. It does **not** expose an HTTP endpoint, start a
+worker, enqueue or lease work, retry or cancel a job, or inspect an AI result.
+The queue controls, worker credentials, worker lifecycle and error-detail
+workflow remain unfinished.
+
+## What a page means
+
+Each entry retains its actual job ID, kind and status, nullable Item and Media
+IDs, model ID and revision, source-content SHA-256, attempts, priority,
+availability and lease expiry times, and creation and update times. Nullable
+fields remain null; valid retained priorities are not rewritten to a new-input
+policy. Model and content identifiers are recorded claims. In particular, a
+valid content digest is not proof that current image bytes match it or that a
+model produced a result. The diagnostic verifies the referenced Item and Media
+metadata and their independent authority, but does not verify an image file,
+its ownership link, a worker lease or any job result. Those checks are required
+separately before actual worker operations.
+
+`has_error_message` reports whether the stored message is non-null, including an
+empty message or one retained after a later successful state. It does not mean
+that the job is currently failing. The diagnostic never returns the raw error
+message, lease owner, parameter hash, Media storage key, image bytes or OCR, and
+has no separate credential field. Selected legacy IDs and model labels are
+retained as-is rather than classified or sanitized; do not put credentials,
+private paths or candidate text in those fields. The error indicator is not a
+substitute for the unfinished safe error-detail workflow.
+
+Legacy job rows have no established independent mutation counter. Status
+entries therefore contain no fabricated `revision` or ETag and must never be
+used as authorization or an optimistic-concurrency proof for a future command.
+Reading a page does not repair missing metadata, produce a projection, or
+change jobs, search or the outbox.
+
+## Live paging and failure
+
+A page uses stable job-ID order and an optional exact status filter, with a
+caller-supplied limit of 1–100. It validates the complete page and one lookahead
+row, including bounded exact UTF-8 IDs, known kind/status, safe integers, strict
+RFC 3339 instants and actual referenced metadata. A malformed or missing source
+withholds the whole page rather than returning a prefix or silently repairing
+history. Invalid timestamps and unaddressable legacy sources require explicit
+operator reconciliation; no automatic repair is provided.
+
+The signed 15-minute continuation binds the administrator, dataset epoch,
+status filter and page size. It is not encrypted and may contain an exact job
+ID; it is neither an authorization credential nor a frozen snapshot. A fresh
+completed session for the same administrator may continue it, but each page
+revalidates its session. Jobs can enter or leave a filtered page between reads,
+so a traversal cannot prove complete queue coverage or current mutation
+eligibility. Session activity is written before the source read in the same
+transaction; late authorization or commit failures return no page.
+
+At most 101 job identities are selected per read, including lookahead. Existing
+Item and Media validators may read additional underlying metadata and SQLite may
+scan more rows for a filter; this limit is not a bound on total allocation or
+NAS latency. No target-NAS or physical-device performance acceptance has been
+performed.

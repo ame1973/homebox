@@ -8,6 +8,10 @@ HomeBox keeps household inventory separate from machine-generated suggestions.
 An inventory record representing a kind of household possession.
 _Avoid_: Individual unit, AI candidate
 
+**AI job**:
+A retained request for deferred work on an Item or Media. Its recorded state and model details are claims, not proof that a worker ran or that a result is current.
+_Avoid_: Review candidate, verified model result
+
 **AI review candidate**:
 A suggested value retained for human review. Its recorded source is a claim, not proof of model provenance.
 _Avoid_: Curated value, approved Item field

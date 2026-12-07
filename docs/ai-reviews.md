@@ -14,7 +14,9 @@ checked again after body reading inside the Store transaction. Protected
 for retained `keyword`, `specification`, `title`, `brand`, `model`, `category` and
 `tag` candidates. The browser review screen, optional worker, candidate producer,
 rebuild scheduling, model inventory and complete legacy backfill remain
-unfinished. The stateless browser `fetchReviewPage` adapter makes one
+unfinished. The [AI job status diagnostic](ai-jobs.md) is an independent private
+Store read, not a worker or candidate producer. The stateless browser
+`fetchReviewPage` adapter makes one
 caller-cancellable network request, validates complete source, state-dependent
 effective values, page scope and continuation, and does not persist or
 automatically replay private data.
