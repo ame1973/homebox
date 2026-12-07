@@ -10,6 +10,10 @@ browser adapter do **not** start a worker, enqueue or lease work, retry or cance
 a job, or inspect an AI result. The queue controls, worker credentials, worker
 lifecycle, job-status screen and error-detail workflow remain unfinished.
 
+The independent [image embedding utility](ai-embeddings.md) validates bounded
+normalized vectors and model/source claims but does not produce jobs or verify
+provenance.
+
 ## What a page means
 
 Each entry retains its actual job ID, kind and status, nullable Item and Media

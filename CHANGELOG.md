@@ -4,6 +4,8 @@
 
 ### Changed
 
+- Validate explicitly bound normalized float32 image vectors and compute compatible-model cosine similarity without claiming image or model provenance.
+
 - Expose protected live AI job status pages and a strict stateless browser reader, without exposing raw worker errors or treating status as a write proof.
 
 - Read retained AI job status through a completed-session diagnostic without returning raw errors or lease-owner values, or inventing job revision proofs.

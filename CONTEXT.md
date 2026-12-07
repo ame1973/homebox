@@ -12,6 +12,14 @@ _Avoid_: Individual unit, AI candidate
 A retained request for deferred work on an Item or Media. Its recorded state and model details are claims, not proof that a worker ran or that a result is current.
 _Avoid_: Review candidate, verified model result
 
+**Model interpretation**:
+The exact model and preprocessing context needed to interpret a representation. Representations from different interpretations are not directly comparable.
+_Avoid_: Generic model name, interchangeable model version
+
+**Image embedding**:
+A numerical representation used to compare visual similarity under one model interpretation. Similarity is not proof that two possessions or images are identical.
+_Avoid_: Identity match, probability of identity
+
 **AI review candidate**:
 A suggested value retained for human review. Its recorded source is a claim, not proof of model provenance.
 _Avoid_: Curated value, approved Item field
