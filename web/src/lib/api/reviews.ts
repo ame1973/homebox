@@ -40,11 +40,12 @@ export const reviewDecisionSchema: z.ZodType<ReviewDecision> = z.union([
   z.strictObject({ action: z.literal('correct'), corrected_value: text(1, 10000) }),
 ])
 export const reviewWritableField = z.enum(['keyword', 'specification', 'title', 'brand', 'model'])
+export const reviewRejectableField = z.union([reviewWritableField, z.enum(['category', 'tag'])])
 
 export function checkedReviewDecision(review: Review, decision: unknown): ReviewDecision {
-  const field = input(reviewWritableField, review.field_key)
   const values = input(reviewDecisionSchema, decision)
-  if (field !== 'keyword' && field !== 'specification' && values.action !== 'reject') {
+  const field = input(values.action === 'reject' ? reviewRejectableField : reviewWritableField, review.field_key)
+  if ((field === 'title' || field === 'brand' || field === 'model') && values.action !== 'reject') {
     input(text(field === 'title' ? 1 : 0, 300), values.action === 'accept' ? review.raw_value : values.corrected_value)
   }
   return values

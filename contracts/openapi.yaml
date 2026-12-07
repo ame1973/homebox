@@ -7294,9 +7294,11 @@ paths:
       description: >-
         Requires the original review revision in If-Match and the original owning
         Item revision in the body. Keyword, specification, title, brand and model
-        candidates are supported; Category and Tag decisions remain unavailable.
-        Accepting or correcting title, brand or model explicitly updates only that
-        curated Item field. The title must contain 1–300 Unicode code points;
+        candidates support accept, correct and reject. Category and Tag candidates
+        may be rejected but cannot be accepted or corrected by this operation.
+        Rejection does not remove the Item's current category or tags. Accepting or
+        correcting title, brand or model explicitly updates only that curated Item
+        field. The title must contain 1–300 Unicode code points;
         brand and model allow 0–300. A correction must be nonempty. Rejection
         does not undo a separately curated Item field. Invalid suggestions can
         still be rejected. Review, Item, approved Item/Unit search, audit and

@@ -3,6 +3,7 @@ package httpapi
 import (
 	"bytes"
 	"encoding/json"
+	"fmt"
 	"io"
 	"net/http"
 	"net/http/httptest"
@@ -111,6 +112,42 @@ func TestReviewHTTPCuratedDecisionUsesOriginalItemProof(t *testing.T) {
 	replay := reviewPatch(f, path, body, "review-http-title-accept", `"1"`)
 	if replay.Code != http.StatusOK || replay.Body.String() != first.Body.String() || replay.Header().Get("ETag") != first.Header().Get("ETag") {
 		t.Fatal("curated decision replay did not preserve the original response")
+	}
+}
+
+func TestReviewHTTPClassificationRejectPreservesOriginalProofs(t *testing.T) {
+	f := newReviewHTTPFixture(t, false, 0, 1)
+	catalog, err := store.NewCatalog(f.auth)
+	if err != nil {
+		t.Fatal(err)
+	}
+	original, err := catalog.Get(t.Context(), f.cookie.Value, f.other)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for index, field := range []string{"category", "tag"} {
+		path := reviewListPath + "/" + field
+		proof := original.Revision + int64(index)
+		body := fmt.Sprintf(`{"action":"reject","item_revision":%d}`, proof)
+		expectError(t, reviewPatch(f, path, fmt.Sprintf(`{"action":"accept","item_revision":%d}`, proof), "review-http-"+field+"-accept", `"1"`), 422, "VALIDATION_ERROR")
+		expectError(t, reviewPatch(f, path, fmt.Sprintf(`{"action":"correct","corrected_value":"other","item_revision":%d}`, proof), "review-http-"+field+"-correct", `"1"`), 422, "VALIDATION_ERROR")
+		if index > 0 {
+			expectError(t, reviewPatch(f, path, `{"action":"reject","item_revision":1}`, "review-http-"+field+"-stale", `"1"`), 409, "REVISION_CONFLICT")
+		}
+		first := reviewPatch(f, path, body, "review-http-"+field+"-reject", `"1"`)
+		value := reviewDecisionReply(t, first, `"2"`)
+		t.Logf("REVIEW_HTTP_CLASSIFICATION_CONTRACT %s", strings.TrimSpace(first.Body.String()))
+		if value.FieldKey != field || value.State != "rejected" || value.EffectiveValue != nil || value.RawValue != "Private"+strings.ToUpper(field[:1])+field[1:] {
+			t.Fatal("classification rejection returned an unexpected response", value)
+		}
+		replay := reviewPatch(f, path, body, "review-http-"+field+"-reject", `"1"`)
+		if replay.Code != http.StatusOK || replay.Body.String() != first.Body.String() || replay.Header().Get("ETag") != first.Header().Get("ETag") {
+			t.Fatal("classification reconciliation changed the original reply")
+		}
+	}
+	actual, err := catalog.Get(t.Context(), f.cookie.Value, f.other)
+	if err != nil || actual.Revision != original.Revision+2 || !reflect.DeepEqual(actual.ItemData, original.ItemData) {
+		t.Fatal("classification rejection changed the curated Item", actual, err)
 	}
 }
 

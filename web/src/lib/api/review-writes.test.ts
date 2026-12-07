@@ -20,8 +20,18 @@ beforeEach(() => { vi.resetModules(); fetchMock.mockReset(); vi.stubGlobal('fetc
 describe('explicit review decision transport', () => {
   it('exposes the same writable-field policy used by decision validation', async () => {
     const api = await import('./reviews')
-    for (const field of ['keyword', 'specification', 'title', 'brand', 'model']) expect(api.reviewWritableField.safeParse(field).success).toBe(true)
-    for (const field of ['category', 'tag', '', '__proto__', 'toString']) expect(api.reviewWritableField.safeParse(field).success).toBe(false)
+    for (const field of ['keyword', 'specification', 'title', 'brand', 'model']) {
+      expect(api.reviewWritableField.safeParse(field).success).toBe(true)
+      expect(api.reviewRejectableField.safeParse(field).success).toBe(true)
+    }
+    for (const field of ['category', 'tag']) {
+      expect(api.reviewWritableField.safeParse(field).success).toBe(false)
+      expect(api.reviewRejectableField.safeParse(field).success).toBe(true)
+    }
+    for (const field of ['', '__proto__', 'toString', 'unknown']) {
+      expect(api.reviewWritableField.safeParse(field).success).toBe(false)
+      expect(api.reviewRejectableField.safeParse(field).success).toBe(false)
+    }
   })
   it.each([
     [{ action: 'accept' } as const, accepted],
@@ -50,6 +60,21 @@ describe('explicit review decision transport', () => {
     expect(await api.submitReviewDecision({ action: 'accept' }, original)).toEqual(response)
     expect(await sent().json()).toEqual({ action: 'accept', item_revision: item.revision })
     expect(sent().headers.get('If-Match')).toBe('"7"')
+  })
+
+  it.each(['category', 'tag'] as const)('allows only explicit rejection for a %s candidate', async (field) => {
+    const api = await import('./reviews')
+    const original = { ...context(), review: { ...source, field_key: field, corrected_value: 'Private prior correction' } }
+    await expect(api.submitReviewDecision({ action: 'accept' }, original)).rejects.toMatchObject({ code: 'VALIDATION_ERROR' })
+    await expect(api.submitReviewDecision({ action: 'correct', corrected_value: 'other' }, original)).rejects.toMatchObject({ code: 'VALIDATION_ERROR' })
+    expect(fetchMock).not.toHaveBeenCalled()
+    const response = { ...original.review, revision: 8, state: 'rejected', reviewed_at: instant }
+    fetchMock.mockResolvedValueOnce(reply(response))
+    expect(await api.submitReviewDecision({ action: 'reject' }, original)).toEqual(response)
+    expect(sent().headers.get('If-Match')).toBe('"7"')
+    expect(sent().headers.get('Idempotency-Key')).toBe(original.idempotencyKey)
+    expect(await sent().json()).toEqual({ action: 'reject', item_revision: item.revision })
+    expect(fetchMock).toHaveBeenCalledTimes(1)
   })
 
   it('enforces Item field limits without preventing rejection of invalid suggestions', async () => {

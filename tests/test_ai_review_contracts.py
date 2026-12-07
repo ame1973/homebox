@@ -92,6 +92,23 @@ class AIReviewContractTests(unittest.TestCase):
         for word in ("title", "brand", "model", "300", "Rejection"):
             self.assertIn(word, description)
 
+    def test_classification_http_rejections_match_the_review_schema(self):
+        result = subprocess.run(
+            ["go", "-C", "server", "test", "./internal/httpapi", "-run",
+             "^TestReviewHTTPClassificationRejectPreservesOriginalProofs$", "-count=1", "-v"],
+            cwd=ROOT, env={**os.environ, "CGO_ENABLED": "0"}, capture_output=True,
+            text=True, check=True, timeout=300,
+        )
+        marker = "REVIEW_HTTP_CLASSIFICATION_CONTRACT "
+        values = [json.loads(line.split(marker, 1)[1]) for line in result.stdout.splitlines() if marker in line]
+        self.assertEqual(["category", "tag"], [value["field_key"] for value in values])
+        self.assertTrue(all(value["state"] == "rejected" and value["effective_value"] is None for value in values))
+        for value in values:
+            validator("AIReview").validate(value)
+        description = API["paths"]["/ai/reviews/{id}"]["patch"]["description"]
+        for phrase in ("Category and Tag", "rejected", "cannot be accepted or corrected", "does not remove"):
+            self.assertIn(phrase, description)
+
     def test_review_decision_requires_original_item_revision_and_exact_correction_intent(self):
         for action in ("accept", "reject"):
             validator("ReviewInput").validate({"action": action, "item_revision": 7})

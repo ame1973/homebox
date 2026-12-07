@@ -122,6 +122,7 @@ func newReviewHTTPFixture(t *testing.T, corruptLookahead bool, extra ...int) rev
 		values = append(values,
 			struct{ id, owner, field, raw, state string }{"title", second.ID, "title", "PrivateTitle", "needs_review"},
 			struct{ id, owner, field, raw, state string }{"category", second.ID, "category", "PrivateCategory", "needs_review"},
+			struct{ id, owner, field, raw, state string }{"tag", second.ID, "tag", "PrivateTag", "needs_review"},
 		)
 	}
 	for _, value := range values {

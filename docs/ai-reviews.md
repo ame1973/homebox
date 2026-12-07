@@ -12,10 +12,12 @@ duplicate, malformed or over-16-KiB query strings are rejected. The session is
 checked again after body reading inside the Store transaction. Protected
 `PATCH /api/v1/ai/reviews/{id}` delegates explicit decisions to `Reviews.Decide`
 for retained `keyword`, `specification`, `title`, `brand` and `model` candidates.
-Category and Tag decisions, the browser review screen, optional worker, candidate
-producer, rebuild scheduling, model inventory and complete legacy backfill remain
-unfinished. The stateless browser `fetchReviewPage` adapter makes one
-caller-cancellable network request, validates complete source, state-dependent
+It also accepts explicit rejection of `category` and `tag` candidates without
+applying them. Category/Tag acceptance or correction, the browser review screen,
+optional worker, candidate producer, rebuild scheduling, model inventory and
+complete legacy backfill remain unfinished. The stateless browser
+`fetchReviewPage` adapter makes one caller-cancellable network request, validates
+complete source, state-dependent
 effective values, page scope and continuation, and does not persist or
 automatically replay private data.
 
@@ -45,7 +47,7 @@ this service must be valid bounded RFC 3339 instants. Rows whose independent
 revision is missing fail closed; migration and operator reconciliation for such
 legacy rows are not yet provided.
 
-## Free-text decisions
+## Review decisions
 
 A caller must explicitly supply a completed session, an original review revision,
 the owning Item revision, a unique idempotency key and one action. `correct`
@@ -55,9 +57,17 @@ preserve the submitted correction rather than adopting a later edit. A stale
 review or Item proof is a conflict. A matching revision assumes all legitimate
 candidate changes advance their counter atomically; it cannot detect every
 out-of-band database rewrite between a source read and a decision. The current
-method rejects Category, Tag and unknown field keys rather than silently applying
-an incomplete classification. A new action always records a decision, including
-repeated equal intent.
+method permits Category and Tag rejection but rejects their acceptance and
+correction, as well as all actions for unknown field keys. A new action always
+records a decision, including repeated equal intent.
+
+A Category/Tag rejection sets the review's effective value to null without
+removing or changing the Item's existing category or Tag memberships, even if
+the review was previously accepted or corrected. It does not interpret candidate
+text as a classification identity. The same original review and Item revisions,
+transactional publication and explicit original-key reconciliation apply.
+Choosing a Category or Tag target for acceptance or correction is not yet
+implemented; use the separate curated classification workflows in the meantime.
 
 For the selected free-text candidate, `accept` makes the original raw text
 effective, `correct` makes the submitted correction effective, and `reject`

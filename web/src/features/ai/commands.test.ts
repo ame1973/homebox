@@ -58,6 +58,15 @@ it.each(['title', 'brand', 'model'] as const)('freezes a bounded %s decision wit
   expect(freezeReviewCommand({ ...invalid, decision: { action: 'reject' } }).decision).toEqual({ action: 'reject' })
 })
 
+it.each(['category', 'tag'] as const)('freezes and sends only a %s rejection with its original source', async (field) => {
+  const selected = { item, review: { ...review, field_key: field } }
+  const command = freezeReviewCommand({ source: selected, decision: { action: 'reject' } })
+  await sendReviewCommand(command, 'csrf', new AbortController().signal)
+  expect(api.submitReviewDecision).toHaveBeenCalledExactlyOnceWith(command.decision, expect.objectContaining({ review: selected.review, item, idempotencyKey: command.key }))
+  expect(() => freezeReviewCommand({ source: selected, decision: { action: 'accept' } })).toThrowError(expect.objectContaining({ code: 'VALIDATION_ERROR' }))
+  expect(() => freezeReviewCommand({ source: selected, decision: { action: 'correct', corrected_value: 'other' } })).toThrowError(expect.objectContaining({ code: 'VALIDATION_ERROR' }))
+})
+
 it('does not accept a caller-supplied key while freezing a new review', () => {
   expect(() => freezeReviewCommand({ source, decision: { action: 'reject' }, key: 'caller-key' } as never)).toThrowError(expect.objectContaining({ code: 'VALIDATION_ERROR' }))
 })

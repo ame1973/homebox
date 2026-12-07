@@ -11,7 +11,7 @@ import (
 )
 
 // ReviewDecision carries the Item proof actually reviewed alongside the candidate.
-// Category and Tag decisions are not supported by this command.
+// Category and Tag candidates can be rejected but not applied by this command.
 type ReviewDecision struct {
 	Action         string  `json:"action"`
 	CorrectedValue *string `json:"corrected_value,omitempty"`
@@ -51,6 +51,10 @@ func (reviews *Reviews) Decide(ctx context.Context, token, key, id string, revis
 		}
 		switch before.FieldKey {
 		case "keyword", "specification", "title", "brand", "model":
+		case "category", "tag":
+			if input.Action != "reject" {
+				return Review{}, ErrDomainInput
+			}
 		default:
 			return Review{}, ErrDomainInput
 		}
