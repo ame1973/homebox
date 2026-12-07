@@ -10641,7 +10641,7 @@ paths:
       summary: GET /items/{id}/tags
       tags:
       - items
-      responses:
+      responses: &itemTagPageResponses
         '200':
           description: Successful response
           content:
@@ -10802,6 +10802,38 @@ paths:
       x-max-body-bytes: 131072
       description: Require exact Origin, completed active session, CSRF/version/original key and the documented original revision scope. No query, duplicate/unknown fields or Unicode repair. Source, independent row/link counters, owner item/search/unit-search invalidation, immutable audit, frozen response and final current/outbox payloads commit together. Actual changes touch the owning item aggregate, so a stale item deletion cannot absorb new/edited links; tag membership changes also touch affected tag aggregates. Owner/row identity never changes. Value-equal writes keep revisions but retain immutable receipts. Explicit retries retain original body/key/proof across current deletion; never silently rebase/replay or install historical responses. Delete emits an independent stable-ID tombstone and preserves the owner, other rows, shared identifiers/media and retained counters. Return the frozen owning Item and its ETag, not a truncated TagList; current membership is read separately through
         every signed page.
+  /item-tags-by-identity:
+    get:
+      operationId: get_item_tags_by_identity
+      summary: Assigned Tag page by exact Item identity
+      description: Read the same actual assigned Tags and canonical membership authority as the path form, preserving an exact Item ID that cannot be used as a path segment. Path and query forms accept each other's continuations; pages are live, not frozen snapshots or mutation proofs. A completed session is revalidated in SQL after body reading. This is not a write alias.
+      x-max-body-bytes: 0
+      x-max-query-bytes: 16384
+      tags:
+      - items
+      responses: *itemTagPageResponses
+      parameters:
+      - name: id
+        in: query
+        required: true
+        schema:
+          type: string
+          minLength: 1
+          maxLength: 128
+      - name: limit
+        in: query
+        schema:
+          type: integer
+          minimum: 1
+          maximum: 100
+          default: 50
+      - name: cursor
+        in: query
+        description: Opaque live continuation of at most 2048 UTF-8 bytes; not encrypted and not a credential.
+        schema:
+          type: string
+          minLength: 1
+          maxLength: 2048
   /assets:
     get:
       operationId: get_assets

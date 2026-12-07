@@ -48,9 +48,19 @@ export const itemTagsSchema: z.ZodType<components['schemas']['ItemTagsInput']> =
   tag_ids: z.array(idSchema).max(100).refine((ids) => new Set(ids).size === ids.length),
 })
 
+// Strict Zod objects may discard an own __proto__ key before validation.
+function noPrototypeKey(value: unknown): boolean {
+  return !!value && typeof value === 'object' && !Array.isArray(value) && !Object.hasOwn(value, '__proto__')
+}
+const exactPageQuerySchema = z.unknown().refine(noPrototypeKey).pipe(pageQuerySchema)
+
 function ownedPage<T extends { id: string }>(row: z.ZodType<T>, query: OwnedPageQuery, signal: AbortSignal, send: RequestSender): Promise<{ data: T[]; next_cursor: string | null }> {
-  const schema = z.strictObject({ data: z.array(row).max(100), next_cursor: cursorSchema().nullable() })
-    .refine((page) => new Set(page.data.map((value) => value.id)).size === page.data.length)
+  const schema = z.unknown().refine((value) => {
+    if (!noPrototypeKey(value)) return false
+    const rows = (value as { data?: unknown }).data
+    return Array.isArray(rows) && rows.length <= 100 && rows.every(noPrototypeKey)
+  }).pipe(z.strictObject({ data: z.array(row).max(100), next_cursor: cursorSchema().nullable() })
+    .refine((page) => new Set(page.data.map((value) => value.id)).size === page.data.length))
   const limit = query.limit ?? 50
   return requestData(signal, send, schema, 8_000, (page, response) =>
     !response.headers.has('ETag') && page.data.length <= limit &&
@@ -83,6 +93,15 @@ export async function fetchItemTagsPage(itemID: string, query: OwnedPageQuery, s
   const values = input(pageQuerySchema, query)
   return ownedPage(tagSchema, values, signal,
     (signal) => apiClient.GET('/items/{id}/tags', { signal, params: { path: { id: owner }, query: values } }))
+}
+
+// Read the same live membership even when an imported Item ID cannot be a path.
+// This is one explicit page, not a frozen snapshot or a mutation proof.
+export async function fetchItemTagsPageByIdentity(itemID: string, query: OwnedPageQuery, signal: AbortSignal): Promise<ItemTagsPage> {
+  const owner = input(idSchema, itemID)
+  const values = input(exactPageQuerySchema, query)
+  return ownedPage(tagSchema, values, signal,
+    (signal) => apiClient.GET('/item-tags-by-identity', { signal, params: { query: { ...values, id: owner } } }))
 }
 
 export async function createBarcode(itemID: string, body: components['schemas']['BarcodeWrite'], context: OwnedCreateContext): Promise<Barcode> {

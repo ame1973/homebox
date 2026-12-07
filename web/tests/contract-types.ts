@@ -243,6 +243,7 @@ const ownedSDKCalls = [
   ownedCatalogAPI.fetchItemAliasesPage('item', {}, new AbortController().signal),
   ownedCatalogAPI.fetchItemAttributesPage('item', {}, new AbortController().signal),
   ownedCatalogAPI.fetchItemTagsPage('item', {}, new AbortController().signal),
+  ownedCatalogAPI.fetchItemTagsPageByIdentity('legacy/item\0', { limit: 100 }, new AbortController().signal),
   ownedCatalogAPI.createBarcode('item', barcodeBody, owningItemProof),
   ownedCatalogAPI.createAlias('item', aliasBody, owningItemProof),
   ownedCatalogAPI.createAttribute('item', attributeBody, owningItemProof),
@@ -278,6 +279,15 @@ const unprovenTagSet = ownedCatalogAPI.replaceItemTags('item', clearMembership, 
 const nullTagSet = ownedCatalogAPI.replaceItemTags('item', { tag_ids: null }, owningItemProof)
 // @ts-expect-error Assigned reads accept only their documented paging fields.
 const filteredOwnedRead = ownedCatalogAPI.fetchItemTagsPage('item', { q: 'uncontracted' }, new AbortController().signal)
+type ItemTagsIdentityQuery = operations['get_item_tags_by_identity']['parameters']['query']
+const exactItemTagsQuery = { id: 'legacy/item\0', limit: 100 } satisfies ItemTagsIdentityQuery
+// @ts-expect-error The exact membership alias always needs its owner identity.
+const missingItemTagsIdentity: ItemTagsIdentityQuery = { limit: 50 }
+// @ts-expect-error Read pages retain caller-owned cancellation.
+const uncancellableItemTagsIdentity = ownedCatalogAPI.fetchItemTagsPageByIdentity('item', {})
+// @ts-expect-error The item identity is a separate argument, not an override in paging options.
+const overriddenItemTagsIdentity = ownedCatalogAPI.fetchItemTagsPageByIdentity('item', { id: 'other' }, new AbortController().signal)
+void [exactItemTagsQuery, missingItemTagsIdentity, uncancellableItemTagsIdentity, overriddenItemTagsIdentity]
 
 // Product lookup keeps exact string values and returns independent shared rows,
 // not an inferred physical Unit or a resource revision.

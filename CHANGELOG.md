@@ -4,6 +4,8 @@
 
 ### Changed
 
+- Read assigned Tag pages by exact retained Item identity, preserving the same source and cursor scope for path-unaddressable owners.
+
 - Apply an explicitly reviewed Tag target without removing existing memberships, preserving independent link history and atomic search publication.
 
 - Guard reviewed Category decisions against classification counters trailing retained changes or same-dataset snapshots, with targeted revision indexes.

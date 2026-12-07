@@ -10,6 +10,9 @@ import (
 )
 
 func catalogLinkRoute(path string) (route, kind, id, allow string) {
+	if path == "/api/v1/item-tags-by-identity" {
+		return "tags-by-identity", "tags", "", http.MethodGet
+	}
 	const prefix = "/api/v1/"
 	if !strings.HasPrefix(path, prefix) {
 		return "", "", "", ""
@@ -45,8 +48,8 @@ func (a *authAPI) serveCatalogLinks(w http.ResponseWriter, r *http.Request, requ
 		writeError(w, http.StatusMethodNotAllowed, "METHOD_NOT_ALLOWED", "The method is not supported for this route.", requestID)
 		return true
 	}
-	isList := route == "collection" && r.Method == http.MethodGet
-	if r.URL.RawPath != "" || strings.ContainsAny(id, "\\\x00") || id == "." || id == ".." || !boundedString(id, 1, 128) ||
+	isList := (route == "collection" || route == "tags-by-identity") && r.Method == http.MethodGet
+	if r.URL.RawPath != "" || strings.ContainsAny(id, "\\\x00") || id == "." || id == ".." || route != "tags-by-identity" && !boundedString(id, 1, 128) ||
 		!isList && (r.URL.RawQuery != "" || r.URL.ForceQuery) {
 		writeError(w, http.StatusBadRequest, "INVALID_CATALOG_URL", "Use an exact catalog path and only documented list parameters.", requestID)
 		return true
@@ -56,9 +59,20 @@ func (a *authAPI) serveCatalogLinks(w http.ResponseWriter, r *http.Request, requ
 		if !requireNoBody(w, r, requestID) {
 			return true
 		}
-		cursor, limit, ok := boundedMetadataQuery(w, r, requestID, 50, 16<<10)
-		if !ok {
-			return true
+		var cursor string
+		var limit int
+		var ok bool
+		if route == "tags-by-identity" {
+			id, cursor, limit, ok = identityMetadataQuery(r)
+			if !ok {
+				writeError(w, http.StatusBadRequest, "INVALID_QUERY", "Use one exact Item identity and a bounded limit and cursor.", requestID)
+				return true
+			}
+		} else {
+			cursor, limit, ok = boundedMetadataQuery(w, r, requestID, 50, 16<<10)
+			if !ok {
+				return true
+			}
 		}
 		var page any
 		var err error
