@@ -276,8 +276,21 @@ Complete pages and ancestry may require many requests and unbounded aggregate
 browser memory; target-NAS and physical-device performance are not established.
 
 A reviewed command freezes copies of the selected Item, candidate, decision and
-a fresh key without credentials. Dispatch revalidates that context, uses the
-caller-provided CSRF and signal, and never reads/rebases/retries automatically.
+one fresh key without credentials. It may also retain the complete selected
+classification impact for display: the prior and target Category paths, or the
+complete assigned Tag set and target. The command validator checks that impact's
+structure, common Category ancestry, membership flags, Item/review context and
+selected target agree with the decision before copying and freezing them. The
+impact remains available with the original key for explicit reconciliation even
+if current reads later fail or the source disappears.
+
+This impact is volatile display context, not an additional HTTP body field or
+server concurrency proof. The server validates the actual Item, review and selected
+target proofs described above; it does not compare every displayed prior Category
+name or unrelated assigned Tag revision to a client-supplied before-image. Those
+values can change after the last live read, so a confirmation must not claim a
+frozen whole-classification snapshot. Dispatch revalidates the original command,
+uses the caller-provided CSRF and signal, and never reads/rebases/retries automatically.
 After any dispatched attempt, a future foreground controller must invalidate
 review, catalog, holding, purchase, Asset, Media and sync-status reads rather
 than install a frozen acknowledgement. For Category or Tag acceptance or

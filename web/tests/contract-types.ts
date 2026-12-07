@@ -1432,10 +1432,18 @@ declare const reviewCommands: typeof import('../src/features/ai/commands')
 const selectedReviewContext = reviewModels.readReviewContext({ itemID: currentItem.id, reviewID: aiReview.id }, new AbortController().signal)
 const frozenReview = reviewCommands.freezeReviewCommand({ source: { item: currentItem, review: aiReview }, decision: { action: 'correct', corrected_value: 'fixed' } })
 const confirmedReview = reviewCommands.sendReviewCommand(frozenReview, 'csrf', new AbortController().signal)
+const classificationSource = { item: currentItem, review: { ...aiReview, field_key: 'category' } }
+const reviewedCategoryImpact = { kind: 'category', source: classificationSource, currentPath: [], targetPath: categoryProof } satisfies import('../src/features/ai/classification').ClassificationChoice
+const frozenClassification = reviewCommands.freezeReviewCommand({ source: classificationSource, decision: { action: 'accept', category_path: categoryProof }, classification: reviewedCategoryImpact })
+// @ts-expect-error A displayed Category impact needs both the current and target paths.
+const incompleteClassificationImpact: import('../src/features/ai/classification').ClassificationChoice = { kind: 'category', source: classificationSource, targetPath: categoryProof }
+// @ts-expect-error Volatile command impact cannot contain an embedded credential.
+const credentialInClassificationImpact: import('../src/features/ai/classification').ClassificationChoice = { ...reviewedCategoryImpact, csrfToken: 'secret' }
 // @ts-expect-error A selected live context needs caller-owned cancellation.
 const uncancellableReviewContext = reviewModels.readReviewContext({ itemID: 'item', reviewID: 'review' })
 // @ts-expect-error A reviewed command needs the whole original Item and candidate, not loose proofs.
 const missingReviewSource = reviewCommands.freezeReviewCommand({ decision: { action: 'accept' }, itemRevision: 1 })
 // @ts-expect-error Credentials are supplied at dispatch, never embedded in a reviewed command.
 const credentialInReview = reviewCommands.freezeReviewCommand({ source: { item: currentItem, review: aiReview }, decision: { action: 'reject' }, csrfToken: 'secret' })
-void [selectedReviewContext, frozenReview, confirmedReview, uncancellableReviewContext, missingReviewSource, credentialInReview]
+void [selectedReviewContext, frozenReview, confirmedReview, frozenClassification, incompleteClassificationImpact, credentialInClassificationImpact,
+  uncancellableReviewContext, missingReviewSource, credentialInReview]

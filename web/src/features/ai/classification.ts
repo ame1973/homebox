@@ -1,3 +1,4 @@
+import { z } from 'zod'
 import { sameRecord } from '@/features/purchases/display'
 import { readCategoryTree, readTags, type CategoryTree, type TagIndex } from '@/features/taxonomy/model'
 import { fetchItemByIdentity } from '@/lib/api/catalog'
@@ -5,7 +6,7 @@ import { fetchItemTagsPageByIdentity, itemTagsSchema } from '@/lib/api/catalog-l
 import { ApiError } from '@/lib/api/client'
 import { idSchema, input } from '@/lib/api/domain'
 import { checkedReviewDecision, type ReviewCategoryProof, type ReviewDecision, type ReviewTagProof } from '@/lib/api/reviews'
-import type { Tag } from '@/lib/api/taxonomy'
+import { tagSchema, type Tag } from '@/lib/api/taxonomy'
 import { hierarchyPath, readAllMetadata } from '@/lib/metadata'
 import { readReviewContext, reviewedReviewContext, sameReviewContext, type ReviewContext, type ReviewScope } from './model'
 
@@ -60,6 +61,52 @@ export function classificationChoice(source: ReviewClassification, targetID: str
   return { kind: 'tag', source: context, assigned, target: { id: target.id, name: target.name, revision: target.revision }, alreadyAssigned, canApply }
 }
 
+// Check raw keys before Zod can discard an own __proto__ property. These are
+// copied display snapshots, not server-certified ancestry or membership proofs.
+function plainChoiceObject(value: unknown): boolean {
+  return !!value && typeof value === 'object' && !Array.isArray(value) && !Object.hasOwn(value, '__proto__')
+}
+function rawChoice(value: unknown): boolean {
+  if (!plainChoiceObject(value)) return false
+  const choice = value as Record<string, unknown>
+  if (!plainChoiceObject(choice.source)) return false
+  const source = choice.source as Record<string, unknown>
+  if (!plainChoiceObject(source.item) || !plainChoiceObject(source.review)) return false
+  const arrays = choice.kind === 'category' ? [choice.currentPath, choice.targetPath] : [choice.assigned]
+  return arrays.every((rows) => Array.isArray(rows) && rows.every(plainChoiceObject)) &&
+    (choice.kind === 'category' || plainChoiceObject(choice.target))
+}
+const choiceSchema = z.unknown().refine(rawChoice).pipe(z.union([
+  z.strictObject({ kind: z.literal('category'), source: z.unknown(), currentPath: z.array(tagSchema), targetPath: z.array(tagSchema).min(1) }),
+  z.strictObject({ kind: z.literal('tag'), source: z.unknown(), assigned: z.array(tagSchema), target: tagSchema, alreadyAssigned: z.boolean(), canApply: z.boolean() }),
+]))
+
+export function reviewedClassificationChoice(value: unknown): ClassificationChoice {
+  const choice = input(choiceSchema, value)
+  const source = reviewedReviewContext(choice.source)
+  if (source.review.field_key !== choice.kind) throw new ApiError('VALIDATION_ERROR')
+  if (choice.kind === 'category') {
+    const { currentPath, targetPath } = choice
+    if (new Set(currentPath.map((row) => row.id)).size !== currentPath.length || new Set(targetPath.map((row) => row.id)).size !== targetPath.length ||
+      (source.item.category_id === null ? currentPath.length !== 0 : currentPath[0]?.id !== source.item.category_id)) throw new ApiError('VALIDATION_ERROR')
+    const current = new Map(currentPath.map((row, index) => [row.id, index]))
+    const common = targetPath.findIndex((row) => current.has(row.id))
+    if (common !== -1) {
+      const index = current.get(targetPath[common]!.id)!
+      if (currentPath.length - index !== targetPath.length - common || !targetPath.slice(common).every((row, offset) => sameRecord(row, currentPath[index + offset]))) {
+        throw new ApiError('VALIDATION_ERROR')
+      }
+    }
+    return { kind: 'category', source, currentPath, targetPath }
+  }
+  const { assigned, target } = choice
+  const present = assigned.find((tag) => tag.id === target.id)
+  const canApply = !!present || itemTagsSchema.safeParse({ tag_ids: [...assigned.map((tag) => tag.id), target.id] }).success
+  if (new Set(assigned.map((tag) => tag.id)).size !== assigned.length || new Set(assigned.map((tag) => tag.name)).size !== assigned.length ||
+    present && !sameRecord(present, target) || choice.alreadyAssigned !== !!present || choice.canApply !== canApply) throw new ApiError('VALIDATION_ERROR')
+  return { kind: 'tag', source, assigned, target, alreadyAssigned: !!present, canApply }
+}
+
 export function sameClassificationChoice(first: ClassificationChoice | undefined, second: ClassificationChoice | undefined): boolean {
   if (!first || !second) return first === second
   if (!sameReviewContext(first.source, second.source)) return false
@@ -78,18 +125,16 @@ export function sameClassificationChoice(first: ClassificationChoice | undefined
 
 // Correction is exactly the selected real name. The reviewed command separately
 // freezes this body, original Item/review snapshots and idempotency key.
-export function classificationDecision(choice: ClassificationChoice, action: 'accept' | 'correct'): ReviewDecision {
-  const source = reviewedReviewContext(choice.source)
-  if (source.review.field_key !== choice.kind || action !== 'accept' && action !== 'correct') throw new ApiError('VALIDATION_ERROR')
+export function classificationDecision(value: ClassificationChoice, action: 'accept' | 'correct'): ReviewDecision {
+  const choice = reviewedClassificationChoice(value)
+  const source = choice.source
+  if (action !== 'accept' && action !== 'correct') throw new ApiError('VALIDATION_ERROR')
   let decision: ReviewDecision
   if (choice.kind === 'category') {
     decision = action === 'accept' ? { action, category_path: choice.targetPath }
       : { action, corrected_value: choice.targetPath[0]?.name ?? '', category_path: choice.targetPath }
   } else {
-    const assigned = choice.assigned.find((tag) => tag.id === choice.target.id)
-    if (assigned ? !sameRecord(assigned, choice.target) : !itemTagsSchema.safeParse({ tag_ids: [...choice.assigned.map((tag) => tag.id), choice.target.id] }).success) {
-      throw new ApiError('VALIDATION_ERROR')
-    }
+    if (!choice.canApply) throw new ApiError('VALIDATION_ERROR')
     decision = action === 'accept' ? { action, tag_target: choice.target }
       : { action, corrected_value: choice.target.name, tag_target: choice.target }
   }

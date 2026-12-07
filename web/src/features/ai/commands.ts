@@ -1,20 +1,26 @@
 import { z } from 'zod'
-import { type WriteContext } from '@/lib/api/client'
+import { ApiError, type WriteContext } from '@/lib/api/client'
 import { input, pathIDSchema, text } from '@/lib/api/domain'
 import { checkedReviewDecision, submitReviewDecision, type Review, type ReviewDecision } from '@/lib/api/reviews'
 import { freezeReviewedCommand } from '@/lib/reviewed-command'
-import { reviewedReviewContext, type ReviewContext } from './model'
+import { classificationDecision, reviewedClassificationChoice, type ClassificationChoice } from './classification'
+import { reviewedReviewContext, sameReviewContext, type ReviewContext } from './model'
 
-export type ReviewCommandInput = Readonly<{ source: ReviewContext; decision: ReviewDecision }>
+export type ReviewCommandInput = Readonly<{ source: ReviewContext; decision: ReviewDecision; classification?: ClassificationChoice }>
 export type ReviewCommand = ReviewCommandInput & Readonly<{ key: string }>
-const proposalSchema = z.strictObject({ source: z.unknown(), decision: z.unknown() })
+const proposalSchema = z.unknown().refine((value) => !!value && typeof value === 'object' && !Array.isArray(value) && !Object.hasOwn(value, '__proto__'))
+  .pipe(z.strictObject({ source: z.unknown(), decision: z.unknown(), classification: z.unknown().optional() }))
 
 function checkedProposal(value: unknown): ReviewCommandInput {
   const proposal = input(proposalSchema, value)
   const source = reviewedReviewContext(proposal.source)
   input(pathIDSchema, source.review.id)
   const decision = checkedReviewDecision(source.review, proposal.decision, source.item.revision)
-  return { source, decision }
+  if (proposal.classification === undefined) return { source, decision }
+  const classification = reviewedClassificationChoice(proposal.classification)
+  if (decision.action === 'reject' || !sameReviewContext(source, classification.source) ||
+    JSON.stringify(decision) !== JSON.stringify(classificationDecision(classification, decision.action))) throw new ApiError('VALIDATION_ERROR')
+  return { source, decision, classification }
 }
 
 export function freezeReviewCommand(proposal: ReviewCommandInput): ReviewCommand {

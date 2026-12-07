@@ -1,10 +1,11 @@
 import type { ReactNode } from 'react'
 import { QueryClientProvider } from '@tanstack/react-query'
-import { act, renderHook } from '@testing-library/react'
+import { act, renderHook, waitFor } from '@testing-library/react'
 import { beforeEach, expect, it, vi } from 'vitest'
 import { fetchCSRF } from '@/lib/api/auth'
 import { ApiError } from '@/lib/api/client'
 import { createQueryClient } from '@/lib/query'
+import { notifyPageSuspended } from '@/lib/session-lifecycle'
 import { useReviewedMutation } from '@/lib/use-reviewed-mutation'
 import { freezeReviewCommand, reviewCommandReadRoots, sendReviewCommand } from './commands'
 
@@ -26,9 +27,9 @@ beforeEach(() => {
   vi.mocked(fetchCSRF).mockReset().mockResolvedValue('csrf')
   vi.mocked(sendReviewCommand).mockReset().mockResolvedValue(reply)
 })
-function fixture() {
+function fixture(purgeOnSessionClear = false) {
   const client = createQueryClient(), onConfirmed = vi.fn(), onSessionLost = vi.fn()
-  const hook = renderHook(() => useReviewedMutation(freezeReviewCommand, sendReviewCommand, reviewCommandReadRoots, onConfirmed, onSessionLost), {
+  const hook = renderHook(() => useReviewedMutation(freezeReviewCommand, sendReviewCommand, reviewCommandReadRoots, onConfirmed, onSessionLost, purgeOnSessionClear), {
     wrapper: ({ children }: { children: ReactNode }) => <QueryClientProvider client={client}>{children}</QueryClientProvider>,
   })
   for (const key of [categoryKey, tagKey, ['catalog', 'items'], ['reviews', 'page'], ['auth', 'me']]) client.setQueryData(key, { current: true })
@@ -66,6 +67,44 @@ it('retains the original Category proof after an uncertain sent result and recon
   await act(async () => { await work.result.current.confirm() })
   expect(sendReviewCommand).toHaveBeenNthCalledWith(2, original, 'csrf', expect.any(AbortSignal))
   expect(work.onConfirmed).toHaveBeenCalledWith(original, reply)
+  work.dispose()
+})
+
+it('retains frozen classification impact when current sources disappear after an uncertain dispatch', async () => {
+  const work = fixture()
+  const classification = { kind: 'category' as const, source, currentPath: [], targetPath: [{ id: 'leaf', name: 'Selected', revision: 8 }] }
+  vi.mocked(sendReviewCommand).mockRejectedValueOnce(new ApiError('NETWORK_ERROR')).mockResolvedValueOnce(reply)
+  act(() => { work.result.current.review({ ...proposal, classification }) })
+  const original = work.result.current.command
+  classification.targetPath[0]!.name = 'Changed after review'
+  await act(async () => { await work.result.current.confirm() })
+  expect(work.result.current.phase).toBe('uncertain')
+  expect(work.result.current.command).toBe(original)
+  expect(original?.classification?.kind === 'category' && original.classification.targetPath).toEqual([{ id: 'leaf', name: 'Selected', revision: 8 }])
+  act(() => { work.client.removeQueries({ queryKey: categoryKey }); work.client.removeQueries({ queryKey: ['reviews'] }); window.dispatchEvent(new Event('online')) })
+  expect(sendReviewCommand).toHaveBeenCalledTimes(1)
+  await act(async () => { await work.result.current.confirm() })
+  expect(sendReviewCommand).toHaveBeenNthCalledWith(2, original, 'csrf', expect.any(AbortSignal))
+  expect(work.onConfirmed).toHaveBeenCalledWith(original, reply)
+  work.dispose()
+})
+
+it('purges the frozen impact on a delivered page-clear signal and discards a late reply', async () => {
+  const work = fixture(true)
+  const classification = { kind: 'category' as const, source, currentPath: [], targetPath: [{ id: 'leaf', name: 'Selected', revision: 8 }] }
+  let release!: (value: typeof reply) => void
+  vi.mocked(sendReviewCommand).mockImplementationOnce(() => new Promise((resolve) => { release = resolve }))
+  act(() => { work.result.current.review({ ...proposal, classification }) })
+  let pending!: Promise<void>
+  act(() => { pending = work.result.current.confirm() })
+  await waitFor(() => expect(sendReviewCommand).toHaveBeenCalledTimes(1))
+  const sentSignal = vi.mocked(sendReviewCommand).mock.calls[0]![2]
+  act(() => { notifyPageSuspended() })
+  expect(sentSignal.aborted).toBe(true)
+  expect(work.result.current.command).toBeUndefined(); expect(work.result.current.phase).toBe('idle')
+  await act(async () => { release(reply); await pending })
+  expect(work.result.current.command).toBeUndefined(); expect(work.onConfirmed).not.toHaveBeenCalled()
+  expect(sendReviewCommand).toHaveBeenCalledTimes(1)
   work.dispose()
 })
 
