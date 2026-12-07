@@ -4,6 +4,8 @@
 
 ### Changed
 
+- Prepare explicit Category and Tag review choices from complete live sources, preserving the original Item, candidate and selected target without inferring identities.
+
 - Read assigned Tag pages by exact retained Item identity, preserving the same source and cursor scope for path-unaddressable owners.
 
 - Apply an explicitly reviewed Tag target without removing existing memberships, preserving independent link history and atomic search publication.

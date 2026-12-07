@@ -250,6 +250,31 @@ change, and the number and total bytes of Item review pages are not bounded by a
 single page size. Callers must cancel reads and clear private source when session
 or foreground authority is lost.
 
+A separate volatile classification source builds on that selected review. For a
+Category candidate it completes the actual Category pages and validates the full
+parent graph; for a Tag candidate it completes the exact-Item assigned pages and
+the global Tag index, checking that every assigned ID, exact name and revision
+matches the index. It then rereads the actual Item and withholds the result if its
+complete metadata changed. Duplicate identities, cyclic cursors, invalid graphs,
+missing current categories, inconsistent Tag sources, failed pages and canceled
+reads do not become empty results. A Category or Tag choice requires an explicitly
+selected actual ID; candidate text is never used to infer one. The copied choice
+keeps its selected Item and review context together with the current and selected
+Category paths or the complete assigned Tags and selected Tag. Comparing choices
+also compares that original context, path identities/names/revisions and exact Tag
+membership, independent of membership order. An existing Tag remains eligible in
+a legacy set over 100; adding another does not. Category proofs are leaf-to-root,
+and correction uses the exact selected name. Decision preparation also checks the
+1,024-entry and serialized 128-KiB limits before freezing a command.
+
+These are live reads: bracketing cannot prove a frozen traversal or detect every
+out-of-band rewrite. The server remains authoritative for target, membership and
+revision checks. The model does not render a selector, fetch images, persist data,
+automatically retry or dispatch a decision; a future screen must cancel and clear
+private sources on lost authority and preserve a sent command's original key.
+Complete pages and ancestry may require many requests and unbounded aggregate
+browser memory; target-NAS and physical-device performance are not established.
+
 A reviewed command freezes copies of the selected Item, candidate, decision and
 a fresh key without credentials. Dispatch revalidates that context, uses the
 caller-provided CSRF and signal, and never reads/rebases/retries automatically.
