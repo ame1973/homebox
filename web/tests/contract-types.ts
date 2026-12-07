@@ -1368,6 +1368,27 @@ const invalidMediaCover = mediaForms.mediaLinkCreateBody({ is_cover: 'yes', sort
 const unprovenMediaForm = mediaForms.mediaLinkPatch(existingMediaValues, { id: 'link', revision: 1 })
 void [newMediaBody, reviewedMediaPatch, retainedMediaValues, roundedMediaPosition, invalidMediaCover, unprovenMediaForm]
 
+// Job status is a live diagnostic, not the separately contracted mutable AIJob.
+const aiJobStatus = { id: 'job', kind: 'ocr', status: 'pending', item_id: 'item', media_id: null, model_id: null,
+  model_revision: null, content_sha256: null, attempts: 0, priority: 0, available_at: '2026-11-27T00:00:00Z',
+  lease_expires_at: null, created_at: '2026-11-27T00:00:00Z', updated_at: '2026-11-27T00:00:00Z', has_error_message: false } satisfies components['schemas']['AIJobStatus']
+const aiJobPage = { data: [aiJobStatus], next_cursor: null } satisfies components['schemas']['AIJobList']
+// @ts-expect-error A diagnostic never invents a job revision proof.
+const revisionedJob: components['schemas']['AIJobStatus'] = { ...aiJobStatus, revision: 1 }
+// @ts-expect-error Raw worker messages are not job status fields.
+const rawJobError: components['schemas']['AIJobStatus'] = { ...aiJobStatus, error_message: 'private' }
+// @ts-expect-error Every status page explicitly continues or terminates.
+const jobPageWithoutCursor: components['schemas']['AIJobList'] = { data: [] }
+// @ts-expect-error Status uses the actual finite queue vocabulary.
+const invalidJobStatus: components['schemas']['AIJobStatus'] = { ...aiJobStatus, status: 'running' }
+declare const jobAPI: typeof import('../src/lib/api/ai-jobs')
+const fetchedJobs: Promise<components['schemas']['AIJobList']> = jobAPI.fetchAIJobStatusPage({ status: 'leased', limit: 20 }, new AbortController().signal)
+// @ts-expect-error Each status read requires caller-owned cancellation.
+const uncancellableJobs = jobAPI.fetchAIJobStatusPage({})
+// @ts-expect-error The status reader accepts only documented scope fields.
+const undocJobQuery = jobAPI.fetchAIJobStatusPage({ model_id: 'model' }, new AbortController().signal)
+void [aiJobPage, revisionedJob, rawJobError, jobPageWithoutCursor, invalidJobStatus, fetchedJobs, uncancellableJobs, undocJobQuery]
+
 // AI review reads include explicit nullable source fields and a terminal cursor.
 const aiReview = { id: 'review', revision: 1, item_id: 'item', field_key: 'keyword', raw_value: 'candidate',
   corrected_value: null, state: 'needs_review', media_id: null, source_job_id: null, effective_value: null,

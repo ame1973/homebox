@@ -1,7 +1,9 @@
 package httpapi
 
 import (
+	"crypto/sha256"
 	"database/sql"
+	"encoding/hex"
 	"encoding/json"
 	"fmt"
 	"io"
@@ -22,12 +24,13 @@ import (
 )
 
 type reviewHTTPFixture struct {
-	auth    *store.Auth
-	handler http.Handler
-	cookie  *http.Cookie
-	csrf    string
-	item    string
-	other   string
+	auth         *store.Auth
+	handler      http.Handler
+	cookie       *http.Cookie
+	csrf         string
+	item         string
+	other        string
+	diagnoseRead func(time.Time, int) string
 }
 
 // Seed retained candidate claims only while Store is closed; no image files are opened.
@@ -36,6 +39,10 @@ func newReviewHTTPFixture(t *testing.T, corruptLookahead bool, extra ...int) rev
 }
 
 func newReviewHTTPFixtureWithIDs(t *testing.T, corruptLookahead bool, ids []string, extra ...int) reviewHTTPFixture {
+	return newReviewHTTPFixtureWithSeed(t, corruptLookahead, ids, nil, extra...)
+}
+
+func newReviewHTTPFixtureWithSeed(t *testing.T, corruptLookahead bool, ids []string, seed func(*sql.Tx, string) error, extra ...int) reviewHTTPFixture {
 	t.Helper()
 	dir := t.TempDir()
 	if err := os.Chmod(dir, 0o700); err != nil {
@@ -175,6 +182,13 @@ func newReviewHTTPFixtureWithIDs(t *testing.T, corruptLookahead bool, ids []stri
 			t.Fatal(err)
 		}
 	}
+	if seed != nil {
+		if err = seed(tx, first.ID); err != nil {
+			tx.Rollback()
+			raw.Close()
+			t.Fatal(err)
+		}
+	}
 	if err = tx.Commit(); err != nil {
 		raw.Close()
 		t.Fatal(err)
@@ -191,7 +205,36 @@ func newReviewHTTPFixtureWithIDs(t *testing.T, corruptLookahead bool, ids []stri
 		t.Fatal(err)
 	}
 	cookie, csrf := testCredentials(t, auth, changedPassword)
-	return reviewHTTPFixture{auth: auth, handler: authHandler(t, auth), cookie: cookie, csrf: csrf, item: first.ID, other: second.ID}
+	diagnoseRead := func(started time.Time, status int) string {
+		t.Helper()
+		ended := time.Now().UTC()
+		if closeErr := db.Close(); closeErr != nil {
+			return fmt.Sprintf("review page status %d; fixture close failed", status)
+		}
+		db = nil
+		inspection, openErr := sql.Open("sqlite", path)
+		if openErr != nil {
+			return fmt.Sprintf("review page status %d; fixture inspection failed", status)
+		}
+		defer inspection.Close()
+		var created, seen, expires string
+		var revoked, epochMatches bool
+		digest := sha256.Sum256([]byte(cookie.Value))
+		if queryErr := inspection.QueryRowContext(t.Context(), `SELECT created_at,last_seen_at,expires_at,revoked_at IS NOT NULL,
+ dataset_epoch=(SELECT dataset_epoch FROM sync_state WHERE singleton=1) FROM sessions WHERE token_hash=?`, hex.EncodeToString(digest[:])).
+			Scan(&created, &seen, &expires, &revoked, &epochMatches); queryErr != nil {
+			return fmt.Sprintf("review page status %d; fixture session inspection failed", status)
+		}
+		creation, firstErr := time.Parse(time.RFC3339Nano, created)
+		activity, secondErr := time.Parse(time.RFC3339Nano, seen)
+		expiry, thirdErr := time.Parse(time.RFC3339Nano, expires)
+		if firstErr != nil || secondErr != nil || thirdErr != nil {
+			return fmt.Sprintf("review page status %d; fixture session timestamps are invalid", status)
+		}
+		return fmt.Sprintf("review page status %d; clock comparisons: end_before_start=%t start_before_creation=%t start_before_activity=%t end_before_activity=%t start_at_or_after_expiry=%t end_at_or_after_expiry=%t revoked=%t epoch_matches=%t",
+			status, ended.Before(started), started.Before(creation), started.Before(activity), ended.Before(activity), !started.Before(expiry), !ended.Before(expiry), revoked, epochMatches)
+	}
+	return reviewHTTPFixture{auth: auth, handler: authHandler(t, auth), cookie: cookie, csrf: csrf, item: first.ID, other: second.ID, diagnoseRead: diagnoseRead}
 }
 
 func reviewHTTPGet(f reviewHTTPFixture, path string) *httptest.ResponseRecorder {
@@ -243,6 +286,22 @@ func TestReviewHTTPPagesExposeAuthorizedSourceAndScopedContinuations(t *testing.
 	}
 }
 
+func TestReviewHTTPReadFailureDiagnosticIsMetadataOnly(t *testing.T) {
+	f := newReviewHTTPFixture(t, false)
+	value := f.diagnoseRead(time.Now().UTC().Add(time.Minute), http.StatusUnauthorized)
+	for _, expected := range []string{"status 401", "end_before_start=true", "revoked=false", "epoch_matches=true"} {
+		if !strings.Contains(value, expected) {
+			t.Fatal("read diagnostic omitted a safe fixture relationship")
+		}
+	}
+	digest := sha256.Sum256([]byte(f.cookie.Value))
+	for _, private := range []string{f.cookie.Value, hex.EncodeToString(digest[:]), f.item, f.other, changedPassword, "PrivatePendingOCR"} {
+		if strings.Contains(value, private) {
+			t.Fatal("read diagnostic exposed a fixture credential or source")
+		}
+	}
+}
+
 func TestReviewHTTPDefaultPagesCompleteRetainedCandidates(t *testing.T) {
 	f := newReviewHTTPFixture(t, false, 205)
 	cursor, count := "", 0
@@ -252,7 +311,12 @@ func TestReviewHTTPDefaultPagesCompleteRetainedCandidates(t *testing.T) {
 		if cursor != "" {
 			path += "?cursor=" + url.QueryEscape(cursor)
 		}
-		page := reviewHTTPPage(t, reviewHTTPGet(f, path))
+		started := time.Now().UTC()
+		response := reviewHTTPGet(f, path)
+		if response.Code != http.StatusOK {
+			t.Fatal(f.diagnoseRead(started, response.Code))
+		}
+		page := reviewHTTPPage(t, response)
 		if len(page.Data) == 0 || len(page.Data) > 50 || count == 0 && len(page.Data) != 50 {
 			t.Fatal("review page did not apply its default limit", len(page.Data))
 		}

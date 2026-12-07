@@ -33,7 +33,7 @@ export interface paths {
         };
         /**
          * AI jobs
-         * @description Lists use stable ID ordering, or (occurred_at,id) for events, with opaque scoped cursors.
+         * @description Live completed-session job status pages read actual retained job, Item and Media metadata. They never return raw worker errors, lease-owner values or parameter hashes and do not validate image bytes, worker results or model provenance. The signed 15-minute cursor binds principal, epoch, status and limit but is not encrypted or a frozen snapshot. Source and lookahead are validated after session activity; invalid source or late authorization failure withholds the page. These entries contain no job revision or mutation proof.
          */
         readonly get: operations["get_ai_jobs"];
         readonly put?: never;
@@ -2489,8 +2489,32 @@ export interface components {
             readonly updated_at?: string;
         };
         readonly AIJobList: {
-            readonly data: readonly components["schemas"]["AIJob"][];
-            readonly next_cursor?: string | null;
+            readonly data: readonly components["schemas"]["AIJobStatus"][];
+            readonly next_cursor: string | null;
+        };
+        /** @description A live retained job-status diagnostic, not a job revision or mutation proof. Model and digest values are claims, not verified provenance or image bytes. has_error_message means the retained message is non-null, including empty or historical messages; no raw worker error, lease owner or parameters are returned. */
+        readonly AIJobStatus: {
+            readonly attempts: number;
+            /** Format: date-time */
+            readonly available_at: string;
+            readonly content_sha256: string | null;
+            /** Format: date-time */
+            readonly created_at: string;
+            readonly has_error_message: boolean;
+            readonly id: string;
+            readonly item_id: string | null;
+            /** @enum {string} */
+            readonly kind: "ocr" | "embedding" | "classification" | "rebuild";
+            readonly lease_expires_at: string | null;
+            readonly media_id: string | null;
+            readonly model_id: string | null;
+            readonly model_revision: string | null;
+            /** @description Exact retained priority; not a statement of new-input policy. */
+            readonly priority: number;
+            /** @enum {string} */
+            readonly status: "pending" | "leased" | "retry_wait" | "completed" | "failed" | "cancelled";
+            /** Format: date-time */
+            readonly updated_at: string;
         };
         readonly AIModelManifest: {
             readonly manifest_version: number;
@@ -4582,8 +4606,6 @@ export interface operations {
                 headers: {
                     /** @description Protected API data is never cached by the service worker. */
                     readonly "Cache-Control"?: "no-store";
-                    /** @description Quoted resource revision when a versioned resource is returned. */
-                    readonly ETag?: string;
                     readonly [name: string]: unknown;
                 };
                 content: {

@@ -4,11 +4,11 @@ An [AI job](../CONTEXT.md) is a retained request for deferred work, distinct
 from a human-reviewed candidate. Core inventory operations do not require an AI
 worker.
 
-The Go Store provides `Auth.PageAIJobStatus` as a completed-session diagnostic
-over retained `ai_jobs` rows. It does **not** expose an HTTP endpoint, start a
-worker, enqueue or lease work, retry or cancel a job, or inspect an AI result.
-The queue controls, worker credentials, worker lifecycle and error-detail
-workflow remain unfinished.
+The Go Store's `Auth.PageAIJobStatus` powers protected, bodyless
+`GET /api/v1/ai/jobs` over retained `ai_jobs` rows. The read and its stateless
+browser adapter do **not** start a worker, enqueue or lease work, retry or cancel
+a job, or inspect an AI result. The queue controls, worker credentials, worker
+lifecycle, job-status screen and error-detail workflow remain unfinished.
 
 ## What a page means
 
@@ -41,8 +41,18 @@ change jobs, search or the outbox.
 ## Live paging and failure
 
 A page uses stable job-ID order and an optional exact status filter, with a
-caller-supplied limit of 1–100. It validates the complete page and one lookahead
-row, including bounded exact UTF-8 IDs, known kind/status, safe integers, strict
+limit of 1–100. HTTP accepts one each of `status`, `limit` and `cursor`, uses a
+default limit of 50, and rejects bodies, content encoding, unknown or duplicate
+query parameters, queries over 16 KiB, and cursors over 2,048 decoded UTF-8
+bytes. It performs the usual Host/Origin and completed-session checks, then
+revalidates inside the Store transaction after body reading. Job submission at
+the same path remains unimplemented. The stateless `fetchAIJobStatusPage`
+adapter performs one caller-cancellable request, validates exact source fields,
+UTF-8 byte ordering, scope, size and continuation, and neither persists data nor
+retries automatically.
+
+The Store validates the complete page and one lookahead row, including bounded
+exact UTF-8 IDs, known kind/status, safe integers, strict
 RFC 3339 instants and actual referenced metadata. A malformed or missing source
 withholds the whole page rather than returning a prefix or silently repairing
 history. Invalid timestamps and unaddressable legacy sources require explicit
@@ -50,7 +60,9 @@ operator reconciliation; no automatic repair is provided.
 
 The signed 15-minute continuation binds the administrator, dataset epoch,
 status filter and page size. It is not encrypted and may contain an exact job
-ID; it is neither an authorization credential nor a frozen snapshot. A fresh
+ID; it is neither an authorization credential nor a frozen snapshot. Query
+strings, including decodable cursors, may appear in access or proxy logs; protect
+those logs and never encode private text or credentials in identifiers. A fresh
 completed session for the same administrator may continue it, but each page
 revalidates its session. Jobs can enter or leave a filtered page between reads,
 so a traversal cannot prove complete queue coverage or current mutation
