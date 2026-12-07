@@ -17,7 +17,12 @@ const sent = () => fetchMock.mock.lastCall?.[0] as Request
 
 beforeEach(() => { vi.resetModules(); fetchMock.mockReset(); vi.stubGlobal('fetch', fetchMock) })
 
-describe('explicit free-text review transport', () => {
+describe('explicit review decision transport', () => {
+  it('exposes the same writable-field policy used by decision validation', async () => {
+    const api = await import('./reviews')
+    for (const field of ['keyword', 'specification', 'title', 'brand', 'model']) expect(api.reviewWritableField.safeParse(field).success).toBe(true)
+    for (const field of ['category', 'tag', '', '__proto__', 'toString']) expect(api.reviewWritableField.safeParse(field).success).toBe(false)
+  })
   it.each([
     [{ action: 'accept' } as const, accepted],
     [{ action: 'correct', corrected_value: 'Reviewed 家\0' } as const, corrected],
