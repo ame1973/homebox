@@ -1368,6 +1368,28 @@ const invalidMediaCover = mediaForms.mediaLinkCreateBody({ is_cover: 'yes', sort
 const unprovenMediaForm = mediaForms.mediaLinkPatch(existingMediaValues, { id: 'link', revision: 1 })
 void [newMediaBody, reviewedMediaPatch, retainedMediaValues, roundedMediaPosition, invalidMediaCover, unprovenMediaForm]
 
+// A model registry source is distinct from a complete installation manifest.
+const aiModelSource = { model_key: 'model/家\0', model_id: 'model', model_revision: 'rev', preprocess_version: 'prep',
+  dimension: 512, sha256: 'a'.repeat(64), active: true } satisfies components['schemas']['AIModelSource']
+const aiModelRegistry = { data: [aiModelSource] } satisfies components['schemas']['AIModelRegistry']
+// @ts-expect-error Model artifact revisions are required text, not a resource counter.
+const numericModelRevision: components['schemas']['AIModelSource'] = { ...aiModelSource, model_revision: 1 }
+// @ts-expect-error Registry claims do not invent a resource revision.
+const revisionedModel: components['schemas']['AIModelSource'] = { ...aiModelSource, revision: 1 }
+// @ts-expect-error A source claim is not a manifest or verified installation.
+const installedModel: components['schemas']['AIModelSource'] = { ...aiModelSource, verified: true }
+// @ts-expect-error The complete registry always has an explicit array.
+const missingModelData: components['schemas']['AIModelRegistry'] = {}
+// @ts-expect-error This bounded collection does not silently return a cursor.
+const pagedModels: components['schemas']['AIModelRegistry'] = { data: [], next_cursor: null }
+declare const modelAPI: typeof import('../src/lib/api/ai-models')
+const fetchedModels: Promise<components['schemas']['AIModelRegistry']> = modelAPI.fetchAIModelRegistry(new AbortController().signal)
+// @ts-expect-error Model registry reads require caller-owned cancellation.
+const uncancellableModels = modelAPI.fetchAIModelRegistry()
+// @ts-expect-error This read has no query or caller-supplied revision.
+const scopedModels = modelAPI.fetchAIModelRegistry({}, new AbortController().signal)
+void [aiModelRegistry, numericModelRevision, revisionedModel, installedModel, missingModelData, pagedModels, fetchedModels, uncancellableModels, scopedModels]
+
 // Job status is a live diagnostic, not the separately contracted mutable AIJob.
 const aiJobStatus = { id: 'job', kind: 'ocr', status: 'pending', item_id: 'item', media_id: null, model_id: null,
   model_revision: null, content_sha256: null, attempts: 0, priority: 0, available_at: '2026-11-27T00:00:00Z',

@@ -31,6 +31,16 @@ it('counts complete UTF-8 bytes without repairing Unicode, preserving Stock’s 
   expect(cursorSchema(4096).safeParse(stockExact).success).toBe(true); expect(cursorSchema(4096).safeParse(stockOverflow).success).toBe(false)
 })
 
+it('checks exact UTF-8 identity ordering and original prototype-like keys', async () => {
+  const { noPrototypeKey, orderedUTF8 } = await import('./domain')
+  expect(orderedUTF8([])).toBe(true)
+  expect(orderedUTF8(['\0', 'a', 'a\0', '', '😀', '\u{10ffff}'])).toBe(true)
+  for (const values of [[''], ['\ud800'], ['a', 'a'], ['a\0', 'a'], ['😀', '']]) expect(orderedUTF8(values)).toBe(false)
+  expect(noPrototypeKey({ data: [] })).toBe(true)
+  expect(noPrototypeKey(Object.create(null))).toBe(true)
+  for (const value of [null, [], 'text', JSON.parse('{"__proto__":{"private":true}}')]) expect(noPrototypeKey(value)).toBe(false)
+})
+
 it('enforces the shared byte boundary on every live collection request and returned continuation', async () => {
   const [locations, taxonomy, catalog, links, holdings, purchases, assets, corrections] = await Promise.all([
     import('./locations'), import('./taxonomy'), import('./catalog'), import('./catalog-links'), import('./holdings'), import('./purchases'), import('./assets'), import('./financial-corrections'),

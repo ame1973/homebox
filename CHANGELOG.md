@@ -4,6 +4,8 @@
 
 ### Changed
 
+- Expose protected model registry claims and a strict stateless browser reader without fabricating a complete manifest or artifact verification.
+
 - Read exact AI model registry sources and a bounded complete registry with completed-session revalidation, without inventing manifests or verifying artifact bytes.
 
 - Document and test retained AI job index limitations without rewriting ambiguous legacy records.

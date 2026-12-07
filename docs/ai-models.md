@@ -4,8 +4,10 @@ HomeBox's retained `ai_model_registry` contains model-identity **claims**, not
 verified model artifacts or a complete installation manifest. The Go Store's
 `Auth.ReadAIModelSource` reads one exact model key for a completed session;
 `Auth.ReadAIModelSources` reads the complete retained registry in one bounded
-transaction. These are internal diagnostics: there is no model-registry HTTP
-endpoint or model installation screen yet.
+transaction. Protected `GET /api/v1/ai/models` exposes the complete bounded
+source collection, not a model installation manifest. The separate
+`GET /api/v1/ai/models/manifest` route and model installation screen remain
+unimplemented.
 
 The result preserves the actual model key, model ID, model revision,
 preprocessing version, dimension, SHA-256 claim and active flag. The model
@@ -28,7 +30,13 @@ exist. An empty registry is an explicit empty collection. At most 501 rows are
 selected, including the overflow check; SQLite allocations and NAS latency are
 not bounded by this count alone. Session activity is written before the source
 is read, and late authorization or commit failure withholds the result. A read
-never repairs a registry row or publishes search, projections or a job.
+never repairs a registry row or publishes search, projections or a job. The HTTP
+read accepts no query, body or content encoding and returns no ETag. It uses the
+normal Host/Origin and completed-session checks, revalidates after body reading,
+and reports a generic error rather than raw model data on failure. The stateless
+`fetchAIModelRegistry` browser adapter issues one caller-cancellable request,
+validates the complete bounded collection and exact UTF-8 key order, and does not
+persist or retry automatically.
 
 This is a live read: the registry can change immediately after it returns. A
 future job or worker operation must revalidate the same complete model

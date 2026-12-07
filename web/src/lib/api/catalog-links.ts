@@ -2,7 +2,7 @@ import { z } from 'zod'
 import { apiClient, requestData, type RequestSender } from './client'
 import { itemSchema, type Item, type ItemWriteContext } from './catalog'
 import { tagSchema } from './taxonomy'
-import { cursorSchema, deleteAckSchema, idSchema, input, pageQuerySchema, pathIDSchema, resourceRequest, revisionHeaders, revisionSchema, text,
+import { cursorSchema, deleteAckSchema, idSchema, input, noPrototypeKey, pageQuerySchema, pathIDSchema, resourceRequest, revisionHeaders, revisionSchema, text,
   type RevisionWriteContext } from './domain'
 import type { components, operations } from './schema'
 
@@ -48,10 +48,6 @@ export const itemTagsSchema: z.ZodType<components['schemas']['ItemTagsInput']> =
   tag_ids: z.array(idSchema).max(100).refine((ids) => new Set(ids).size === ids.length),
 })
 
-// Strict Zod objects may discard an own __proto__ key before validation.
-function noPrototypeKey(value: unknown): boolean {
-  return !!value && typeof value === 'object' && !Array.isArray(value) && !Object.hasOwn(value, '__proto__')
-}
 const exactPageQuerySchema = z.unknown().refine(noPrototypeKey).pipe(pageQuerySchema)
 
 function ownedPage<T extends { id: string }>(row: z.ZodType<T>, query: OwnedPageQuery, signal: AbortSignal, send: RequestSender): Promise<{ data: T[]; next_cursor: string | null }> {

@@ -95,7 +95,10 @@ export interface paths {
             readonly path?: never;
             readonly cookie?: never;
         };
-        /** AI model registry */
+        /**
+         * AI model registry
+         * @description Completed-session, bodyless live registry-source read after session activity. All actual rows are returned in exact UTF-8 key order up to 500; corrupt source, overflow or late authorization failure withholds the entire collection. Model revisions, digests and active flags are retained claims, not resource proofs, verified model bytes, normalization, worker compatibility or a full installation manifest. The separate manifest route remains unimplemented.
+         */
         readonly get: operations["get_ai_models"];
         readonly put?: never;
         readonly post?: never;
@@ -2520,6 +2523,19 @@ export interface components {
             readonly manifest_version: number;
             readonly models: readonly components["schemas"]["ModelManifest"][];
         };
+        readonly AIModelRegistry: {
+            readonly data: readonly components["schemas"]["AIModelSource"][];
+        };
+        /** @description Actual retained model registry fields. The model revision, active flag and digest are claims, not an ETag, a verified artifact, model kind, normalization policy, installation manifest or authorization for a later job. */
+        readonly AIModelSource: {
+            readonly active: boolean;
+            readonly dimension: number;
+            readonly model_id: string;
+            readonly model_key: string;
+            readonly model_revision: string;
+            readonly preprocess_version: string;
+            readonly sha256: string;
+        };
         readonly AIReview: {
             readonly confidence: number | null;
             readonly corrected_value: string | null;
@@ -4774,12 +4790,10 @@ export interface operations {
                 headers: {
                     /** @description Protected API data is never cached by the service worker. */
                     readonly "Cache-Control"?: "no-store";
-                    /** @description Quoted resource revision when a versioned resource is returned. */
-                    readonly ETag?: string;
                     readonly [name: string]: unknown;
                 };
                 content: {
-                    readonly "application/json": components["schemas"]["AIModelManifest"];
+                    readonly "application/json": components["schemas"]["AIModelRegistry"];
                 };
             };
             readonly 400: components["responses"]["Error400"];

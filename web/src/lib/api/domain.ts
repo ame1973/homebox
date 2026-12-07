@@ -9,6 +9,29 @@ export const text = (minimum: number, maximum: number) => z.string().refine((val
 export const idSchema = text(1, 128)
 export const revisionSchema = z.int().min(1)
 export const pathIDSchema = idSchema.refine((id) => !['.', '..'].includes(id) && !['/', '\\', '\0'].some((character) => id.includes(character)))
+
+// Zod strict objects may discard an own __proto__ key before validation.
+export function noPrototypeKey(value: unknown): boolean {
+  return !!value && typeof value === 'object' && !Array.isArray(value) && !Object.hasOwn(value, '__proto__')
+}
+
+// SQLite orders valid UTF-8 identities as bytes, unlike JavaScript's UTF-16 order.
+export function orderedUTF8(values: readonly string[]): boolean {
+  const encoder = new TextEncoder()
+  let previous: Uint8Array | undefined
+  for (const value of values) {
+    if (typeof value !== 'string' || !validText(value, 1, value.length)) return false
+    const current = encoder.encode(value)
+    if (previous) {
+      let index = 0
+      while (index < previous.length && index < current.length && previous[index] === current[index]) index++
+      if (index === current.length || index < previous.length && previous[index]! > current[index]!) return false
+    }
+    previous = current
+  }
+  return true
+}
+
 // Server cursor limits count decoded UTF-8 bytes, not JavaScript characters.
 // Check Unicode first so TextEncoder cannot silently repair a lone surrogate.
 export const validCursor = (value: string, maximum = 2048) => validText(value, 1, maximum) && new TextEncoder().encode(value).byteLength <= maximum

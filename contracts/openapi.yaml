@@ -7450,18 +7450,12 @@ paths:
           content:
             application/json:
               schema:
-                $ref: '#/components/schemas/AIModelManifest'
+                $ref: '#/components/schemas/AIModelRegistry'
           headers:
             Cache-Control:
               schema:
                 const: no-store
               description: Protected API data is never cached by the service worker.
-            ETag:
-              schema:
-                type: string
-                minLength: 3
-                maxLength: 64
-              description: Quoted resource revision when a versioned resource is returned.
         '400':
           $ref: '#/components/responses/Error400'
         '401':
@@ -7482,6 +7476,15 @@ paths:
           $ref: '#/components/responses/Error429'
         '503':
           $ref: '#/components/responses/Error503'
+      description: >-
+        Completed-session, bodyless live registry-source read after session activity.
+        All actual rows are returned in exact UTF-8 key order up to 500; corrupt
+        source, overflow or late authorization failure withholds the entire collection.
+        Model revisions, digests and active flags are retained claims, not resource
+        proofs, verified model bytes, normalization, worker compatibility or a full
+        installation manifest. The separate manifest route remains unimplemented.
+      x-max-body-bytes: 0
+      x-max-query-bytes: 0
   /ai/models/manifest:
     get:
       operationId: get_ai_models_manifest
@@ -17153,6 +17156,47 @@ components:
           type: boolean
       required:
       - scope
+    AIModelSource:
+      type: object
+      additionalProperties: false
+      description: >-
+        Actual retained model registry fields. The model revision, active flag and
+        digest are claims, not an ETag, a verified artifact, model kind, normalization
+        policy, installation manifest or authorization for a later job.
+      required:
+      - model_key
+      - model_id
+      - model_revision
+      - preprocess_version
+      - dimension
+      - sha256
+      - active
+      properties:
+        model_key:
+          type: string
+          minLength: 1
+          maxLength: 256
+        model_id: *id001
+        model_revision: *id001
+        preprocess_version: *id001
+        dimension:
+          type: integer
+          minimum: 1
+          maximum: 4096
+        sha256: *id011
+        active: *id017
+      x-runtime-validation: ai-model-registry-source-v1
+    AIModelRegistry:
+      type: object
+      additionalProperties: false
+      required:
+      - data
+      properties:
+        data:
+          type: array
+          maxItems: 500
+          items:
+            $ref: '#/components/schemas/AIModelSource'
     AIModelManifest:
       type: object
       additionalProperties: false
