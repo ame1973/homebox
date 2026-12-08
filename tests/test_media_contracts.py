@@ -1,10 +1,13 @@
 """Shared-media wire guarantees; schemas do not establish file or HTTP behavior."""
+import json
+import os
+import subprocess
 import unittest
 
 from jsonschema import Draft202012Validator
 from jsonschema.exceptions import ValidationError
 
-from tests.test_contracts import API, PROJECTION, SCHEMAS, record, validator
+from tests.test_contracts import API, PROJECTION, ROOT, SCHEMAS, record, validator
 
 
 MAXIMUM = 9007199254740991
@@ -139,7 +142,14 @@ class MediaContractTests(unittest.TestCase):
         self.assertEqual(0, operation["x-max-body-bytes"])
         self.assertEqual(16384, operation["x-max-query-bytes"])
         parameters = {entry["name"]: entry for entry in operation["parameters"]}
-        self.assertEqual({"limit", "cursor"}, set(parameters))
+        self.assertEqual({"limit", "cursor", "sha256"}, set(parameters))
+        digest = parameters["sha256"]
+        self.assertFalse(digest.get("required", False))
+        digest_schema = Draft202012Validator(digest["schema"])
+        for value in ["a" * 64, "0123456789abcdef" * 4]:
+            digest_schema.validate(value)
+        for value in ["", "a" * 63, "A" * 64, "g" * 64, "a" * 64 + "\n", None]:
+            self.assertFalse(digest_schema.is_valid(value))
         self.assertEqual(50, parameters["limit"]["schema"]["default"])
         self.assertEqual(100, parameters["limit"]["schema"]["maximum"])
         self.assertEqual(2048, parameters["cursor"]["schema"]["maxLength"])
@@ -148,6 +158,25 @@ class MediaContractTests(unittest.TestCase):
         for word in ["principal", "epoch", "lookahead", "live", "15 minutes", "unverified", "no image bytes"]:
             self.assertIn(word, operation["description"])
         self.assertEqual("post_media", API["paths"]["/media"]["post"]["operationId"])
+
+    def test_actual_filtered_media_http_responses_match_schema(self):
+        result = subprocess.run(
+            ["go", "-C", "server", "test", "./internal/httpapi", "-run",
+             "^TestGlobalMediaDigestHTTPContractResponses$", "-count=1", "-v"],
+            cwd=ROOT, env={**os.environ, "CGO_ENABLED": "0"}, capture_output=True,
+            text=True, check=True, timeout=300,
+        )
+        full_marker = "MEDIA_DIGEST_HTTP_CONTRACT "
+        empty_marker = "MEDIA_DIGEST_HTTP_EMPTY_CONTRACT "
+        full = [json.loads(line.split(full_marker, 1)[1]) for line in result.stdout.splitlines() if full_marker in line]
+        empty = [json.loads(line.split(empty_marker, 1)[1]) for line in result.stdout.splitlines() if empty_marker in line]
+        self.assertEqual((1, 1), (len(full), len(empty)))
+        for value in full + empty:
+            validator("MediaList").validate(value)
+        self.assertEqual(["empty-media", "photo"], [image["id"] for image in full[0]["data"]])
+        self.assertTrue(all(image["sha256"] == "a" * 64 for image in full[0]["data"]))
+        self.assertEqual([], empty[0]["data"])
+        self.assertIsNone(empty[0]["next_cursor"])
 
     def test_media_recovery_status_is_bounded_protected_and_coherent(self):
         operation = API["paths"]["/system/media-recovery"]["get"]

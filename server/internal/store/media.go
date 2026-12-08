@@ -82,6 +82,10 @@ func validMediaDigest(value string) bool {
 	return true
 }
 
+// ValidMediaDigest validates the canonical lowercase SHA-256 claim spelling.
+// It does not verify that any file exists or matches the claim.
+func ValidMediaDigest(value string) bool { return validMediaDigest(value) }
+
 func supportedMediaMIME(value string) bool {
 	return value == "image/jpeg" || value == "image/png" || value == "image/webp"
 }

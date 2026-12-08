@@ -74,6 +74,17 @@ rechecks authorization before committing; invalid source, a bad lookahead or
 transaction failure withholds the whole page. It does not read current
 projections, change Media, open files or inspect ownership links.
 
+Protected `GET /api/v1/media?sha256=...` exposes this exact claim filter through
+the existing Media discovery route. Omit the parameter for the original global
+page. The request accepts a 64-character lowercase hexadecimal value, a default
+page size of 50 or explicit size 1–100, and an optional 2,048-byte continuation;
+it rejects duplicate or unknown parameters, bodies, content encoding and queries
+above 16 KiB. The stateless `fetchMediaPage({ sha256 }, signal)` adapter makes one
+caller-cancellable request, validates each returned digest and UTF-8 ID order,
+and does not store or retry it. Neither the endpoint nor the adapter returns an
+ETag or requests image bytes. Only the global Media collection accepts this
+filter; owner and Media-link pages keep their own scope.
+
 A 15-minute signed continuation binds the principal, dataset epoch, exact digest
 and page size; it is not encrypted, an authorization credential or a frozen
 snapshot. It can contain a retained Media ID, including one that happens to be

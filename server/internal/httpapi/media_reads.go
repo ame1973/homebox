@@ -153,11 +153,17 @@ func (a *authAPI) serveMediaReads(w http.ResponseWriter, r *http.Request, reques
 	}
 	switch route {
 	case "global":
-		cursor, limit, ok := boundedMetadataQuery(w, r, requestID, 50, 16<<10)
+		digest, cursor, limit, ok := mediaGlobalPageQuery(w, r, requestID)
 		if !ok {
 			return true
 		}
-		page, err := a.media.Page(r.Context(), token, cursor, limit)
+		var page store.MediaList
+		var err error
+		if digest == "" {
+			page, err = a.media.Page(r.Context(), token, cursor, limit)
+		} else {
+			page, err = a.media.PageDigestClaims(r.Context(), token, digest, cursor, limit)
+		}
 		if err != nil {
 			writeMediaError(w, err, requestID)
 		} else {
@@ -202,6 +208,33 @@ func (a *authAPI) serveMediaReads(w http.ResponseWriter, r *http.Request, reques
 		}
 	}
 	return true
+}
+
+func mediaGlobalPageQuery(w http.ResponseWriter, r *http.Request, requestID string) (string, string, int, bool) {
+	invalid := func() (string, string, int, bool) {
+		writeError(w, http.StatusBadRequest, "INVALID_QUERY", "Use an optional exact SHA-256 claim and a bounded limit and cursor.", requestID)
+		return "", "", 0, false
+	}
+	if len(r.URL.RawQuery) > 16<<10 {
+		return invalid()
+	}
+	values, err := url.ParseQuery(r.URL.RawQuery)
+	if err != nil {
+		return invalid()
+	}
+	digest := ""
+	if entries, present := values["sha256"]; present {
+		if len(entries) != 1 || !store.ValidMediaDigest(entries[0]) {
+			return invalid()
+		}
+		digest = entries[0]
+		delete(values, "sha256")
+	}
+	cursor, limit, ok := metadataQueryValues(values, 50)
+	if !ok || cursor != "" && !boundedString(cursor, 1, 2048) {
+		return invalid()
+	}
+	return digest, cursor, limit, true
 }
 
 func mediaIdentityPageQuery(w http.ResponseWriter, r *http.Request, requestID string) (string, string, int, bool) {

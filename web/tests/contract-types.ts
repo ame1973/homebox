@@ -1257,12 +1257,17 @@ void [uploadedBlob, uploadTransport, stringUpload, uploadWithProof, uploadWithou
 declare const mediaAPI: typeof import('../src/lib/api/media')
 const mediaRead: Promise<components['schemas']['Media']> = mediaAPI.fetchMedia('links', new AbortController().signal)
 const globalMediaRead: Promise<components['schemas']['MediaList']> = mediaAPI.fetchMediaPage({ limit: 50, cursor: 'opaque' }, new AbortController().signal)
+const digestMediaRead: Promise<components['schemas']['MediaList']> = mediaAPI.fetchMediaPage({ sha256: 'a'.repeat(64), limit: 1 }, new AbortController().signal)
 const mediaLinksRead: Promise<components['schemas']['MediaLinkList']> = mediaAPI.fetchMediaLinksPage('media', { limit: 50 }, new AbortController().signal)
 const ownerLinksRead: Promise<components['schemas']['MediaLinkList']> = mediaAPI.fetchOwnerMediaLinksPage('unit', 'unit-id', {}, new AbortController().signal)
 // @ts-expect-error Purchase is not a supported MediaLink owner kind.
 const unsupportedMediaOwner = mediaAPI.fetchOwnerMediaLinksPage('purchase', 'purchase-id', {}, new AbortController().signal)
 // @ts-expect-error Scoped link pages cannot silently substitute another owner.
 const overriddenMediaOwner = mediaAPI.fetchOwnerMediaLinksPage('item', 'item-id', { owner_id: 'other' }, new AbortController().signal)
+// @ts-expect-error Digest filtering is not a Media membership query.
+const digestOnMediaLinks = mediaAPI.fetchMediaLinksPage('media', { sha256: 'a'.repeat(64) }, new AbortController().signal)
+// @ts-expect-error Digest filtering is not an owner-scoped link query.
+const digestOnOwnerLinks = mediaAPI.fetchOwnerMediaLinksPage('item', 'item-id', { sha256: 'a'.repeat(64) }, new AbortController().signal)
 // @ts-expect-error Reads need an explicit caller-owned cancellation signal.
 const uncancellableMediaRead = mediaAPI.fetchMedia('media')
 // @ts-expect-error Global discovery has no owner or Media membership filter.
@@ -1271,7 +1276,8 @@ const filteredMediaDiscovery = mediaAPI.fetchMediaPage({ owner_id: 'other' }, ne
 const uncancellableMediaDiscovery = mediaAPI.fetchMediaPage({})
 // @ts-expect-error A link row has no embedded Media covered by its ETag.
 const embeddedMediaRow = mediaLink.media
-void [mediaRead, globalMediaRead, mediaLinksRead, ownerLinksRead, unsupportedMediaOwner, overriddenMediaOwner, uncancellableMediaRead, filteredMediaDiscovery, uncancellableMediaDiscovery, embeddedMediaRow]
+void [mediaRead, globalMediaRead, digestMediaRead, mediaLinksRead, ownerLinksRead, unsupportedMediaOwner, overriddenMediaOwner, digestOnMediaLinks, digestOnOwnerLinks,
+  uncancellableMediaRead, filteredMediaDiscovery, uncancellableMediaDiscovery, embeddedMediaRow]
 
 // Media writes retain complete reviewed source; callers cannot replace those
 // proofs with unrelated loose counters or change a link's immutable owner.

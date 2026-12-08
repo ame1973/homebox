@@ -38,6 +38,14 @@ func newMediaHTTPFixture(t *testing.T, specialLinkIDs ...string) mediaHTTPFixtur
 }
 
 func newMediaHTTPFixtureWithMedia(t *testing.T, specialMediaIDs []string, specialLinkIDs ...string) mediaHTTPFixture {
+	return newMediaHTTPFixtureWithDigests(t, specialMediaIDs, nil, specialLinkIDs...)
+}
+
+func newMediaHTTPFixtureWithDigests(t *testing.T, specialMediaIDs []string, digests map[string]string, specialLinkIDs ...string) mediaHTTPFixture {
+	return newMediaHTTPFixtureWithOverrides(t, specialMediaIDs, digests, nil, specialLinkIDs...)
+}
+
+func newMediaHTTPFixtureWithOverrides(t *testing.T, specialMediaIDs []string, digests map[string]string, verified map[string]bool, specialLinkIDs ...string) mediaHTTPFixture {
 	t.Helper()
 	directory := t.TempDir()
 	if err := os.Chmod(directory, 0o700); err != nil {
@@ -152,7 +160,13 @@ func newMediaHTTPFixtureWithMedia(t *testing.T, specialMediaIDs []string, specia
 	}
 	for _, image := range images {
 		digest := strings.Repeat("a", 64)
+		if exact, ok := digests[image.id]; ok {
+			digest = exact
+		}
 		exec(`INSERT INTO media(id,storage_key,sha256,mime_type,width,height,bytes,created_at) VALUES(?,?,?,?,10,20,30,?)`, image.id, image.storageKey, digest, image.mime, "2026-11-06T00:00:00Z")
+		if verified[image.id] {
+			exec(`UPDATE media SET verification='verified' WHERE id=?`, image.id)
+		}
 		projection("media", image.id, image.revision, mediaProjection{ID: image.id, SHA256: digest, Width: 10, Height: 20, MIMEType: image.mime, Bytes: 30})
 	}
 	type linkProjection struct {

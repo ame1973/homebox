@@ -1293,7 +1293,7 @@ export interface paths {
         };
         /**
          * List media metadata
-         * @description Require a completed administrator session and read actual Media source and independent counters, including records without links. Return one live stable-ID page and validate its lookahead before returning any prefix. The signed cursor binds principal, dataset epoch, page size and this collection for 15 minutes; it is neither authorization nor a frozen snapshot. Retained unverified metadata contains historical claims only, not file verification; no image bytes or private storage keys are returned. Reject duplicate, unknown, malformed and oversized queries, request bodies and content encoding. Revalidate the session inside SQL.
+         * @description Require a completed administrator session and read actual Media source and independent counters, including records without links. An optional exact sha256 filters retained digest claims only, not verified image bytes or ownership. Return one live stable-ID page and validate its lookahead before returning any prefix. The signed cursor binds principal, dataset epoch, page size, collection and optional exact digest for 15 minutes; filtered and unfiltered cursors are not interchangeable. The cursor is not encrypted, authorization or a frozen snapshot. Both verified and unverified metadata remain claims rather than proof of current file integrity; no image bytes or private storage keys are returned. Reject duplicate, unknown, malformed and oversized queries, request bodies and content encoding. Revalidate the session inside SQL. Queries and cursor identities may appear in access logs.
          */
         readonly get: operations["get_media"];
         readonly put?: never;
@@ -7987,6 +7987,8 @@ export interface operations {
             readonly query?: {
                 readonly cursor?: string;
                 readonly limit?: number;
+                /** @description Exact retained lowercase SHA-256 claim; this does not verify any file. */
+                readonly sha256?: string;
             };
             readonly header?: never;
             readonly path?: never;

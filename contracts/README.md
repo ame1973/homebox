@@ -11,6 +11,8 @@ These are executable interface specifications, not a claim that every HTTP handl
 
 - [AI Model Registry](../docs/ai-models.md): protected complete bounded source claims and a stateless browser reader. Active flags and digests do not verify artifacts; the separately contracted installation manifest and worker remain unfinished.
 
+- [Media Digest Claims](../docs/ai-image-hash.md#retained-sha-256-claim-discovery): optional exact SHA-256 filtering on the protected global Media page and its stateless adapter, without asserting file integrity or image-search coverage.
+
 - [Categories and Tags](../docs/taxonomy.md): explicit taxonomy creation/patch, hierarchy, membership, deletion, and projection rules; implementation availability is tracked separately.
 - [Catalog Item Rules](../docs/catalog.md): implemented private Go/SQLite catalog transactions, complete filter-scoped signed live pages, six item HTTP operations, typed adapters and responsive reviewed metadata screens, plus bounded fields, explicit measurement/defaults, nullable edits, archival/history guards and original proofs. Related media/bulk/assisted-creation workflows remain unfinished.
 

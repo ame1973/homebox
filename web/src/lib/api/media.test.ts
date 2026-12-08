@@ -21,6 +21,7 @@ describe('protected stateless Media reads', () => {
     { name: 'reserved metadata', path: '/media/links/view', value: { ...image, id: 'links' }, etag: '"7"', invoke: (api) => api.fetchMedia('links', signal()) },
     { name: 'exact metadata', path: '/media-by-identity?id=legacy%2Fphoto', value: { ...image, id: 'legacy/photo' }, etag: '"7"', invoke: (api) => api.fetchMedia('legacy/photo', signal()) },
     { name: 'global discovery', path: '/media', value: { data: [image], next_cursor: null }, invoke: (api) => api.fetchMediaPage({}, signal()) },
+    { name: 'digest discovery', path: `/media?sha256=${digest}`, value: { data: [image], next_cursor: null }, invoke: (api) => api.fetchMediaPage({ sha256: digest }, signal()) },
     { name: 'Media membership', path: '/media/photo/links', value: page, invoke: (api) => api.fetchMediaLinksPage('photo', {}, signal()) },
     { name: 'exact Media membership', path: '/media-by-identity/links?id=legacy%2Fphoto', value: { data: [], next_cursor: null }, invoke: (api) => api.fetchMediaLinksPage('legacy/photo', {}, signal()) },
     { name: 'owner membership', path: '/media/links?owner_type=item&owner_id=item-1', value: page, invoke: (api) => api.fetchOwnerMediaLinksPage('item', 'item-1', {}, signal()) },
@@ -232,6 +233,54 @@ describe('Media response and owner isolation', () => {
     await expect(api.fetchMediaLinksPage('photo', { cursor: 'same', limit: 1 }, signal())).rejects.toMatchObject({ code: 'INVALID_RESPONSE' })
     fetchMock.mockResolvedValueOnce(reply({ data: [link], next_cursor: 'next' }))
     expect(await api.fetchMediaLinksPage('photo', { limit: 1 }, signal())).toEqual({ data: [link], next_cursor: 'next' })
+  })
+
+  it('reads one exact digest-claim page and preserves its scope without proving image bytes', async () => {
+    const api = await import('./media')
+    const cursor = '😀'.repeat(512)
+    const records = ['\0a', 'a', 'a\0', '', '😀'].map((id) => ({ ...image, id }))
+    fetchMock.mockResolvedValueOnce(reply({ data: records, next_cursor: null }))
+    expect(await api.fetchMediaPage({ sha256: digest, limit: 5, cursor }, signal())).toEqual({ data: records, next_cursor: null })
+    const url = new URL(request().url)
+    expect(url.pathname).toBe('/api/v1/media')
+    expect(url.searchParams.getAll('sha256')).toEqual([digest])
+    expect(url.searchParams.getAll('limit')).toEqual(['5'])
+    expect(url.searchParams.getAll('cursor')).toEqual([cursor])
+    expect(fetchMock).toHaveBeenCalledTimes(1)
+  })
+
+  it('rejects invalid digest inputs, unsupported scopes and original prototype-like keys before fetching', async () => {
+    const api = await import('./media')
+    for (const query of [{ sha256: '' }, { sha256: 'A'.repeat(64) }, { sha256: 'g'.repeat(64) },
+      { sha256: 'a'.repeat(63) }, { sha256: `${digest}\n` }, { sha256: null }, { sha256: 1 },
+      JSON.parse(`{"sha256":"${digest}","__proto__":{"private":true}}`)]) {
+      await expect(api.fetchMediaPage(query as never, signal())).rejects.toMatchObject({ code: 'VALIDATION_ERROR' })
+    }
+    for (const read of [
+      () => api.fetchMediaLinksPage('photo', { sha256: digest } as never, signal()),
+      () => api.fetchOwnerMediaLinksPage('item', 'owner', { sha256: digest } as never, signal()),
+    ]) await expect(read()).rejects.toMatchObject({ code: 'VALIDATION_ERROR' })
+    expect(fetchMock).not.toHaveBeenCalled()
+  })
+
+  it('withholds out-of-scope, unordered and prototype-bearing digest pages', async () => {
+    const api = await import('./media')
+    const wrong = { ...image, id: 'other', sha256: 'b'.repeat(64) }
+    const protoPage = JSON.parse(`{"data":[],"next_cursor":null,"__proto__":{"private":true}}`)
+    const protoRow = JSON.parse(`{"id":"a","revision":7,"sha256":"${digest}","mime_type":"image/heic","verification":"unverified","width":10,"height":20,"bytes":30,"thumb_url":null,"thumb_sha256":null,"__proto__":{"private":true}}`)
+    for (const value of [
+      { data: [wrong], next_cursor: null },
+      { data: [{ ...image, id: '😀' }, { ...image, id: '' }], next_cursor: null },
+      { data: [{ ...image, id: 'a\0' }, { ...image, id: 'a' }], next_cursor: null },
+      protoPage, { data: [protoRow], next_cursor: null },
+    ]) {
+      fetchMock.mockResolvedValueOnce(reply(value))
+      await expect(api.fetchMediaPage({ sha256: digest }, signal())).rejects.toMatchObject({ code: 'INVALID_RESPONSE' })
+    }
+    for (const value of [protoPage, { data: [protoRow], next_cursor: null }]) {
+      fetchMock.mockResolvedValueOnce(reply(value))
+      await expect(api.fetchMediaPage({}, signal())).rejects.toMatchObject({ code: 'INVALID_RESPONSE' })
+    }
   })
 
   it('keeps a global page query exact and returns bounded retained identities', async () => {

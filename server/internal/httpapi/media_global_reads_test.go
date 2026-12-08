@@ -198,7 +198,9 @@ func TestGlobalMediaHTTPRequiresCompletedSessionAndRevalidatesAfterBody(t *testi
 }
 
 func FuzzGlobalMediaPageQuery(f *testing.F) {
-	for _, query := range []string{"", "limit=1", "limit=100&cursor=opaque", "limit=0", "limit=1&limit=2", "cursor=%FF", "cursor=", "id=photo", "limit=%"} {
+	for _, query := range []string{"", "limit=1", "limit=100&cursor=opaque", "limit=0", "limit=1&limit=2", "cursor=%FF", "cursor=", "id=photo", "limit=%",
+		"sha256=" + strings.Repeat("a", 64), "sha256=", "sha256=" + strings.Repeat("A", 64),
+		"sha256=" + strings.Repeat("a", 64) + "&limit=1&cursor=opaque", "sha256=%FF"} {
 		f.Add(query)
 	}
 	f.Fuzz(func(t *testing.T, raw string) {
@@ -208,7 +210,7 @@ func FuzzGlobalMediaPageQuery(f *testing.F) {
 		request := apiRequest(http.MethodGet, "/api/v1/media", "")
 		request.URL.RawQuery = raw
 		response := httptest.NewRecorder()
-		cursor, limit, ok := boundedMetadataQuery(response, request, "request", 50, 16<<10)
+		digest, cursor, limit, ok := mediaGlobalPageQuery(response, request, "request")
 		if !ok {
 			if response.Code != http.StatusBadRequest {
 				t.Fatalf("invalid query returned %d", response.Code)
@@ -216,13 +218,16 @@ func FuzzGlobalMediaPageQuery(f *testing.F) {
 			return
 		}
 		values, err := url.ParseQuery(raw)
-		if err != nil || len(raw) > 16<<10 || limit < 1 || limit > 100 || len(cursor) > 2048 || values.Get("cursor") != cursor {
+		if err != nil || len(raw) > 16<<10 || limit < 1 || limit > 100 || len(cursor) > 2048 || values.Get("cursor") != cursor || values.Get("sha256") != digest {
 			t.Fatal("accepted query changed or exceeded the documented page scope")
 		}
 		for name, entries := range values {
-			if (name != "limit" && name != "cursor") || len(entries) != 1 {
+			if (name != "limit" && name != "cursor" && name != "sha256") || len(entries) != 1 {
 				t.Fatal("accepted duplicate or unknown query parameter")
 			}
+		}
+		if digest != "" && (len(digest) != 64 || strings.Trim(digest, "0123456789abcdef") != "") {
+			t.Fatal("accepted a noncanonical digest")
 		}
 	})
 }

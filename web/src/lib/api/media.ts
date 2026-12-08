@@ -1,7 +1,7 @@
 import { createQuerySerializer } from 'openapi-fetch'
 import { z } from 'zod'
 import { apiClient, requestData, validText } from './client'
-import { cursorSchema, idSchema, input, pageQuerySchema, pathIDSchema, resourceRequest, revisionSchema, text } from './domain'
+import { cursorSchema, idSchema, input, noPrototypeKey, orderedUTF8, pageQuerySchema, pathIDSchema, resourceRequest, revisionSchema, text } from './domain'
 import { ownedQuerySchema, validLivePage } from './purchases'
 import type { components, operations } from './schema'
 
@@ -12,6 +12,7 @@ export type MediaLinkView = components['schemas']['MediaLinkView']
 export type MediaLinkPage = components['schemas']['MediaLinkList']
 export type MediaOwnerType = MediaLink['owner_type']
 export type MediaPageQuery = NonNullable<operations['get_media']['parameters']['query']>
+export type MediaLinkPageQuery = NonNullable<operations['get_media_id_links']['parameters']['query']>
 type OwnerQuery = NonNullable<operations['get_media_links']['parameters']['query']>
 type MediaIdentityPageQuery = operations['get_media_membership_by_identity']['parameters']['query']
 
@@ -36,8 +37,12 @@ export const mediaSchema: z.ZodType<Media> = z.strictObject({
   return media.thumb_url === null ? media.thumb_sha256 === null : media.thumb_sha256 !== null && matchesThumbnail(media.id, media.thumb_url)
 })
 
-const globalPageSchema: z.ZodType<MediaPage> = z.strictObject({ data: z.array(mediaSchema).max(100), next_cursor: cursorSchema().nullable() })
-  .refine((page) => new Set(page.data.map((media) => media.id)).size === page.data.length)
+const globalPageSchema: z.ZodType<MediaPage> = z.unknown().refine((value) => {
+  if (!noPrototypeKey(value)) return false
+  const rows = (value as { data?: unknown }).data
+  return Array.isArray(rows) && rows.length <= 100 && rows.every(noPrototypeKey)
+}).pipe(z.strictObject({ data: z.array(mediaSchema).max(100), next_cursor: cursorSchema().nullable() })
+  .refine((page) => new Set(page.data.map((media) => media.id)).size === page.data.length))
 
 const ownerTypeSchema = z.enum(['item', 'unit', 'location'])
 const linkFields = { id: idSchema, revision: revisionSchema, media_id: idSchema, owner_type: ownerTypeSchema, owner_id: idSchema,
@@ -57,6 +62,12 @@ const mediaPageSchema: z.ZodType<MediaLinkPage> = z.strictObject({ data: z.array
     return true
   })
 
+const serializeMediaQuery = createQuerySerializer<MediaPageQuery>()
+const globalPageQuerySchema: z.ZodType<MediaPageQuery> = z.unknown().refine(noPrototypeKey).pipe(
+  pageQuerySchema.extend({ sha256: digestSchema.optional() })
+    .refine((query) => Object.values(query).every((value) => typeof value !== 'string' || validText(value, 0, value.length)) &&
+      serializeMediaQuery(query).length <= 16_384),
+)
 const serializeOwnerQuery = createQuerySerializer<OwnerQuery>()
 const ownerQuerySchema = pageQuerySchema.extend({ owner_type: ownerTypeSchema, owner_id: idSchema })
   .refine((query) => Object.values(query).every((value) => typeof value !== 'string' || validText(value, 0, value.length)) && serializeOwnerQuery(query).length <= 16_384)
@@ -75,12 +86,13 @@ export async function fetchMedia(id: string, signal: AbortSignal): Promise<Media
 
 // Discovery is a single live metadata page, not a membership or file proof.
 export async function fetchMediaPage(query: MediaPageQuery, signal: AbortSignal): Promise<MediaPage> {
-  const values = input(ownedQuerySchema, query)
+  const values = input(globalPageQuerySchema, query)
   return requestData(signal, (signal) => apiClient.GET('/media', { signal, params: { query: values } }), globalPageSchema, 8_000,
-    (page, response) => validLivePage(page, response, values))
+    (page, response) => validLivePage(page, response, values) && (values.sha256 === undefined ||
+      page.data.every((media) => media.sha256 === values.sha256) && orderedUTF8(page.data.map((media) => media.id))))
 }
 
-export async function fetchMediaLinksPage(mediaID: string, query: MediaPageQuery, signal: AbortSignal): Promise<MediaLinkPage> {
+export async function fetchMediaLinksPage(mediaID: string, query: MediaLinkPageQuery, signal: AbortSignal): Promise<MediaLinkPage> {
   const selected = input(idSchema, mediaID)
   const values = input(ownedQuerySchema, query)
   const exact = pathIDSchema.safeParse(selected).success ? undefined : input(identityPageQuerySchema, { ...values, id: selected })
@@ -90,7 +102,7 @@ export async function fetchMediaLinksPage(mediaID: string, query: MediaPageQuery
     (page, response) => validLivePage(page, response, values) && page.data.every((link) => link.media_id === selected))
 }
 
-export async function fetchOwnerMediaLinksPage(ownerType: MediaOwnerType, ownerID: string, query: MediaPageQuery, signal: AbortSignal): Promise<MediaLinkPage> {
+export async function fetchOwnerMediaLinksPage(ownerType: MediaOwnerType, ownerID: string, query: MediaLinkPageQuery, signal: AbortSignal): Promise<MediaLinkPage> {
   const paging = input(pageQuerySchema, query)
   const values = input(ownerQuerySchema, { ...paging, owner_type: ownerType, owner_id: ownerID })
   return requestData(signal, (signal) => apiClient.GET('/media/links', { signal, params: { query: values } }), mediaPageSchema, 8_000,
