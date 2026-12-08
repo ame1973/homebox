@@ -7,22 +7,6 @@ import (
 	"homebox/internal/store"
 )
 
-type unitIdentifierSearchResult struct {
-	UnitID            string  `json:"unit_id"`
-	ItemID            string  `json:"item_id"`
-	ItemName          string  `json:"item_name"`
-	ItemStatus        string  `json:"item_status"`
-	UnitStatus        string  `json:"unit_status"`
-	LocationID        *string `json:"location_id"`
-	AssetCodeMatch    bool    `json:"asset_code_match"`
-	SerialNumberMatch bool    `json:"serial_number_match"`
-}
-
-type unitIdentifierSearchPage struct {
-	Data       []unitIdentifierSearchResult `json:"data"`
-	NextCursor *string                      `json:"next_cursor"`
-}
-
 // Unit-identifier discovery is a live read, not physical-presence evidence.
 func (a *authAPI) serveUnitIdentifierSearch(w http.ResponseWriter, r *http.Request, requestID string) bool {
 	if r.URL.Path != "/api/v1/search/unit-identifiers" {
@@ -45,23 +29,13 @@ func (a *authAPI) serveUnitIdentifierSearch(w http.ResponseWriter, r *http.Reque
 		return true
 	}
 	token, _ := sessionToken(r)
-	matches, err := a.catalog.SearchUnitIdentifiers(r.Context(), token, value, cursor, limit)
+	matches, err := a.catalog.SearchUnitIdentifierSummaries(r.Context(), token, value, cursor, limit)
 	if errors.Is(err, store.ErrDomainInput) {
 		unitIdentifierSearchValidation(w, requestID)
 	} else if err != nil {
 		writeCatalogError(w, err, requestID)
 	} else {
-		// Publish only the bounded discovery fields, never unrelated Unit notes,
-		// asset/serial values, complete Item details or deep location paths.
-		page := unitIdentifierSearchPage{Data: make([]unitIdentifierSearchResult, 0, len(matches.Data)), NextCursor: matches.NextCursor}
-		for _, match := range matches.Data {
-			page.Data = append(page.Data, unitIdentifierSearchResult{
-				UnitID: match.Unit.ID, ItemID: match.Item.ID, ItemName: match.Item.Name, ItemStatus: match.Item.Status,
-				UnitStatus: match.Unit.Status, LocationID: match.Unit.LocationID,
-				AssetCodeMatch: match.AssetCodeMatch, SerialNumberMatch: match.SerialNumberMatch,
-			})
-		}
-		writeJSON(w, page)
+		writeJSON(w, matches)
 	}
 	return true
 }

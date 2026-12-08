@@ -88,10 +88,9 @@ func listUnitTextMatches(ctx context.Context, tx *sql.Tx, query, after string, l
 	return page, nil
 }
 
-// loadUnitSearchContext reads the actual owner and root-to-leaf location path for
-// a source-validated Unit, including a matching lookahead. An unlocated Unit has
-// an explicit empty path; a missing/deleted/cyclic ancestor fails the read.
-func loadUnitSearchContext(ctx context.Context, tx *sql.Tx, unit Unit) (Item, []Location, error) {
+// loadUnitSearchOwnerPath validates the actual owner and every location ancestor,
+// including for a matching lookahead. It does not retain full Location resources.
+func loadUnitSearchOwnerPath(ctx context.Context, tx *sql.Tx, unit Unit) (Item, []string, error) {
 	item, err := loadItem(ctx, tx, unit.ItemID)
 	if errors.Is(err, ErrNotFound) {
 		return Item{}, nil, ErrDomainState
@@ -99,25 +98,36 @@ func loadUnitSearchContext(ctx context.Context, tx *sql.Tx, unit Unit) (Item, []
 	if err != nil {
 		return Item{}, nil, err
 	}
-	locations := make([]Location, 0)
+	var ids []string
 	if unit.LocationID != nil {
-		ids, err := holdingLocationPath(ctx, tx, *unit.LocationID, false)
+		ids, err = holdingLocationPath(ctx, tx, *unit.LocationID, false)
 		if errors.Is(err, ErrNotFound) {
 			return Item{}, nil, ErrDomainState
 		}
 		if err != nil {
 			return Item{}, nil, err
 		}
-		for index := len(ids) - 1; index >= 0; index-- {
-			location, err := loadLocation(ctx, tx, ids[index])
-			if errors.Is(err, ErrNotFound) {
-				return Item{}, nil, ErrDomainState
-			}
-			if err != nil {
-				return Item{}, nil, err
-			}
-			locations = append(locations, location)
+	}
+	return item, ids, nil
+}
+
+// loadUnitSearchContext materializes the validated root-to-leaf path for full
+// source consumers. An unlocated Unit has an explicit empty path.
+func loadUnitSearchContext(ctx context.Context, tx *sql.Tx, unit Unit) (Item, []Location, error) {
+	item, ids, err := loadUnitSearchOwnerPath(ctx, tx, unit)
+	if err != nil {
+		return Item{}, nil, err
+	}
+	locations := make([]Location, 0, len(ids))
+	for index := len(ids) - 1; index >= 0; index-- {
+		location, err := loadLocation(ctx, tx, ids[index])
+		if errors.Is(err, ErrNotFound) {
+			return Item{}, nil, ErrDomainState
 		}
+		if err != nil {
+			return Item{}, nil, err
+		}
+		locations = append(locations, location)
 	}
 	return item, locations, nil
 }

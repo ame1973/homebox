@@ -18,18 +18,60 @@ type UnitIdentifierMatch struct {
 
 type UnitIdentifierMatches = metadataList[UnitIdentifierMatch]
 
+// UnitIdentifierSummary contains only discovery fields, not full source records
+// or a mutation proof. A disposed Unit's location can be last-known.
+type UnitIdentifierSummary struct {
+	UnitID            string  `json:"unit_id"`
+	ItemID            string  `json:"item_id"`
+	ItemName          string  `json:"item_name"`
+	ItemStatus        string  `json:"item_status"`
+	UnitStatus        string  `json:"unit_status"`
+	LocationID        *string `json:"location_id"`
+	AssetCodeMatch    bool    `json:"asset_code_match"`
+	SerialNumberMatch bool    `json:"serial_number_match"`
+}
+
+type UnitIdentifierSummaries = metadataList[UnitIdentifierSummary]
+
 // SearchUnitIdentifiers reads a live page of exact retained asset-code or serial
 // matches. A shared serial can identify several Units; one Unit matching both is
 // returned once. It does not implement merged search or authorize a mutation.
 func (catalog *Catalog) SearchUnitIdentifiers(ctx context.Context, token, value, cursor string, limit int) (UnitIdentifierMatches, error) {
+	return searchUnitIdentifiers(ctx, catalog, token, value, cursor, limit, func(ctx context.Context, tx *sql.Tx, unit Unit, asset, serial bool) (UnitIdentifierMatch, error) {
+		item, locations, err := loadUnitSearchContext(ctx, tx, unit)
+		if err != nil {
+			return UnitIdentifierMatch{}, err
+		}
+		return UnitIdentifierMatch{Item: item, Unit: unit, LocationPath: locations, AssetCodeMatch: asset, SerialNumberMatch: serial}, nil
+	})
+}
+
+// SearchUnitIdentifierSummaries uses the same source, validation and cursor as
+// SearchUnitIdentifiers without retaining full Items, Units or Location paths.
+func (catalog *Catalog) SearchUnitIdentifierSummaries(ctx context.Context, token, value, cursor string, limit int) (UnitIdentifierSummaries, error) {
+	return searchUnitIdentifiers(ctx, catalog, token, value, cursor, limit, func(ctx context.Context, tx *sql.Tx, unit Unit, asset, serial bool) (UnitIdentifierSummary, error) {
+		item, _, err := loadUnitSearchOwnerPath(ctx, tx, unit)
+		if err != nil {
+			return UnitIdentifierSummary{}, err
+		}
+		return UnitIdentifierSummary{
+			UnitID: unit.ID, ItemID: item.ID, ItemName: item.Name, ItemStatus: item.Status,
+			UnitStatus: unit.Status, LocationID: unit.LocationID, AssetCodeMatch: asset, SerialNumberMatch: serial,
+		}, nil
+	})
+}
+
+func searchUnitIdentifiers[T any](ctx context.Context, catalog *Catalog, token, value, cursor string, limit int,
+	project func(context.Context, *sql.Tx, Unit, bool, bool) (T, error),
+) (metadataList[T], error) {
 	if catalog == nil || catalog.auth == nil || !authString(value, 1, 10000) || limit < 1 || limit > 100 || len(cursor) > 2048 {
-		return UnitIdentifierMatches{}, ErrDomainInput
+		return metadataList[T]{}, ErrDomainInput
 	}
 	purpose := "unit-identifier-cursor-v1:" + authDigest(value)
-	return readDomainAfterActivity(ctx, catalog.auth, token, func(tx *sql.Tx) (UnitIdentifierMatches, error) {
+	return readDomainAfterActivity(ctx, catalog.auth, token, func(tx *sql.Tx) (metadataList[T], error) {
 		return readMetadataPageTx(ctx, tx, catalog.auth, token, cursor, limit, purpose,
-			func(ctx context.Context, tx *sql.Tx, after string, size int) (metadataPage[UnitIdentifierMatch], error) {
-				return listUnitIdentifierMatches(ctx, tx, value, after, size)
+			func(ctx context.Context, tx *sql.Tx, after string, size int) (metadataPage[T], error) {
+				return listUnitIdentifierMatches(ctx, tx, value, after, size, project)
 			})
 	})
 }
@@ -49,15 +91,17 @@ func unitIdentifierPageQuery(value, after string, size int) (string, []any) {
 	return assetQuery + " UNION ALL " + serialQuery + " ORDER BY 1 LIMIT ?", args
 }
 
-func listUnitIdentifierMatches(ctx context.Context, tx *sql.Tx, value, after string, size int) (metadataPage[UnitIdentifierMatch], error) {
+func listUnitIdentifierMatches[T any](ctx context.Context, tx *sql.Tx, value, after string, size int,
+	project func(context.Context, *sql.Tx, Unit, bool, bool) (T, error),
+) (metadataPage[T], error) {
 	query, args := unitIdentifierPageQuery(value, after, size)
 	rows, err := tx.QueryContext(ctx, query, args...)
 	if err != nil {
-		return metadataPage[UnitIdentifierMatch]{}, err
+		return metadataPage[T]{}, err
 	}
-	page := metadataPage[UnitIdentifierMatch]{Data: make([]UnitIdentifierMatch, 0, size)}
+	page := metadataPage[T]{Data: make([]T, 0, size)}
 	readErr := func() error {
-		previous := after
+		previous, lastID := after, ""
 		for rows.Next() {
 			unit, err := scanUnit(rows)
 			if err != nil {
@@ -71,20 +115,21 @@ func listUnitIdentifierMatches(ctx context.Context, tx *sql.Tx, value, after str
 			if !asset && !serial {
 				return ErrDomainState
 			}
-			item, locations, err := loadUnitSearchContext(ctx, tx, unit)
+			match, err := project(ctx, tx, unit, asset, serial)
 			if err != nil {
 				return err
 			}
 			if len(page.Data) == size {
-				page.NextID = page.Data[size-1].Unit.ID
+				page.NextID = lastID
 				break
 			}
-			page.Data = append(page.Data, UnitIdentifierMatch{Item: item, Unit: unit, LocationPath: locations, AssetCodeMatch: asset, SerialNumberMatch: serial})
+			page.Data = append(page.Data, match)
+			lastID = unit.ID
 		}
 		return nil
 	}()
 	if err = errors.Join(readErr, rows.Err(), rows.Close()); err != nil {
-		return metadataPage[UnitIdentifierMatch]{}, err
+		return metadataPage[T]{}, err
 	}
 	return page, nil
 }

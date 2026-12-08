@@ -4,6 +4,8 @@
 
 ### Changed
 
+- Build exact Unit identifier discovery pages from validated compact source rows without retaining complete Item, Unit or Location paths for every result.
+
 - Move exact Unit identifier and continuation inputs from GET query strings to a protected non-mutating POST JSON body to reduce URL-log exposure.
 
 - Expose protected exact Unit identifier discovery with bounded response fields, scoped continuations and a stateless browser reader.

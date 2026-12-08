@@ -217,23 +217,28 @@ checks exact field shapes, flags, UTF-8 byte ordering, page/cursor consistency a
 body bounds, but cannot independently verify equality against omitted raw
 identifier fields. It does not automatically page, retry, persist or replay.
 
-The backing `Catalog.SearchUnitIdentifiers` reads a completed-session live page of actual
-Units whose retained `asset_code` or non-null `serial_number` exactly equals the
-input. The private service accepts 1–10,000 valid UTF-8 code points, including
-whitespace and controls; it never trims, folds case, converts leading zeros or
-normalizes Unicode. Empty serial text is not an admissible query. A serial can be
+The private `Catalog.SearchUnitIdentifiers` reads a completed-session live page
+of actual Units whose retained `asset_code` or non-null `serial_number` exactly
+equals the input. The HTTP route instead calls
+`Catalog.SearchUnitIdentifierSummaries`, which uses the same exact query,
+authorization and cursor while retaining only compact discovery fields. The
+private services accept 1–10,000 valid UTF-8 code points, including whitespace and
+controls; they never trim, fold case, convert leading zeros or normalize Unicode.
+Empty serial text is not an admissible query. A serial can be
 shared by multiple Units and Items. Each independently identified Unit appears
 once even if both fields match, with separate `asset_code_match` and
 `serial_number_match` evidence flags; no uniqueness is inferred from a serial.
 
-Each match contains the actual Unit, owning Item and root-to-leaf Location path,
-or an empty path if unlocated. Archived Items and disposed Units remain visible
-with their actual statuses; a disposed Unit's retained path is not current stock.
-Source/counter and complete location ancestry are validated for the page and its
-lookahead after the session-activity write. Invalid matching source, missing
-context, cancellation, final session failure or failed COMMIT withholds the whole
-page; unrelated, nonmatching rows are not an integrity scan. This read neither
-searches OCR nor repairs/publishes source or projections.
+Each full match contains the actual Unit, owning Item and root-to-leaf Location
+path, or an empty path if unlocated. The compact page validates the same actual
+owner and complete ancestry for every match and lookahead, but does not retain full
+Item/Unit resources or Location paths across the page. Archived Items and disposed
+Units remain visible with their actual statuses; a disposed Unit's retained path is
+not current stock. Source/counter and complete location ancestry are validated for
+the page and its lookahead after the session-activity write. Invalid matching
+source, missing context, cancellation, final session failure or failed COMMIT
+withholds the whole page; unrelated, nonmatching rows are not an integrity scan.
+This read neither searches OCR nor repairs/publishes source or projections.
 
 Pages are ordered by exact Unit ID and use a signed, unencrypted 15-minute cursor
 bound to administrator, dataset epoch, exact input and page size. A fresh
@@ -241,9 +246,10 @@ same-principal session may continue it, but it is neither a frozen snapshot nor 
 write proof; the last Unit ID in its body can itself contain sensitive text.
 Migration 0034 adds a non-unique ordered serial/ID index without changing retained
 rows; a separate unique asset-code index already exists. The two equality scans
-exclude duplicate dual-field matches. HTTP output is restricted to bounded
-fields, but page size does not bound internal location depth, source reads or
-SQLite allocations; target-NAS costs are unmeasured. There is not yet a search
+exclude duplicate dual-field matches. The compact service reads each ancestor
+for each matching Unit, and its per-Unit path IDs, source reads and SQLite
+allocations still grow with location depth. Page size does not provide a hard
+memory or runtime bound; target-NAS costs are unmeasured. There is not yet a search
 screen or the merged/ranked search described by the full specification.
 
 ## Verification
