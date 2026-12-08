@@ -62,6 +62,8 @@ func TestBarcodeLookupMigrationPreservesSourceProjectionsFrozenBytesAndEpoch(t *
 		query, index string
 		args         []any
 	}{
+		{barcodeSelect + " WHERE b.normalized_value=? ORDER BY b.id LIMIT ?", "idx_barcode_value_id", []any{value, 51}},
+		{barcodeSelect + " WHERE b.normalized_value=? AND b.symbology=? ORDER BY b.id LIMIT ?", "idx_barcode_lookup", []any{value, "EAN_13", 51}},
 		{barcodeSelect + " WHERE b.normalized_value=? AND b.id>? ORDER BY b.id LIMIT ?", "idx_barcode_value_id", []any{value, "", 51}},
 		{barcodeSelect + " WHERE b.normalized_value=? AND b.symbology=? AND b.id>? ORDER BY b.id LIMIT ?", "idx_barcode_lookup", []any{value, "EAN_13", "", 51}},
 	} {

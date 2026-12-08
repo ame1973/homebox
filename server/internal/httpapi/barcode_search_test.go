@@ -119,7 +119,7 @@ type barcodeSearchHTTPFixture struct {
 }
 
 // Seed retained source offline, without inventing mutation receipts or events.
-func newBarcodeSearchHTTPFixture(t *testing.T) barcodeSearchHTTPFixture {
+func newBarcodeSearchHTTPFixture(t *testing.T, emptyBarcode, emptyItem bool) barcodeSearchHTTPFixture {
 	t.Helper()
 	directory := t.TempDir()
 	if err := os.Chmod(directory, 0o700); err != nil {
@@ -171,11 +171,17 @@ func newBarcodeSearchHTTPFixture(t *testing.T) barcodeSearchHTTPFixture {
 	for index := range 205 {
 		ids = append(ids, fmt.Sprintf("barcode-%03d", index))
 	}
+	if emptyBarcode {
+		ids = append(ids, "")
+	}
 	fixture := barcodeSearchHTTPFixture{databasePath: path, value: "\x00legacy + é\r\n00123"}
 	for index, id := range ids {
 		owner, symbology, status := fmt.Sprintf("barcode-owner-%03d", index), "QR_CODE", "active"
 		if index == 0 {
 			owner = "legacy/item\x00😀"
+			if emptyItem {
+				owner = ""
+			}
 		}
 		if index == 1 {
 			status = "archived"
@@ -209,8 +215,43 @@ func newBarcodeSearchHTTPFixture(t *testing.T) barcodeSearchHTTPFixture {
 	return fixture
 }
 
+func TestSearchHTTPWithholdsAnEmptyFirstBarcodeIdentity(t *testing.T) {
+	f := newBarcodeSearchHTTPFixture(t, true, false)
+	base := "/api/v1/search/barcodes?value=" + url.QueryEscape(f.value)
+	for _, suffix := range []string{"", "&limit=1", "&symbology=QR_CODE&limit=1"} {
+		response := respond(f.handler, domainRequest(http.MethodGet, base+suffix, "", f.cookie, f.csrf, "", ""))
+		if response.Code != http.StatusServiceUnavailable {
+			t.Fatalf("invalid first Barcode returned status %d", response.Code)
+		}
+		expectError(t, response, http.StatusServiceUnavailable, "SERVICE_UNAVAILABLE")
+		if strings.Contains(response.Body.String(), "retained raw differs") || strings.Contains(response.Body.String(), "barcode-owner") ||
+			response.Header().Get("Cache-Control") != "no-store" || response.Header().Get("ETag") != "" {
+			t.Fatal("failed search exposed a valid prefix or private source")
+		}
+	}
+}
+
+func TestCatalogHTTPWithholdsAnEmptyFirstItemIdentity(t *testing.T) {
+	f := newBarcodeSearchHTTPFixture(t, false, true)
+	for _, target := range []string{"/api/v1/items", "/api/v1/items?limit=1", "/api/v1/items?status=active&q=Private"} {
+		response := respond(f.handler, domainRequest(http.MethodGet, target, "", f.cookie, f.csrf, "", ""))
+		if response.Code != http.StatusServiceUnavailable {
+			t.Fatalf("invalid first Item returned status %d", response.Code)
+		}
+		expectError(t, response, http.StatusServiceUnavailable, "SERVICE_UNAVAILABLE")
+		if strings.Contains(response.Body.String(), "Private owner name") || strings.Contains(response.Body.String(), "barcode-owner") ||
+			response.Header().Get("Cache-Control") != "no-store" || response.Header().Get("ETag") != "" {
+			t.Fatal("failed catalog page exposed source data or a prefix")
+		}
+	}
+	response := respond(f.handler, domainRequest(http.MethodGet, "/api/v1/items?status=archived&limit=1", "", f.cookie, f.csrf, "", ""))
+	if page := catalogPageReply(t, response); len(page.Data) != 1 || page.Data[0].Status != "archived" {
+		t.Fatal("a source outside the filtered scope changed its result")
+	}
+}
+
 func TestBarcodeSearchHTTPPagesAdmissionAndLateRevalidation(t *testing.T) {
-	f := newBarcodeSearchHTTPFixture(t)
+	f := newBarcodeSearchHTTPFixture(t, false, false)
 	get := func(path string) *httptest.ResponseRecorder {
 		return respond(f.handler, domainRequest(http.MethodGet, path, "", f.cookie, f.csrf, "", ""))
 	}

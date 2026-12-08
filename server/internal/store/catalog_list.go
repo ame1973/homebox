@@ -135,7 +135,12 @@ const itemFilterCTEs = `WITH RECURSIVE filter_categories(id) AS (
 ) `
 
 func listFilteredItems(ctx context.Context, tx *sql.Tx, afterID string, limit int, filters ItemFilters, from, to int, zone *time.Location) (ItemPage, error) {
-	clauses, args := []string{"i.id>?"}, []any{filters.CategoryID, filters.LocationID, afterID}
+	clauses, args := []string{"1=1"}, []any{filters.CategoryID, filters.LocationID}
+	// Do not skip a corrupt empty identity before validating the initial page.
+	if afterID != "" {
+		clauses = append(clauses, "i.id>?")
+		args = append(args, afterID)
+	}
 	if filters.CategoryID != "" {
 		ids := "SELECT id FROM filter_categories"
 		if filters.Scope == "direct" {

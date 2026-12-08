@@ -4,6 +4,8 @@
 
 ### Changed
 
+- Reject an invalid empty first Item or matching Barcode identity instead of silently skipping it in initial catalog and exact-barcode pages.
+
 - Read live Unit-scoped approved text matches and their actual location paths in a private completed-session transaction, without treating the FTS cache as authority.
 
 - Rank caller-supplied, model-compatible Media vectors by exact cosine with bounded result memory, deterministic ties and no inferred index coverage.

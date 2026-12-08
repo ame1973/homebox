@@ -37,8 +37,13 @@ func (catalog *Catalog) SearchBarcodes(ctx context.Context, token, value, symbol
 			query += " AND b.symbology=?"
 			args = append(args, symbology)
 		}
-		query += " AND b.id>? ORDER BY b.id LIMIT ?"
-		args = append(args, afterID, size+1)
+		// The initial page must validate even an invalid empty matching Barcode ID.
+		if afterID != "" {
+			query += " AND b.id>?"
+			args = append(args, afterID)
+		}
+		query += " ORDER BY b.id LIMIT ?"
+		args = append(args, size+1)
 		rows, err := tx.QueryContext(ctx, query, args...)
 		if err != nil {
 			return metadataPage[BarcodeMatch]{}, err

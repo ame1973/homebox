@@ -93,7 +93,16 @@ func (catalog *Catalog) List(ctx context.Context, token, afterID string, limit i
 		return ItemPage{}, ErrDomainInput
 	}
 	return readDomain(ctx, catalog.auth, token, func(tx *sql.Tx) (ItemPage, error) {
-		rows, err := tx.QueryContext(ctx, itemSelect+" WHERE i.id>? ORDER BY i.id LIMIT ?", afterID, limit+1)
+		statement := itemSelect
+		var args []any
+		// The initial page must validate even an invalid empty source ID.
+		if afterID != "" {
+			statement += " WHERE i.id>?"
+			args = append(args, afterID)
+		}
+		statement += " ORDER BY i.id LIMIT ?"
+		args = append(args, limit+1)
+		rows, err := tx.QueryContext(ctx, statement, args...)
 		if err != nil {
 			return ItemPage{}, err
 		}
