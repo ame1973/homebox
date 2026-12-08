@@ -141,6 +141,44 @@ Signed continuations bind the administrator, dataset epoch, page size, every eff
 
 Filtering streams candidates until a complete result page and lookahead are found, rather than filtering a raw first page and pretending nothing else exists. Automated synthetic scans of 500/2,500/5,000 candidates cover both missing-materialization fallback and verification of present current rows, including completeness and absence of read-side publication. Their local timings are not a NAS/physical-phone performance guarantee or a 20,000-photo benchmark.
 
+## Private Unit text-source search
+
+`Catalog.SearchUnitText` is a completed-session Go service for live Unit-scoped
+literal search; it is not yet exposed as `GET /search` or a browser screen. It
+normalizes a 1–500-code-point query with the catalog's whitespace trimming and
+Unicode lowercasing, then searches source-derived approved Unit text as a literal
+substring. This supports single-character CJK and does not interpret SQL/FTS
+wildcards or normalize stored Unicode. Shared Item metadata and approved
+`keyword`/`specification` text can match multiple Units of the same Item; asset
+code, serial, Unit notes and Purchase evidence attached to that exact Unit do
+not leak to a sibling or to another Item. Item-only Purchase evidence is not
+invented as Unit-specific evidence. Pending and rejected machine text is not
+included merely because it exists or appears in a poisoned FTS cache.
+
+Each match contains the actual independently revisioned Unit, owning Item and
+an actual root-to-leaf Location path, or an explicit empty path when unlocated.
+Disposed Units and archived Item or Location metadata remain distinguishable by
+their actual statuses; a retained location on a disposed Unit is not a claim of
+current stock. The service validates actual Unit/Item authority, location
+ancestry and every matching lookahead. A present current search projection must
+have its actual counter/version/identity and source-matching approved text; an
+absent projection uses actual approved source without creating or repairing a
+row. Invalid source, path, projection, cancellation, late session failure or
+failed COMMIT returns no partial page. This validation is not a forensic proof
+of arbitrary out-of-band database changes or historic human approval.
+
+Pages return at most 100 matches in exact Unit ID byte order. Their signed,
+unencrypted 15-minute continuation binds the administrator, dataset epoch,
+normalized query and page size; a fresh session of the same administrator may
+continue it. Its body has no query field, although a Unit ID can itself contain
+sensitive text. Pages are live, not a frozen traversal, and may change between
+requests. The service scans actual Units and reconstructs approved source until
+it finds the requested page and lookahead; a page-size limit does not bound the
+number of scanned Units, related purchase reads, location depth, total response
+bytes or SQLite allocations. Target-NAS performance is unmeasured. Result
+ranking, evidence labels, Item/Unit/Location result merging, remaining filters,
+public HTTP admission and browser integration are separate unfinished work.
+
 ## Verification
 
 ```sh

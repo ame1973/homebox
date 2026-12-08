@@ -4,6 +4,8 @@
 
 ### Changed
 
+- Read live Unit-scoped approved text matches and their actual location paths in a private completed-session transaction, without treating the FTS cache as authority.
+
 - Rank caller-supplied, model-compatible Media vectors by exact cosine with bounded result memory, deterministic ties and no inferred index coverage.
 
 - Allow protected Media metadata discovery by an exact retained SHA-256 claim, with separately scoped continuations and a strict stateless browser reader; this does not verify image files.
