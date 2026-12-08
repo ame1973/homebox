@@ -179,9 +179,32 @@ bytes or SQLite allocations. Target-NAS performance is unmeasured. Result
 ranking, evidence labels, Item/Unit/Location result merging, remaining filters,
 public HTTP admission and browser integration are separate unfinished work.
 
-## Private exact Unit identifier search
+## Exact Unit identifier discovery
 
-`Catalog.SearchUnitIdentifiers` reads a completed-session live page of actual
+The protected bodyless `GET /api/v1/search/unit-identifiers?value=...` route and
+`fetchUnitIdentifierPage` stateless browser reader expose one compact live page
+of exact asset-code or serial matches. Both require an explicit nonempty value;
+the HTTP query permits 1–10,000 valid Unicode code points subject to a separate
+16-KiB **encoded raw-query** limit. The default page size is 50, maximum 100;
+`next_cursor` is always present and null ends the current traversal. The query
+and cursor IDs can appear in access/proxy logs, so treat them as private data.
+The route is `Cache-Control: no-store`, sets no list ETag or session cookie,
+requires a completed session and rejects a body, unknown/duplicate parameters,
+malformed Unicode and differently scoped cursors.
+
+Each result contains only `unit_id`, `item_id`, `item_name`, `item_status`,
+`unit_status`, nullable `location_id` and separate asset-code/serial evidence
+flags. It does not return raw identifier values, Unit/Item notes, complete
+resources, location ancestry or revision proofs. Shared serials can yield
+multiple Units, and a Unit matching both fields appears once with both flags.
+Location is the retained source, not proof of physical presence; especially for
+a disposed Unit, it can be a last-known location. Read actual Unit, Item and
+Location resources separately before a reviewed operation. The browser adapter
+checks exact field shapes, flags, UTF-8 byte ordering, page/cursor consistency and
+the query budget, but cannot independently verify equality against omitted raw
+identifier fields. It does not automatically page, retry, persist or replay.
+
+The backing `Catalog.SearchUnitIdentifiers` reads a completed-session live page of actual
 Units whose retained `asset_code` or non-null `serial_number` exactly equals the
 input. The private service accepts 1–10,000 valid UTF-8 code points, including
 whitespace and controls; it never trims, folds case, converts leading zeros or
@@ -205,10 +228,10 @@ same-principal session may continue it, but it is neither a frozen snapshot nor 
 write proof; the last Unit ID in its body can itself contain sensitive text.
 Migration 0034 adds a non-unique ordered serial/ID index without changing retained
 rows; a separate unique asset-code index already exists. The two equality scans
-exclude duplicate dual-field matches. Page size does not bound location depth,
-response bytes or all SQLite allocations, and target-NAS costs are unmeasured.
-This is not yet a public HTTP endpoint, a browser screen or the merged/ranked
-search described by the full specification.
+exclude duplicate dual-field matches. HTTP output is restricted to bounded
+fields, but page size does not bound internal location depth, source reads or
+SQLite allocations; target-NAS costs are unmeasured. There is not yet a search
+screen or the merged/ranked search described by the full specification.
 
 ## Verification
 
@@ -216,6 +239,8 @@ search described by the full specification.
 uv run --frozen python -m unittest discover -s tests -v
 go -C server test -race -count=1 ./internal/store -run '^TestCatalog'
 go -C server test -race -count=1 ./internal/httpapi -run '^TestCatalog'
+go -C server test -race -p=1 ./internal/httpapi -run '^TestUnitIdentifier' -count=1 -timeout=10m
+npm --prefix web test -- --coverage.enabled=false src/lib/api/unit-identifiers.test.ts
 go -C server test ./internal/httpapi -run '^$' -fuzz FuzzCatalogJSON -fuzztime=3s -parallel=2
 npm --prefix web run api:generate
 npm --prefix web run typecheck

@@ -4,6 +4,8 @@
 
 ### Changed
 
+- Expose protected exact Unit identifier discovery with bounded response fields, scoped continuations and a stateless browser reader.
+
 - Read exact retained Unit asset-code and shared serial matches with actual owner/location context and independently indicated match evidence.
 
 - Reject invalid empty Unit IDs and empty Stock identity pairs on their initial live pages rather than silently omitting those sources.

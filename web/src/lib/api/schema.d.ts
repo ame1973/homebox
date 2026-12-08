@@ -1765,6 +1765,26 @@ export interface paths {
         readonly patch?: never;
         readonly trace?: never;
     };
+    readonly "/search/unit-identifiers": {
+        readonly parameters: {
+            readonly query?: never;
+            readonly header?: never;
+            readonly path?: never;
+            readonly cookie?: never;
+        };
+        /**
+         * Exact Unit asset-code or serial discovery
+         * @description Read one live Unit-ID-ordered page of exact retained asset-code or non-null serial matches after completed-session activity. Preserve input case, Unicode, whitespace and leading zeros; shared serials can match multiple Units, and a Unit matching both fields appears once with both evidence flags. Return only bounded discovery fields, not raw identifier values, complete source, location paths or mutation proofs. Location and status reflect retained source, not physical-presence evidence; a disposed Unit's location is its last retained location. Validate actual Unit, Item, location ancestry and lookahead; corrupt source or late session failure withholds the page. Signed 15-minute continuations bind principal, dataset epoch, exact value and page size, but are not encrypted, frozen snapshots or authorization. Raw query values and cursor IDs can appear in access logs. Result size is bounded, but source reads, location depth, SQLite allocations and target-NAS latency are not bounded by the page size. This is not the merged/ranked search endpoint.
+         */
+        readonly get: operations["get_search_unit_identifiers"];
+        readonly put?: never;
+        readonly post?: never;
+        readonly delete?: never;
+        readonly options?: never;
+        readonly head?: never;
+        readonly patch?: never;
+        readonly trace?: never;
+    };
     readonly "/settings": {
         readonly parameters: {
             readonly query?: never;
@@ -4280,6 +4300,24 @@ export interface components {
              */
             readonly status?: "stored" | "in_use" | "lent" | "lost";
         };
+        /** @description One compact live page; required null ends the current traversal, which is not a frozen snapshot. */
+        readonly UnitIdentifierList: {
+            readonly data: readonly components["schemas"]["UnitIdentifierMatch"][];
+            readonly next_cursor: string | null;
+        };
+        /** @description One actual Unit matched by exact retained identifier. Location and lifecycle fields describe retained source, not a write proof or physical-presence guarantee; raw asset and serial values are not returned. */
+        readonly UnitIdentifierMatch: {
+            readonly asset_code_match: boolean;
+            readonly item_id: string;
+            readonly item_name: string;
+            /** @enum {unknown} */
+            readonly item_status: "active" | "archived";
+            readonly location_id: string | null;
+            readonly serial_number_match: boolean;
+            readonly unit_id: string;
+            /** @enum {unknown} */
+            readonly unit_status: "stored" | "in_use" | "lent" | "lost" | "retired" | "disposed";
+        } & unknown;
         /** @description One complete live stable-ID page belonging to the requested Item, including retained lifecycle states. Required null terminates pagination; no collection ETag or frozen-snapshot claim. */
         readonly UnitList: {
             readonly data: readonly components["schemas"]["Unit"][];
@@ -9371,6 +9409,39 @@ export interface operations {
             readonly 413: components["responses"]["Error413"];
             readonly 415: components["responses"]["Error415"];
             readonly 422: components["responses"]["Error422"];
+            readonly 429: components["responses"]["Error429"];
+            readonly 503: components["responses"]["Error503"];
+        };
+    };
+    readonly get_search_unit_identifiers: {
+        readonly parameters: {
+            readonly query: {
+                /** @description At most 2048 decoded UTF-8 bytes, independently of the raw query budget. */
+                readonly cursor?: string;
+                readonly limit?: number;
+                /** @description Exact retained identifier; URL encoding must also fit the independent raw query byte budget. */
+                readonly value: string;
+            };
+            readonly header?: never;
+            readonly path?: never;
+            readonly cookie?: never;
+        };
+        readonly requestBody?: never;
+        readonly responses: {
+            /** @description One compact live page; null next_cursor ends the current traversal. */
+            readonly 200: {
+                headers: {
+                    /** @description Protected API data is never cached by the service worker. */
+                    readonly "Cache-Control"?: "no-store";
+                    readonly [name: string]: unknown;
+                };
+                content: {
+                    readonly "application/json": components["schemas"]["UnitIdentifierList"];
+                };
+            };
+            readonly 400: components["responses"]["Error400"];
+            readonly 401: components["responses"]["Error401"];
+            readonly 403: components["responses"]["Error403"];
             readonly 429: components["responses"]["Error429"];
             readonly 503: components["responses"]["Error503"];
         };
