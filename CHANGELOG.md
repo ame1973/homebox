@@ -4,6 +4,8 @@
 
 ### Changed
 
+- Read exact retained Media digest claims through scoped authorized pages, with an index that preserves duplicate metadata without claiming file verification.
+
 - Calculate a defined, bounded perceptual image hash from caller-supplied pixels without treating similarity as identity or interpreting legacy hashes.
 
 - Expose protected model registry claims and a strict stateless browser reader without fabricating a complete manifest or artifact verification.

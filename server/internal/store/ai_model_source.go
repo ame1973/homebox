@@ -67,7 +67,7 @@ func (a *Auth) ReadAIModelSource(ctx context.Context, token, key string) (AIMode
 	if !authString(key, 1, 256) {
 		return AIModelSource{}, ErrDomainInput
 	}
-	return readAIModelSources(ctx, a, token, func(tx *sql.Tx) (AIModelSource, error) {
+	return readDomainAfterActivity(ctx, a, token, func(tx *sql.Tx) (AIModelSource, error) {
 		return loadAIModelSource(ctx, tx, key)
 	})
 }
@@ -75,7 +75,7 @@ func (a *Auth) ReadAIModelSource(ctx context.Context, token, key string) (AIMode
 // ReadAIModelSources returns the complete bounded live registry, not a manifest
 // or coverage certificate. More than 500 rows or any invalid row withholds all.
 func (a *Auth) ReadAIModelSources(ctx context.Context, token string) ([]AIModelSource, error) {
-	return readAIModelSources(ctx, a, token, func(tx *sql.Tx) ([]AIModelSource, error) {
+	return readDomainAfterActivity(ctx, a, token, func(tx *sql.Tx) ([]AIModelSource, error) {
 		rows, err := tx.QueryContext(ctx, aiModelSourceSelect+" ORDER BY model_key LIMIT ?", maxAIModelSources+1)
 		if err != nil {
 			return nil, err
@@ -99,42 +99,4 @@ func (a *Auth) ReadAIModelSources(ctx context.Context, token string) ([]AIModelS
 		}
 		return values, nil
 	})
-}
-
-// Read after the session-activity write, then recheck the same session before
-// COMMIT so triggers cannot return source preceding their own write.
-func readAIModelSources[T any](ctx context.Context, a *Auth, token string, read func(*sql.Tx) (T, error)) (T, error) {
-	var zero T
-	if ctx == nil || a == nil || a.store == nil || a.store.db == nil {
-		return zero, ErrDomainInput
-	}
-	if err := ctx.Err(); err != nil {
-		return zero, err
-	}
-	tx, err := a.store.db.BeginTx(ctx, nil)
-	if err != nil {
-		return zero, err
-	}
-	defer tx.Rollback()
-	session, err := a.loadSession(ctx, tx, token, a.now().UTC())
-	if err != nil {
-		return zero, err
-	}
-	if err = requireCompleteSession(session); err != nil {
-		return zero, err
-	}
-	if err = finishDomainSession(ctx, a, tx, token, session); err != nil {
-		return zero, err
-	}
-	value, err := read(tx)
-	if err != nil {
-		return zero, err
-	}
-	if _, err = checkDomainSession(ctx, a, tx, token, session, a.now().UTC()); err != nil {
-		return zero, err
-	}
-	if err = tx.Commit(); err != nil {
-		return zero, err
-	}
-	return value, nil
 }

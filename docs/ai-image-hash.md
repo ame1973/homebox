@@ -61,3 +61,30 @@ and resizing may also change the result. No distance threshold has been
 calibrated, and no absence, duplicate, object identity or confidence claim follows
 from a distance. [Model-bound image embeddings](ai-embeddings.md) are a separate
 similarity method with different compatibility requirements.
+
+## Retained SHA-256 claim discovery
+
+The private `MediaLibrary.PageDigestClaims` reads one live page of actual Media
+metadata whose retained SHA-256 claim exactly equals a requested 64-character
+lowercase digest. It includes independently identified linked and unlinked
+records, validates each actual Media source and counter, and validates one
+lookahead row before returning any page. An empty source is an explicit empty
+page. The read uses the completed-session transaction after session activity and
+rechecks authorization before committing; invalid source, a bad lookahead or
+transaction failure withholds the whole page. It does not read current
+projections, change Media, open files or inspect ownership links.
+
+A 15-minute signed continuation binds the principal, dataset epoch, exact digest
+and page size; it is not encrypted, an authorization credential or a frozen
+snapshot. It can contain a retained Media ID, including one that happens to be
+the digest. Protect cursors and access logs accordingly. The 100-row limit plus
+lookahead bounds selected identities, not all source allocations, transaction
+latency or SQLite work. Migration 0033 supplies a non-unique binary digest/ID
+index, but does not verify a claim or any file.
+
+The Media digest and `verification` field are retained metadata claims, not
+proof of current image bytes. The read does not map Media to Item or Unit,
+compute image hashes, validate an embedding, or produce a user-facing search
+result. The future `/search/images` operation must independently verify any
+bytes and ownership relationships it relies on and explain incomplete
+coverage; this diagnostic does not implement that endpoint.

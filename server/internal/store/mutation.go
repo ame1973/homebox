@@ -390,6 +390,45 @@ func readDomain[T any](ctx context.Context, a *Auth, token string, read func(*sq
 	return result, nil
 }
 
+// readDomainAfterActivity reads only after the session-activity write and checks
+// the same completed session again before COMMIT. An activity trigger therefore
+// cannot make a returned live source predate its own write.
+func readDomainAfterActivity[T any](ctx context.Context, a *Auth, token string, read func(*sql.Tx) (T, error)) (T, error) {
+	var zero T
+	if ctx == nil || a == nil || a.store == nil || a.store.db == nil {
+		return zero, ErrDomainInput
+	}
+	if err := ctx.Err(); err != nil {
+		return zero, err
+	}
+	tx, err := a.store.db.BeginTx(ctx, nil)
+	if err != nil {
+		return zero, err
+	}
+	defer tx.Rollback()
+	session, err := a.loadSession(ctx, tx, token, a.now().UTC())
+	if err != nil {
+		return zero, err
+	}
+	if err = requireCompleteSession(session); err != nil {
+		return zero, err
+	}
+	if err = finishDomainSession(ctx, a, tx, token, session); err != nil {
+		return zero, err
+	}
+	value, err := read(tx)
+	if err != nil {
+		return zero, err
+	}
+	if _, err = checkDomainSession(ctx, a, tx, token, session, a.now().UTC()); err != nil {
+		return zero, err
+	}
+	if err = tx.Commit(); err != nil {
+		return zero, err
+	}
+	return value, nil
+}
+
 func (m *mutationTx) touch(kind, id string, deleted bool) (int64, error) {
 	if !validProjectionIdentity(kind, id) {
 		return 0, ErrDomainInput
