@@ -4,6 +4,8 @@
 
 ### Changed
 
+- Read exact retained Unit asset-code and shared serial matches with actual owner/location context and independently indicated match evidence.
+
 - Reject invalid empty Unit IDs and empty Stock identity pairs on their initial live pages rather than silently omitting those sources.
 
 - Reject invalid empty first identities in an Item's barcode, alias, attribute and assigned Tag pages without changing live continuation scopes.
