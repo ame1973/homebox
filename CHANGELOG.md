@@ -4,6 +4,8 @@
 
 ### Changed
 
+- Rank caller-supplied, model-compatible Media vectors by exact cosine with bounded result memory, deterministic ties and no inferred index coverage.
+
 - Allow protected Media metadata discovery by an exact retained SHA-256 claim, with separately scoped continuations and a strict stateless browser reader; this does not verify image files.
 
 - Read exact retained Media digest claims through scoped authorized pages, with an index that preserves duplicate metadata without claiming file verification.

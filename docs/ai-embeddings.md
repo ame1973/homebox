@@ -3,7 +3,8 @@
 An [image embedding](../CONTEXT.md) is evidence of visual similarity, not a
 unique identity or an identity probability. HomeBox includes a pure Go
 `internal/embedding` utility for validating explicitly bound normalized
-float32 vectors and computing cosine similarity between compatible models. This
+float32 vectors, computing compatible-model cosine similarity and selecting a
+bounded set of best-scoring Media candidates from caller-supplied vectors. This
 utility does not run a model, verify an artifact or image, schedule a job, store a
 vector, search the catalog, or expose an API or browser feature.
 
@@ -53,8 +54,37 @@ pretending that float32 rounding leaves them exactly one. The mathematical
 result is bounded to `[-1, 1]` to correct floating-point roundoff; no threshold,
 calibration or probability is implied. The utility rejects a different model
 interpretation and cannot establish that either supplied binding is truthful.
-Quantized vectors, model installation, bounded search caches and ranking,
-coverage reporting, worker result validation, and NAS performance testing remain
-unfinished. The separate [perceptual image hash utility](ai-image-hash.md) uses
-pixel brightness differences rather than a model and is not an embedding or
-identity proof.
+
+## Bounded candidate ranking
+
+`embedding.Rank` compares one validated query vector with a caller-supplied slice
+of validated Media vectors. The caller must independently establish every model
+and source binding, validate any actual image or model bytes it relies on, and
+keep the slice unchanged during the call. A query may also be an existing Media
+vector; its own Media ID is not silently removed from the candidates. Different
+images normally have different source digests. The helper never reinterprets
+legacy `image_embeddings` BLOBs whose encoding or source digest is unknown.
+
+Candidates must be in strictly increasing exact UTF-8 byte order by Media ID.
+Repeated or out-of-order IDs, non-Media candidates, incompatible models, invalid
+vectors, an invalid limit or cancellation reject the whole request without a
+partial result, including when a problem occurs after the requested number of
+matches has already been found. The caller can request 1–50 results. Higher cosine
+comes first; exact ties use increasing Media ID byte order. Returned source
+claims and scores are copies, without rounding, thresholding or interpreting a
+score as probability. Cancellation is checked before scanning, between candidates
+and before returning. Concurrent calls can share the same immutable vectors and
+slice.
+
+The returned list covers only the supplied candidate slice. It is not proof that
+the slice is a complete index, a match is the same object, an absent item is not
+owned, or a Media record is linked to a particular Item or location. Result
+memory is bounded by the requested limit; the caller still owns and must bound
+candidate storage, loading, source validation and total work. Time grows with
+both candidate count and model dimension; interruption within a single cosine
+comparison is bounded by the 4,096-component vector limit. Merging photos by
+Item, exact barcode/text/hash evidence tiers, real ownership and location reads,
+coverage reporting, quantized vectors, persistent indexing, model installation,
+worker result validation and target-NAS performance testing remain unfinished. The separate
+[perceptual image hash utility](ai-image-hash.md) uses pixel brightness differences
+rather than a model and is not an embedding or identity proof.
