@@ -3,6 +3,7 @@ package httpapi
 import (
 	"database/sql"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"net/http"
@@ -14,6 +15,7 @@ import (
 	"strconv"
 	"strings"
 	"testing"
+	"time"
 
 	"homebox/internal/password"
 	"homebox/internal/store"
@@ -29,19 +31,23 @@ type mediaHTTPFixture struct {
 	location              store.Location
 	legacyOwner           string
 	databasePath          string
+	diagnoseSession       func(string, time.Time) string
 }
 
 // Seed retained image and legacy link source offline because upload is not yet
 // implemented. Real owner services create their source, counters and events.
 func newMediaHTTPFixture(t *testing.T, specialLinkIDs ...string) mediaHTTPFixture {
+	t.Helper()
 	return newMediaHTTPFixtureWithMedia(t, nil, specialLinkIDs...)
 }
 
 func newMediaHTTPFixtureWithMedia(t *testing.T, specialMediaIDs []string, specialLinkIDs ...string) mediaHTTPFixture {
+	t.Helper()
 	return newMediaHTTPFixtureWithDigests(t, specialMediaIDs, nil, specialLinkIDs...)
 }
 
 func newMediaHTTPFixtureWithDigests(t *testing.T, specialMediaIDs []string, digests map[string]string, specialLinkIDs ...string) mediaHTTPFixture {
+	t.Helper()
 	return newMediaHTTPFixtureWithOverrides(t, specialMediaIDs, digests, nil, specialLinkIDs...)
 }
 
@@ -68,16 +74,28 @@ func newMediaHTTPFixtureWithOverrides(t *testing.T, specialMediaIDs []string, di
 		t.Fatal(err)
 	}
 	setupAccount(t, auth, true)
-	cookie, _ := testCredentials(t, auth, changedPassword)
+	diagnoseSession := func(token string, started time.Time) string {
+		return diagnoseFixtureSession(t, &db, path, token, started)
+	}
+	cookie, _ := testCredentials(t, auth, changedPassword, diagnoseSession)
 	catalog, err := store.NewCatalog(auth)
 	if err != nil {
 		t.Fatal(err)
 	}
+	reportCreateFailure := func(stage string, started time.Time, cause error) {
+		t.Helper()
+		if !errors.Is(cause, store.ErrAuthentication) {
+			t.Fatalf("%s: %v", stage, cause)
+		}
+		diagnostic := diagnoseSession(cookie.Value, started)
+		t.Fatalf("%s: %v; %s", stage, store.ErrAuthentication, diagnostic)
+	}
 	createItem := func(key, name string) store.Item {
 		t.Helper()
+		started := time.Now().UTC()
 		item, err := catalog.Create(t.Context(), cookie.Value, key, store.ItemCreate{Name: name})
 		if err != nil {
-			t.Fatal(err)
+			reportCreateFailure("create Media fixture Item", started, err)
 		}
 		return item
 	}
@@ -91,17 +109,19 @@ func newMediaHTTPFixtureWithOverrides(t *testing.T, specialMediaIDs []string, di
 	if err != nil {
 		t.Fatal(err)
 	}
+	started := time.Now().UTC()
 	fixture.unit, err = inventory.CreateUnit(t.Context(), cookie.Value, "media-http-unit", fixture.sibling.ID, fixture.sibling.Revision, store.UnitCreate{})
 	if err != nil {
-		t.Fatal(err)
+		reportCreateFailure("create Media fixture Unit", started, err)
 	}
 	locations, err := store.NewLocations(auth)
 	if err != nil {
 		t.Fatal(err)
 	}
+	started = time.Now().UTC()
 	fixture.location, err = locations.Create(t.Context(), cookie.Value, "media-http-location", 0, store.LocationCreate{Code: "MEDIA", Name: "Media location"})
 	if err != nil {
-		t.Fatal(err)
+		reportCreateFailure("create Media fixture Location", started, err)
 	}
 	if err = db.Close(); err != nil {
 		t.Fatal(err)
@@ -213,8 +233,9 @@ func newMediaHTTPFixtureWithOverrides(t *testing.T, specialMediaIDs []string, di
 	if err != nil {
 		t.Fatal(err)
 	}
-	fixture.cookie, fixture.csrf = testCredentials(t, fixture.auth, changedPassword)
+	fixture.cookie, fixture.csrf = testCredentials(t, fixture.auth, changedPassword, diagnoseSession)
 	fixture.handler = authHandler(t, fixture.auth)
+	fixture.diagnoseSession = diagnoseSession
 	return fixture
 }
 

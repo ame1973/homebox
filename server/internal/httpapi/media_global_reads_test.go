@@ -11,6 +11,7 @@ import (
 	"sort"
 	"strings"
 	"testing"
+	"time"
 
 	"homebox/internal/store"
 )
@@ -45,7 +46,12 @@ func TestGlobalMediaHTTPReadsCompleteActualSourcesAndScopedCursors(t *testing.T)
 		if cursor != "" {
 			path += "?cursor=" + url.QueryEscape(cursor)
 		}
-		page := globalMediaHTTPPage(t, mediaHTTPGet(f, path))
+		started := time.Now().UTC()
+		response := mediaHTTPGet(f, path)
+		if response.Code != http.StatusOK {
+			t.Fatalf("media page status %d; %s", response.Code, f.diagnoseSession(f.cookie.Value, started))
+		}
+		page := globalMediaHTTPPage(t, response)
 		if len(page.Data) == 0 || len(page.Data) > 50 || count == 0 && len(page.Data) != 50 {
 			t.Fatal("global page did not apply its documented default", len(page.Data))
 		}
@@ -105,7 +111,7 @@ func TestGlobalMediaHTTPReadsCompleteActualSourcesAndScopedCursors(t *testing.T)
 	if _, err := f.auth.Logout(t.Context(), f.cookie.Value, "global-media-fresh-login"); err != nil {
 		t.Fatal(err)
 	}
-	f.cookie, f.csrf = testCredentials(t, f.auth, changedPassword)
+	f.cookie, f.csrf = testCredentials(t, f.auth, changedPassword, f.diagnoseSession)
 	afterLogin := globalMediaHTTPPage(t, mediaHTTPGet(f, "/api/v1/media?limit=1&cursor="+url.QueryEscape(*first.NextCursor)))
 	if len(afterLogin.Data) != 1 || afterLogin.Data[0].ID != "." {
 		t.Fatal("same-principal fresh login could not continue the global page")

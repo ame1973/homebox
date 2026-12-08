@@ -80,14 +80,18 @@ func setupAccount(t *testing.T, auth *store.Auth, complete bool) {
 	}
 }
 
-func testCredentials(t *testing.T, auth *store.Auth, secret string) (*http.Cookie, string) {
+func testCredentials(t *testing.T, auth *store.Auth, secret string, diagnose ...func(string, time.Time) string) (*http.Cookie, string) {
 	t.Helper()
 	_, token, err := auth.Login(t.Context(), "管理員", secret)
 	if err != nil {
 		t.Fatal("fixture login:", err)
 	}
+	started := time.Now().UTC()
 	csrf, err := auth.CSRFToken(t.Context(), token)
 	if err != nil {
+		if errors.Is(err, store.ErrAuthentication) && len(diagnose) > 0 && diagnose[0] != nil {
+			t.Fatalf("fixture CSRF: %v; %s", store.ErrAuthentication, diagnose[0](token, started))
+		}
 		t.Fatal("fixture CSRF:", err)
 	}
 	return &http.Cookie{Name: sessionCookieName, Value: token}, csrf

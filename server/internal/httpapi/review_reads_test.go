@@ -72,29 +72,8 @@ func newReviewHTTPFixtureWithSeed(t *testing.T, corruptLookahead bool, ids []str
 	}
 	reportCreateFailure := func(stage string, started time.Time, cause error) {
 		t.Helper()
-		ended := time.Now().UTC()
-		if closeErr := db.Close(); closeErr != nil {
-			t.Fatalf("%s: %v; close fixture for diagnosis: %v", stage, cause, closeErr)
-		}
-		db = nil
-		inspection, openErr := sql.Open("sqlite", path)
-		if openErr != nil {
-			t.Fatalf("%s: %v; open fixture for diagnosis: %v", stage, cause, openErr)
-		}
-		defer inspection.Close()
-		var created, seen, expires string
-		if queryErr := inspection.QueryRowContext(t.Context(), `SELECT created_at,last_seen_at,expires_at FROM sessions
- WHERE revoked_at IS NULL ORDER BY created_at DESC LIMIT 1`).Scan(&created, &seen, &expires); queryErr != nil {
-			t.Fatalf("%s: %v; read fixture session for diagnosis: %v", stage, cause, queryErr)
-		}
-		creation, firstErr := time.Parse(time.RFC3339Nano, created)
-		activity, secondErr := time.Parse(time.RFC3339Nano, seen)
-		expiry, thirdErr := time.Parse(time.RFC3339Nano, expires)
-		if firstErr != nil || secondErr != nil || thirdErr != nil {
-			t.Fatalf("%s: %v; fixture session timestamps are invalid", stage, cause)
-		}
-		t.Fatalf("%s: %v; clock comparisons: end_before_start=%t start_before_creation=%t start_before_activity=%t end_before_activity=%t start_at_or_after_expiry=%t end_at_or_after_expiry=%t",
-			stage, cause, ended.Before(started), started.Before(creation), started.Before(activity), ended.Before(activity), !started.Before(expiry), !ended.Before(expiry))
+		diagnostic := diagnoseFixtureSession(t, &db, path, cookie.Value, started)
+		t.Fatalf("%s: %v; %s", stage, cause, diagnostic)
 	}
 	started := time.Now().UTC()
 	first, err := catalog.Create(t.Context(), cookie.Value, "review-http-first", store.ItemCreate{Name: "Review Item"})
@@ -207,32 +186,7 @@ func newReviewHTTPFixtureWithSeed(t *testing.T, corruptLookahead bool, ids []str
 	cookie, csrf := testCredentials(t, auth, changedPassword)
 	diagnoseRead := func(started time.Time, status int) string {
 		t.Helper()
-		ended := time.Now().UTC()
-		if closeErr := db.Close(); closeErr != nil {
-			return fmt.Sprintf("review page status %d; fixture close failed", status)
-		}
-		db = nil
-		inspection, openErr := sql.Open("sqlite", path)
-		if openErr != nil {
-			return fmt.Sprintf("review page status %d; fixture inspection failed", status)
-		}
-		defer inspection.Close()
-		var created, seen, expires string
-		var revoked, epochMatches bool
-		digest := sha256.Sum256([]byte(cookie.Value))
-		if queryErr := inspection.QueryRowContext(t.Context(), `SELECT created_at,last_seen_at,expires_at,revoked_at IS NOT NULL,
- dataset_epoch=(SELECT dataset_epoch FROM sync_state WHERE singleton=1) FROM sessions WHERE token_hash=?`, hex.EncodeToString(digest[:])).
-			Scan(&created, &seen, &expires, &revoked, &epochMatches); queryErr != nil {
-			return fmt.Sprintf("review page status %d; fixture session inspection failed", status)
-		}
-		creation, firstErr := time.Parse(time.RFC3339Nano, created)
-		activity, secondErr := time.Parse(time.RFC3339Nano, seen)
-		expiry, thirdErr := time.Parse(time.RFC3339Nano, expires)
-		if firstErr != nil || secondErr != nil || thirdErr != nil {
-			return fmt.Sprintf("review page status %d; fixture session timestamps are invalid", status)
-		}
-		return fmt.Sprintf("review page status %d; clock comparisons: end_before_start=%t start_before_creation=%t start_before_activity=%t end_before_activity=%t start_at_or_after_expiry=%t end_at_or_after_expiry=%t revoked=%t epoch_matches=%t",
-			status, ended.Before(started), started.Before(creation), started.Before(activity), ended.Before(activity), !started.Before(expiry), !ended.Before(expiry), revoked, epochMatches)
+		return fmt.Sprintf("review page status %d; %s", status, diagnoseFixtureSession(t, &db, path, cookie.Value, started))
 	}
 	return reviewHTTPFixture{auth: auth, handler: authHandler(t, auth), cookie: cookie, csrf: csrf, item: first.ID, other: second.ID, diagnoseRead: diagnoseRead}
 }

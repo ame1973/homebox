@@ -2,6 +2,7 @@ package httpapi
 
 import (
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"net/http"
@@ -10,6 +11,7 @@ import (
 	"sort"
 	"strings"
 	"testing"
+	"time"
 
 	"homebox/internal/store"
 )
@@ -30,7 +32,12 @@ func TestGlobalMediaDigestHTTPPagesExactClaimsAndKeepsCursorScopesSeparate(t *te
 		if cursor != "" {
 			values.Set("cursor", cursor)
 		}
-		page := globalMediaHTTPPage(t, mediaHTTPGet(f, "/api/v1/media?"+values.Encode()))
+		started := time.Now().UTC()
+		response := mediaHTTPGet(f, "/api/v1/media?"+values.Encode())
+		if response.Code != http.StatusOK {
+			t.Fatalf("media digest page status %d; %s", response.Code, f.diagnoseSession(f.cookie.Value, started))
+		}
+		page := globalMediaHTTPPage(t, response)
 		if len(page.Data) == 0 || len(page.Data) > 50 || count == 0 && len(page.Data) != 50 {
 			t.Fatal("invalid digest-claim page size", len(page.Data))
 		}
@@ -79,7 +86,7 @@ func TestGlobalMediaDigestHTTPPagesExactClaimsAndKeepsCursorScopesSeparate(t *te
 	if _, err := f.auth.Logout(t.Context(), f.cookie.Value, "digest-http-fresh-login"); err != nil {
 		t.Fatal(err)
 	}
-	f.cookie, f.csrf = testCredentials(t, f.auth, changedPassword)
+	f.cookie, f.csrf = testCredentials(t, f.auth, changedPassword, f.diagnoseSession)
 	again := globalMediaHTTPPage(t, mediaHTTPGet(f, "/api/v1/media?sha256="+digest+"&limit=1&cursor="+url.QueryEscape(*first.NextCursor)))
 	if len(again.Data) != 1 || again.Data[0].ID != "." {
 		t.Fatal("fresh same-principal session could not continue")
@@ -150,8 +157,12 @@ func TestGlobalMediaDigestHTTPReadsFreshSourceAndSessionAfterBody(t *testing.T) 
 	path := "/api/v1/media?sha256=" + strings.Repeat("a", 64)
 	r := domainRequest(http.MethodGet, path, "", f.cookie, f.csrf, "", "")
 	r.Body = io.NopCloser(&beforeRead{Reader: r.Body, before: func() {
+		started := time.Now().UTC()
 		_, err := library.Attach(t.Context(), f.cookie.Value, "digest-http-body-attach", "photo", 7,
 			store.MediaLinkCreate{ItemID: &f.empty.ID, OwnerRevision: f.empty.Revision})
+		if errors.Is(err, store.ErrAuthentication) {
+			t.Fatalf("actual source change rejected session; %s", f.diagnoseSession(f.cookie.Value, started))
+		}
 		if err != nil {
 			t.Fatal("actual source change during body read:", err)
 		}
