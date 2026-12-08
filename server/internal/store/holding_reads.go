@@ -44,7 +44,15 @@ func (inventory *Inventory) PageUnits(ctx context.Context, token, itemID, cursor
 		if _, err := loadItem(ctx, tx, itemID); err != nil {
 			return metadataPage[Unit]{}, err
 		}
-		rows, err := tx.QueryContext(ctx, unitSelect+" WHERE u.item_id=? AND u.id>? ORDER BY u.id LIMIT ?", itemID, after, size+1)
+		// An initial page has no lower bound; an empty source ID must reach validation.
+		query, args := unitSelect+" WHERE u.item_id=?", []any{itemID}
+		if after != "" {
+			query += " AND u.id>?"
+			args = append(args, after)
+		}
+		query += " ORDER BY u.id LIMIT ?"
+		args = append(args, size+1)
+		rows, err := tx.QueryContext(ctx, query, args...)
 		if err != nil {
 			return metadataPage[Unit]{}, err
 		}
@@ -110,7 +118,12 @@ func listFilteredStock(ctx context.Context, tx *sql.Tx, after string, limit int,
 		}
 		afterItem, afterLocation = parts[0], parts[1]
 	}
-	clauses, args := []string{"(b.item_id,b.location_id)>(?,?)"}, []any{filters.CategoryID, filters.LocationID, afterItem, afterLocation}
+	clauses, args := []string{"1=1"}, []any{filters.CategoryID, filters.LocationID}
+	// Only a continuation has a validated exclusive tuple position.
+	if after != "" {
+		clauses = append(clauses, "(b.item_id,b.location_id)>(?,?)")
+		args = append(args, afterItem, afterLocation)
+	}
 	if itemID != "" {
 		clauses = append(clauses, "b.item_id=?")
 		args = append(args, itemID)
