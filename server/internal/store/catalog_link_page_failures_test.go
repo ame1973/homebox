@@ -46,7 +46,7 @@ func TestCatalogOwnedPagesWithholdCommitKeySQLAndOwnerAuthorityFailures(t *testi
 	s, catalog, _, token := catalogFixture(t)
 	item := createCatalogItem(t, catalog, token, ItemCreate{Name: "Owner"})
 	before := domainState(t, s)
-	page, err := readCatalogLinksPage(t.Context(), catalog.auth, token, item.ID, "", 1, "barcodes", "SELECT no_such_column", scanBarcode, func(value Barcode) string { return value.ID })
+	page, err := readCatalogLinksPage(t.Context(), catalog.auth, token, item.ID, "", 1, "barcodes", "SELECT no_such_column", "id", scanBarcode, func(value Barcode) string { return value.ID })
 	if err == nil || page.Data != nil || page.NextCursor != nil {
 		t.Fatal("SQL query failure exposed a collection result")
 	}
