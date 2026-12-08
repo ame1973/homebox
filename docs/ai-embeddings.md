@@ -55,4 +55,6 @@ calibration or probability is implied. The utility rejects a different model
 interpretation and cannot establish that either supplied binding is truthful.
 Quantized vectors, model installation, bounded search caches and ranking,
 coverage reporting, worker result validation, and NAS performance testing remain
-unfinished.
+unfinished. The separate [perceptual image hash utility](ai-image-hash.md) uses
+pixel brightness differences rather than a model and is not an embedding or
+identity proof.

@@ -24,6 +24,10 @@ _Avoid_: Verified installation, active worker
 A numerical representation used to compare visual similarity under one model interpretation. Similarity is not proof that two possessions or images are identical.
 _Avoid_: Identity match, probability of identity
 
+**Perceptual image hash**:
+A compact visual-similarity hint derived under a specific pixel interpretation. Matching hashes do not establish identical images or possessions.
+_Avoid_: Content digest, duplicate proof
+
 **AI review candidate**:
 A suggested value retained for human review. Its recorded source is a claim, not proof of model provenance.
 _Avoid_: Curated value, approved Item field

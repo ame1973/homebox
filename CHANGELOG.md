@@ -4,6 +4,8 @@
 
 ### Changed
 
+- Calculate a defined, bounded perceptual image hash from caller-supplied pixels without treating similarity as identity or interpreting legacy hashes.
+
 - Expose protected model registry claims and a strict stateless browser reader without fabricating a complete manifest or artifact verification.
 
 - Read exact AI model registry sources and a bounded complete registry with completed-session revalidation, without inventing manifests or verifying artifact bytes.
