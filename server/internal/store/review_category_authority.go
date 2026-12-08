@@ -111,11 +111,20 @@ type reviewCategoryAuthority struct {
 // Read the real leaf-to-root path, preserving each source and any current row.
 // The caller separately enforces whether the selected leaf must be materialized.
 func readReviewCategoryAuthority(ctx context.Context, tx *sql.Tx, id *string) ([]reviewCategoryAuthority, error) {
+	return readReviewCategoryAuthorityLimit(ctx, tx, id, 0)
+}
+
+// A positive limit is an explicit proof-length boundary. Existing unbounded
+// source readers pass zero and preserve their retained legacy behavior.
+func readReviewCategoryAuthorityLimit(ctx context.Context, tx *sql.Tx, id *string, limit int) ([]reviewCategoryAuthority, error) {
 	var result []reviewCategoryAuthority
 	seen := make(map[string]bool)
 	for id != nil {
 		if !validDomainID(*id) || seen[*id] {
 			return nil, ErrDomainState
+		}
+		if limit > 0 && len(result) >= limit {
+			return nil, ErrRevisionConflict
 		}
 		seen[*id] = true
 		category, err := loadCategory(ctx, tx, *id)

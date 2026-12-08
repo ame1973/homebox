@@ -4,6 +4,8 @@
 
 ### Changed
 
+- Backfill a reviewed Category projection path atomically with reauthentication, aggregate revisions, frozen upserts and exact original-key reconciliation.
+
 - Build exact Unit identifier discovery pages from validated compact source rows without retaining complete Item, Unit or Location paths for every result.
 
 - Move exact Unit identifier and continuation inputs from GET query strings to a protected non-mutating POST JSON body to reduce URL-log exposure.

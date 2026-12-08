@@ -82,6 +82,8 @@ Category changes update category projections and affected item/search projection
 
 Migration 0008 materializes existing category, tag and item-tag metadata under their retained counters, adds parent/reverse-membership indexes, and seeds existing item/search counters. It does not copy unverified legacy search-cache text, emit fabricated mutation changes, rescale stock, or make a complete replica available. Dependent mutations still need authoritative source-derived item/search publication.
 
+The Store also has a private, reauthenticated [Category-path projection backfill](../contracts/sync.md#ordered-deltas-and-retention). It accepts an explicit leaf-to-root identity/name/revision proof; if any current Category projection on that reviewed path is missing, it advances and publishes each path aggregate once without changing names, parents, Item assignments or approved search. Existing current rows are republished in this case; an already covered path instead keeps its exact bytes as an audited no-op. The leaf acknowledgement is not a proof of the newly advanced ancestors, so reread them before any reviewed operation. This is not a public API, bulk repair, deletion-history proof or synchronization readiness.
+
 A taxonomy backfill is only one part of the required 22-entity frozen-sync implementation. It must not enable an incomplete replica or advertise a full search/worker feature before those services are implemented and tested.
 
 ## Verification
