@@ -40,29 +40,33 @@ class UnitIdentifierSearchContractTests(unittest.TestCase):
         ]:
             self.reject("UnitIdentifierMatch", {**MATCH, **patch})
 
-    def test_page_and_bodyless_query_are_explicitly_bounded(self):
+    def test_page_and_private_json_body_are_explicitly_bounded(self):
         validator("UnitIdentifierList").validate({"data": [], "next_cursor": None})
         validator("UnitIdentifierList").validate({"data": [MATCH] * 100, "next_cursor": "x" * 2048})
         self.reject("UnitIdentifierList", {"data": []}, {"data": [], "next_cursor": ""},
                     {"data": [], "next_cursor": "x" * 2049}, {"data": [MATCH] * 101, "next_cursor": None},
                     {"data": [], "next_cursor": None, "total": 0})
-        operation = API["paths"]["/search/unit-identifiers"]["get"]
-        self.assertEqual("get_search_unit_identifiers", operation["operationId"])
+        validator("UnitIdentifierSearchInput").validate({"value": "  \x00serial  ", "limit": 100, "cursor": "opaque"})
+        validator("UnitIdentifierSearchInput").validate({"value": "😀" * 10000})
+        for value in [{}, {"value": ""}, {"value": "😀" * 10001}, {"value": None}, {"value": "x", "limit": 0},
+                      {"value": "x", "limit": 101}, {"value": "x", "limit": 1.5}, {"value": "x", "cursor": ""},
+                      {"value": "x", "cursor": "x" * 2049}, {"value": "x", "extra": True}]:
+            self.reject("UnitIdentifierSearchInput", value)
+        self.assertNotIn("get", API["paths"]["/search/unit-identifiers"])
+        operation = API["paths"]["/search/unit-identifiers"]["post"]
+        self.assertEqual("post_search_unit_identifiers", operation["operationId"])
         self.assertEqual(API["security"], operation.get("security", API["security"]))
         self.assertEqual("#/components/schemas/UnitIdentifierList", operation["responses"]["200"]["content"]["application/json"]["schema"]["$ref"])
+        self.assertEqual("#/components/schemas/UnitIdentifierSearchInput", operation["requestBody"]["content"]["application/json"]["schema"]["$ref"])
+        self.assertTrue(operation["requestBody"]["required"])
         parameters = {entry["name"]: entry for entry in operation["parameters"]}
-        self.assertEqual({"value", "limit", "cursor"}, set(parameters))
-        self.assertTrue(parameters["value"]["required"])
-        self.assertEqual((1, 10000), (parameters["value"]["schema"]["minLength"], parameters["value"]["schema"]["maxLength"]))
-        self.assertEqual(50, parameters["limit"]["schema"]["default"])
-        self.assertEqual(100, parameters["limit"]["schema"]["maximum"])
-        self.assertEqual(2048, parameters["cursor"]["schema"]["maxLength"])
-        self.assertEqual(0, operation["x-max-body-bytes"])
-        self.assertEqual(16384, operation["x-max-query-bytes"])
+        self.assertEqual({"Origin", "X-CSRF-Token", "Idempotency-Key", "X-HomeBox-Client-Version"}, set(parameters))
+        self.assertTrue(all(entry["in"] == "header" and entry["required"] for entry in parameters.values()))
+        self.assertEqual(131072, operation["x-max-body-bytes"])
+        self.assertEqual(0, operation["x-max-query-bytes"])
         self.assertNotIn("ETag", operation["responses"]["200"]["headers"])
         self.assertEqual("no-store", operation["responses"]["200"]["headers"]["Cache-Control"]["schema"]["const"])
-        self.assertNotIn("requestBody", operation)
-        for code in ["400", "401", "403", "429", "503"]:
+        for code in ["400", "401", "403", "413", "415", "422", "426", "429", "503"]:
             self.assertIn(code, operation["responses"])
         self.assertIn("/search", API["paths"])
 

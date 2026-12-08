@@ -314,29 +314,30 @@ const uncancellableBarcodeRead = barcodeSearchAPI.fetchBarcodeMatches({ value: '
 void [exactBarcodeQuery, sharedBarcodeMatch, sharedBarcodePage, barcodeSearchRead, missingBarcodeValue, numericBarcodeValue,
   unknownBarcodeNamespace, unfinishedBarcodePage, inventedBarcodeUnit, scopedBarcodeRead, uncancellableBarcodeRead]
 
-// Unit-identifier discovery returns explicit source evidence, not raw values or write proofs.
-type UnitIdentifierQuery = operations['get_search_unit_identifiers']['parameters']['query']
-const identifierQuery = { value: '  Serial\0', limit: 1, cursor: 'opaque' } satisfies UnitIdentifierQuery
+// Unit-identifier discovery sends sensitive input only in a protected POST body.
+type UnitIdentifierInput = components['schemas']['UnitIdentifierSearchInput']
+const identifierInput = { value: '  Serial\0', limit: 1, cursor: 'opaque' } satisfies UnitIdentifierInput
 const identifierMatch = { unit_id: 'unit', item_id: 'item', item_name: 'Item', item_status: 'active', unit_status: 'stored',
   location_id: null, asset_code_match: false, serial_number_match: true } satisfies components['schemas']['UnitIdentifierMatch']
 const identifierPage = { data: [identifierMatch], next_cursor: null } satisfies components['schemas']['UnitIdentifierList']
 declare const identifierAPI: typeof import('../src/lib/api/unit-identifiers')
-const identifierRead: Promise<components['schemas']['UnitIdentifierList']> = identifierAPI.fetchUnitIdentifierPage(identifierQuery, new AbortController().signal)
+const identifierContext = { csrfToken: 'csrf', signal: new AbortController().signal }
+const identifierRead: Promise<components['schemas']['UnitIdentifierList']> = identifierAPI.fetchUnitIdentifierPage(identifierInput, identifierContext)
 // @ts-expect-error Exact identifier text is mandatory.
-const missingIdentifierValue: UnitIdentifierQuery = { limit: 1 }
+const missingIdentifierValue: UnitIdentifierInput = { limit: 1 }
 // @ts-expect-error Asset codes and serials are not numeric values.
-const numericIdentifierValue: UnitIdentifierQuery = { value: 123 }
+const numericIdentifierValue: UnitIdentifierInput = { value: 123 }
 // @ts-expect-error Both evidence fields are required; the runtime also rejects two false values.
 const incompleteIdentifierMatch: components['schemas']['UnitIdentifierMatch'] = { unit_id: 'unit', asset_code_match: true }
 // @ts-expect-error Discovery never returns raw serials or concurrency proofs.
 const rawIdentifierMatch: components['schemas']['UnitIdentifierMatch'] = { ...identifierMatch, serial_number: 'private' }
 // @ts-expect-error A live page explicitly continues or terminates.
 const incompleteIdentifierPage: components['schemas']['UnitIdentifierList'] = { data: [] }
-// @ts-expect-error Unit reads require caller-owned cancellation.
+// @ts-expect-error Unit reads require a CSRF token and caller-owned cancellation.
 const uncancellableIdentifierRead = identifierAPI.fetchUnitIdentifierPage({ value: '001' })
 // @ts-expect-error The search does not silently accept a different scope.
-const scopedIdentifierRead = identifierAPI.fetchUnitIdentifierPage({ value: '001', item_id: 'item' }, new AbortController().signal)
-void [identifierQuery, identifierMatch, identifierPage, identifierRead, missingIdentifierValue, numericIdentifierValue,
+const scopedIdentifierRead = identifierAPI.fetchUnitIdentifierPage({ value: '001', item_id: 'item' }, identifierContext)
+void [identifierInput, identifierMatch, identifierPage, identifierRead, missingIdentifierValue, numericIdentifierValue,
   incompleteIdentifierMatch, rawIdentifierMatch, incompleteIdentifierPage, uncancellableIdentifierRead, scopedIdentifierRead]
 
 type UnitCreateHeaders = operations['post_items_id_units']['parameters']['header']

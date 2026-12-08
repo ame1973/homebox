@@ -181,16 +181,29 @@ public HTTP admission and browser integration are separate unfinished work.
 
 ## Exact Unit identifier discovery
 
-The protected bodyless `GET /api/v1/search/unit-identifiers?value=...` route and
+The protected `POST /api/v1/search/unit-identifiers` route and
 `fetchUnitIdentifierPage` stateless browser reader expose one compact live page
-of exact asset-code or serial matches. Both require an explicit nonempty value;
-the HTTP query permits 1–10,000 valid Unicode code points subject to a separate
-16-KiB **encoded raw-query** limit. The default page size is 50, maximum 100;
-`next_cursor` is always present and null ends the current traversal. The query
-and cursor IDs can appear in access/proxy logs, so treat them as private data.
-The route is `Cache-Control: no-store`, sets no list ETag or session cookie,
-requires a completed session and rejects a body, unknown/duplicate parameters,
-malformed Unicode and differently scoped cursors.
+of exact asset-code or serial matches. Send the exact 1–10,000-code-point `value`,
+optional `limit` and optional `cursor` in an unencoded JSON object capped at
+128 KiB; the endpoint rejects all URL query parameters. Default page size is 50,
+maximum 100, and `next_cursor` is always present: null ends the live traversal.
+The former GET/query form is no longer accepted. The POST uses the shared exact
+Origin, completed-session, CSRF, client-version and idempotency-key admission;
+the key is admission only and this read creates no mutation or replay receipt.
+The browser reader generates an unrelated random key and makes one explicit,
+cancellable request. The response is `Cache-Control: no-store` with no list
+ETag or session cookie; malformed JSON/Unicode, unknown or duplicate fields and
+differently scoped cursors fail closed.
+
+**Logging:** The value and cursor can contain sensitive identifiers, and signed
+cursors are not encrypted. The application handler does not log the request
+body, but deployment operators must also disable request/response body and
+sensitive-header capture for this route in reverse proxies, access-log extensions,
+APM and other observability systems. A POST body is not inherently secret from
+software that inspects or records it; use the configured same-origin HTTPS/VPN
+boundary and protect operational logs. If the earlier GET form was used,
+existing access or proxy logs may already contain identifiers; review their
+retention and access controls without assuming this change removed those copies.
 
 Each result contains only `unit_id`, `item_id`, `item_name`, `item_status`,
 `unit_status`, nullable `location_id` and separate asset-code/serial evidence
@@ -201,7 +214,7 @@ Location is the retained source, not proof of physical presence; especially for
 a disposed Unit, it can be a last-known location. Read actual Unit, Item and
 Location resources separately before a reviewed operation. The browser adapter
 checks exact field shapes, flags, UTF-8 byte ordering, page/cursor consistency and
-the query budget, but cannot independently verify equality against omitted raw
+body bounds, but cannot independently verify equality against omitted raw
 identifier fields. It does not automatically page, retry, persist or replay.
 
 The backing `Catalog.SearchUnitIdentifiers` reads a completed-session live page of actual

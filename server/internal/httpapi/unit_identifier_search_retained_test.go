@@ -6,6 +6,7 @@ import (
 	"database/sql"
 	"fmt"
 	"net/http"
+	"net/http/httptest"
 	"net/url"
 	"strings"
 	"testing"
@@ -58,8 +59,22 @@ func TestUnitIdentifiersHTTPRetainedIDsCorruptionAndBoundedDiscovery(t *testing.
 		exec(`INSERT INTO item_units(id,item_id,location_id,asset_code,serial_number,notes,created_at,updated_at) VALUES(?,?,?,?,?,'PRIVATE-LARGE-UNIT','2026','2026')`, unitID, itemID, location, fmt.Sprintf("distinct-asset-%03d", index), value)
 		exec(`INSERT INTO projection_revisions VALUES('unit',?,1)`, unitID)
 	}
-	base := "/api/v1/search/unit-identifiers?value=" + url.QueryEscape(value)
-	response := respond(handler, domainRequest(http.MethodGet, base+"&limit=100", "", cookie, csrf, "", ""))
+	counts := func() [4]int {
+		t.Helper()
+		var result [4]int
+		err := conn.QueryRowContext(t.Context(), `SELECT (SELECT COUNT(*) FROM api_idempotency),
+ (SELECT COUNT(*) FROM mutation_events),(SELECT COUNT(*) FROM sync_changes),(SELECT COUNT(*) FROM security_audit)`).Scan(&result[0], &result[1], &result[2], &result[3])
+		if err != nil {
+			t.Fatal(err)
+		}
+		return result
+	}
+	before := counts()
+	read := func(limit int, cursor string) *httptest.ResponseRecorder {
+		t.Helper()
+		return respond(handler, domainRequest(http.MethodPost, unitIdentifierPath, unitIdentifierJSON(t, value, limit, cursor), cookie, csrf, unitIdentifierReadKey, ""))
+	}
+	response := read(100, "")
 	page := unitIdentifierHTTPPage(t, response)
 	if len(page.Data) != 100 || page.NextCursor == nil || response.Body.Len() >= 1<<20 || strings.Contains(response.Body.String(), "PRIVATE-LARGE") {
 		t.Fatal("bounded discovery page leaked source fields or lost a continuation", response.Code, response.Body.Len())
@@ -69,14 +84,16 @@ func TestUnitIdentifiersHTTPRetainedIDsCorruptionAndBoundedDiscovery(t *testing.
 			t.Fatal("retained controls or exact ordered source changed", index)
 		}
 	}
-	nextPath := base + "&limit=100&cursor=" + url.QueryEscape(*page.NextCursor)
-	next := unitIdentifierHTTPPage(t, respond(handler, domainRequest(http.MethodGet, nextPath, "", cookie, csrf, "", "")))
+	next := unitIdentifierHTTPPage(t, read(100, *page.NextCursor))
 	if len(next.Data) != 1 || next.Data[0].UnitID != ids[100] || next.NextCursor != nil {
 		t.Fatal("maximum-width control cursor did not preserve its continuation")
 	}
+	if after := counts(); after != before {
+		t.Fatal("read-only POST created a receipt, mutation or sync change", before, after)
+	}
 
 	exec(`DELETE FROM projection_revisions WHERE entity_type='unit' AND entity_id=?`, ids[100])
-	response = respond(handler, domainRequest(http.MethodGet, base+"&limit=100", "", cookie, csrf, "", ""))
+	response = read(100, "")
 	expectError(t, response, 503, "SERVICE_UNAVAILABLE")
 	if strings.Contains(response.Body.String(), `"data":`) || strings.Contains(response.Body.String(), "PRIVATE-LARGE") {
 		t.Fatal("invalid lookahead leaked a page prefix or source")
@@ -85,8 +102,8 @@ func TestUnitIdentifiersHTTPRetainedIDsCorruptionAndBoundedDiscovery(t *testing.
 	itemID := strings.Repeat("\x01", 124) + "0000"
 	exec(`INSERT INTO item_units(id,item_id,asset_code,serial_number,created_at,updated_at) VALUES('',?,'invalid-empty-id',?,'2026','2026')`, itemID, value)
 	exec(`INSERT INTO projection_revisions VALUES('unit','',1)`)
-	expectError(t, respond(handler, domainRequest(http.MethodGet, base, "", cookie, csrf, "", "")), 503, "SERVICE_UNAVAILABLE")
-	next = unitIdentifierHTTPPage(t, respond(handler, domainRequest(http.MethodGet, nextPath, "", cookie, csrf, "", "")))
+	expectError(t, read(0, ""), 503, "SERVICE_UNAVAILABLE")
+	next = unitIdentifierHTTPPage(t, read(100, *page.NextCursor))
 	if len(next.Data) != 1 || next.Data[0].UnitID != ids[100] || next.NextCursor != nil {
 		t.Fatal("live continuation rescanned an earlier invalid source")
 	}

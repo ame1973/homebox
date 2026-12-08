@@ -3,7 +3,6 @@ package httpapi
 import (
 	"errors"
 	"net/http"
-	"net/url"
 
 	"homebox/internal/store"
 )
@@ -32,26 +31,23 @@ func (a *authAPI) serveUnitIdentifierSearch(w http.ResponseWriter, r *http.Reque
 	if !a.requireAdmin(w, r, requestID) {
 		return true
 	}
-	if r.Method != http.MethodGet {
-		w.Header().Set("Allow", http.MethodGet)
+	if r.Method != http.MethodPost {
+		w.Header().Set("Allow", http.MethodPost)
 		writeError(w, http.StatusMethodNotAllowed, "METHOD_NOT_ALLOWED", "The method is not supported for this route.", requestID)
 		return true
 	}
-	if r.URL.RawPath != "" {
-		unitIdentifierSearchQueryError(w, requestID)
+	if r.URL.RawPath != "" || r.URL.RawQuery != "" || r.URL.ForceQuery {
+		writeError(w, http.StatusBadRequest, "INVALID_QUERY", "Use the exact lookup path without URL parameters.", requestID)
 		return true
 	}
-	if !requireNoBody(w, r, requestID) {
-		return true
-	}
-	value, cursor, limit, ok := unitIdentifierSearchQuery(w, r, requestID)
+	value, cursor, limit, ok := readUnitIdentifierSearchBody(w, r, requestID)
 	if !ok {
 		return true
 	}
 	token, _ := sessionToken(r)
 	matches, err := a.catalog.SearchUnitIdentifiers(r.Context(), token, value, cursor, limit)
 	if errors.Is(err, store.ErrDomainInput) {
-		unitIdentifierSearchQueryError(w, requestID)
+		unitIdentifierSearchValidation(w, requestID)
 	} else if err != nil {
 		writeCatalogError(w, err, requestID)
 	} else {
@@ -70,27 +66,39 @@ func (a *authAPI) serveUnitIdentifierSearch(w http.ResponseWriter, r *http.Reque
 	return true
 }
 
-func unitIdentifierSearchQueryError(w http.ResponseWriter, requestID string) {
-	writeError(w, http.StatusBadRequest, "INVALID_QUERY", "Use one exact Unit identifier and a bounded limit and cursor.", requestID)
+const unitIdentifierSearchBodyLimit = 128 << 10
+
+func unitIdentifierSearchValidation(w http.ResponseWriter, requestID string) {
+	writeError(w, http.StatusUnprocessableEntity, "VALIDATION_ERROR", "Use one exact Unit identifier and a bounded limit and cursor.", requestID)
 }
 
-func unitIdentifierSearchQuery(w http.ResponseWriter, r *http.Request, requestID string) (string, string, int, bool) {
+func readUnitIdentifierSearchBody(w http.ResponseWriter, r *http.Request, requestID string) (string, string, int, bool) {
 	invalid := func() (string, string, int, bool) {
-		unitIdentifierSearchQueryError(w, requestID)
+		unitIdentifierSearchValidation(w, requestID)
 		return "", "", 0, false
 	}
-	if len(r.URL.RawQuery) > 16<<10 {
+	values, ok := readJSONObject(w, r, requestID, unitIdentifierSearchBodyLimit, "value", "cursor", "limit")
+	if !ok {
+		return "", "", 0, false
+	}
+	value, ok := jsonString(values["value"], 1, 10000)
+	if !ok {
 		return invalid()
 	}
-	values, err := url.ParseQuery(r.URL.RawQuery)
-	if err != nil || len(values["value"]) != 1 || !boundedString(values.Get("value"), 1, 10000) {
-		return invalid()
+	cursor, limit := "", 50
+	if raw, present := values["cursor"]; present {
+		parsed, valid := jsonString(raw, 1, 2048)
+		if !valid || len(*parsed) > 2048 {
+			return invalid()
+		}
+		cursor = *parsed
 	}
-	value := values.Get("value")
-	delete(values, "value")
-	cursor, limit, ok := metadataQueryValues(values, 50)
-	if !ok || cursor != "" && !boundedString(cursor, 1, 2048) {
-		return invalid()
+	if raw, present := values["limit"]; present {
+		parsed, valid := exactSafeInteger(raw)
+		if !valid || parsed < 1 || parsed > 100 {
+			return invalid()
+		}
+		limit = int(parsed)
 	}
-	return value, cursor, limit, true
+	return *value, cursor, limit, true
 }

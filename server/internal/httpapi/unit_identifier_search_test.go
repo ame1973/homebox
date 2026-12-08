@@ -14,6 +14,9 @@ import (
 	"homebox/internal/store"
 )
 
+const unitIdentifierPath = "/api/v1/search/unit-identifiers"
+const unitIdentifierReadKey = "unit-identifier-read-key"
+
 type unitIdentifierHTTPRow struct {
 	UnitID            string  `json:"unit_id"`
 	ItemID            string  `json:"item_id"`
@@ -28,6 +31,22 @@ type unitIdentifierHTTPRow struct {
 type unitIdentifierHTTPResult struct {
 	Data       []unitIdentifierHTTPRow `json:"data"`
 	NextCursor *string                 `json:"next_cursor"`
+}
+
+func unitIdentifierJSON(t *testing.T, value string, limit int, cursor string) string {
+	t.Helper()
+	body := map[string]any{"value": value}
+	if limit != 0 {
+		body["limit"] = limit
+	}
+	if cursor != "" {
+		body["cursor"] = cursor
+	}
+	encoded, err := json.Marshal(body)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return string(encoded)
 }
 
 func unitIdentifierHTTPPage(t *testing.T, response *httptest.ResponseRecorder) unitIdentifierHTTPResult {
@@ -69,8 +88,11 @@ func exerciseUnitIdentifierHTTP(t *testing.T, call func(string, string, string, 
 	if archived.Status != "archived" || b.Status != "disposed" {
 		t.Fatal("fixture did not retain the archived/disposed sources")
 	}
-	base := "/api/v1/search/unit-identifiers?value=" + url.QueryEscape(value)
-	response := call(http.MethodGet, base, "", "", "")
+	read := func(value string, limit int, cursor string) *httptest.ResponseRecorder {
+		t.Helper()
+		return call(http.MethodPost, unitIdentifierPath, unitIdentifierJSON(t, value, limit, cursor), unitIdentifierReadKey, "")
+	}
+	response := read(value, 0, "")
 	page := unitIdentifierHTTPPage(t, response)
 	t.Logf("UNIT_IDENTIFIER_HTTP_FULL_CONTRACT %s", response.Body.String())
 	if len(page.Data) != 2 || page.NextCursor != nil || strings.Contains(response.Body.String(), value) || strings.Contains(response.Body.String(), "PRIVATE-") {
@@ -86,13 +108,13 @@ func exerciseUnitIdentifierHTTP(t *testing.T, call func(string, string, string, 
 			t.Fatal("archived/disposed context was changed", row)
 		}
 	}
-	emptyResponse := call(http.MethodGet, base+"x", "", "", "")
+	emptyResponse := read(value+"x", 0, "")
 	empty := unitIdentifierHTTPPage(t, emptyResponse)
 	t.Logf("UNIT_IDENTIFIER_HTTP_EMPTY_CONTRACT %s", emptyResponse.Body.String())
 	if len(empty.Data) != 0 || empty.NextCursor != nil {
 		t.Fatal("different serial unexpectedly matched")
 	}
-	firstPage := unitIdentifierHTTPPage(t, call(http.MethodGet, base+"&limit=1", "", "", ""))
+	firstPage := unitIdentifierHTTPPage(t, read(value, 1, ""))
 	if len(firstPage.Data) != 1 || firstPage.NextCursor == nil {
 		t.Fatal("shared serial did not produce a scoped continuation")
 	}
@@ -100,15 +122,15 @@ func exerciseUnitIdentifierHTTP(t *testing.T, call func(string, string, string, 
 		t.Fatal("logout failed")
 	}
 	freshLogin()
-	next := unitIdentifierHTTPPage(t, call(http.MethodGet, base+"&limit=1&cursor="+url.QueryEscape(*firstPage.NextCursor), "", "", ""))
+	next := unitIdentifierHTTPPage(t, read(value, 1, *firstPage.NextCursor))
 	if len(next.Data) != 1 || next.Data[0].UnitID == firstPage.Data[0].UnitID || next.NextCursor != nil {
 		t.Fatal("fresh same-principal session lost the continuation")
 	}
-	expectError(t, call(http.MethodGet, base+"x&limit=1&cursor="+url.QueryEscape(*firstPage.NextCursor), "", "", ""), 400, "INVALID_CURSOR")
-	expectError(t, call(http.MethodGet, base+"&limit=2&cursor="+url.QueryEscape(*firstPage.NextCursor), "", "", ""), 400, "INVALID_CURSOR")
-	expectError(t, call(http.MethodGet, "/api/v1/search/barcodes?value="+url.QueryEscape(value)+"&limit=1&cursor="+url.QueryEscape(*firstPage.NextCursor), "", "", ""), 400, "INVALID_CURSOR")
+	expectError(t, read(value+"x", 1, *firstPage.NextCursor), 400, "INVALID_CURSOR")
+	expectError(t, read(value, 2, *firstPage.NextCursor), 400, "INVALID_CURSOR")
+	expectError(t, call(http.MethodGet, "/api/v1/search/barcodes?value=unrelated&limit=1&cursor="+url.QueryEscape(*firstPage.NextCursor), "", "", ""), 400, "INVALID_CURSOR")
 	patched := ownedReply[store.Unit](t, call(http.MethodPatch, "/api/v1/units/"+a.ID, fmt.Sprintf(`{"serial_number":%q}`, a.AssetCode), "unit-search-dual", `"1"`), first.ID, 8)
-	dual := unitIdentifierHTTPPage(t, call(http.MethodGet, "/api/v1/search/unit-identifiers?value="+url.QueryEscape(patched.AssetCode), "", "", ""))
+	dual := unitIdentifierHTTPPage(t, read(patched.AssetCode, 0, ""))
 	if len(dual.Data) != 1 || dual.Data[0].UnitID != a.ID || !dual.Data[0].AssetCodeMatch || !dual.Data[0].SerialNumberMatch {
 		t.Fatal("dual exact match was duplicated or lost an evidence flag", dual)
 	}
@@ -129,23 +151,38 @@ func TestUnitIdentifiersHTTPThroughVerifiedTLS(t *testing.T) {
 
 func TestUnitIdentifiersHTTPAdmissionAndLateSessionRevocation(t *testing.T) {
 	auth, handler, cookie, csrf := domainHTTPFixture(t)
-	path := "/api/v1/search/unit-identifiers?value=001"
-	expectError(t, respond(handler, domainRequest(http.MethodGet, path, "", nil, "", "", "")), 401, "AUTHENTICATION_REQUIRED")
-	expectError(t, respond(handler, domainRequest(http.MethodGet, path, "unexpected", cookie, csrf, "", "")), 400, "INVALID_BODY")
-	encoded := domainRequest(http.MethodGet, path, "", cookie, csrf, "", "")
+	body := `{"value":"001"}`
+	expectError(t, respond(handler, domainRequest(http.MethodPost, unitIdentifierPath, body, nil, "", unitIdentifierReadKey, "")), 401, "AUTHENTICATION_REQUIRED")
+	badCSRF := domainRequest(http.MethodPost, unitIdentifierPath, body, cookie, "wrong", unitIdentifierReadKey, "")
+	expectError(t, respond(handler, badCSRF), 403, "CSRF_REJECTED")
+	badOrigin := domainRequest(http.MethodPost, unitIdentifierPath, body, cookie, csrf, unitIdentifierReadKey, "")
+	badOrigin.Header.Set("Origin", "https://attacker.invalid")
+	expectError(t, respond(handler, badOrigin), 403, "ORIGIN_REJECTED")
+	badVersion := domainRequest(http.MethodPost, unitIdentifierPath, body, cookie, csrf, unitIdentifierReadKey, "")
+	badVersion.Header.Set("X-HomeBox-Client-Version", "unsupported")
+	expectError(t, respond(handler, badVersion), 426, "CLIENT_UPGRADE_REQUIRED")
+	noKey := domainRequest(http.MethodPost, unitIdentifierPath, body, cookie, csrf, "", "")
+	expectError(t, respond(handler, noKey), 400, "INVALID_IDEMPOTENCY_KEY")
+	encoded := domainRequest(http.MethodPost, unitIdentifierPath, body, cookie, csrf, unitIdentifierReadKey, "")
 	encoded.Header.Set("Content-Encoding", "gzip")
-	expectError(t, respond(handler, encoded), 400, "INVALID_BODY")
-	for _, method := range []string{http.MethodPost, http.MethodHead, http.MethodDelete} {
-		response := respond(handler, domainRequest(method, path, "", cookie, csrf, "unit-identifier-method-key", ""))
+	expectError(t, respond(handler, encoded), 415, "UNSUPPORTED_MEDIA_TYPE")
+	for _, method := range []string{http.MethodGet, http.MethodHead, http.MethodDelete} {
+		response := respond(handler, domainRequest(method, unitIdentifierPath, "", cookie, csrf, unitIdentifierReadKey, ""))
 		expectError(t, response, 405, "METHOD_NOT_ALLOWED")
-		if response.Header().Get("Allow") != http.MethodGet {
+		if response.Header().Get("Allow") != http.MethodPost {
 			t.Fatal("wrong method did not advertise the single allowed read")
 		}
 	}
-	rawPath := domainRequest(http.MethodGet, path, "", cookie, csrf, "", "")
+	rawPath := domainRequest(http.MethodPost, unitIdentifierPath, body, cookie, csrf, unitIdentifierReadKey, "")
 	rawPath.URL.RawPath = "/api/v1/search/%75nit-identifiers"
 	expectError(t, respond(handler, rawPath), 400, "INVALID_QUERY")
-	r := domainRequest(http.MethodGet, path, "", cookie, csrf, "", "")
+	query := domainRequest(http.MethodPost, unitIdentifierPath+"?value=private", body, cookie, csrf, unitIdentifierReadKey, "")
+	response := respond(handler, query)
+	expectError(t, response, 400, "INVALID_QUERY")
+	if strings.Contains(response.Body.String(), "private") || strings.Contains(response.Body.String(), body) {
+		t.Fatal("query or body appeared in an error response")
+	}
+	r := domainRequest(http.MethodPost, unitIdentifierPath, body, cookie, csrf, unitIdentifierReadKey, "")
 	r.Body = io.NopCloser(&beforeRead{Reader: r.Body, before: func() {
 		if _, err := auth.Logout(t.Context(), cookie.Value, "unit-identifier-body-revoke"); err != nil {
 			t.Fatal(err)
@@ -173,7 +210,7 @@ func TestUnitIdentifiersHTTPRechecksSourceAfterBodyReading(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	r := domainRequest(http.MethodGet, "/api/v1/search/unit-identifiers?value="+original, "", cookie, csrf, "", "")
+	r := domainRequest(http.MethodPost, unitIdentifierPath, unitIdentifierJSON(t, original, 0, ""), cookie, csrf, unitIdentifierReadKey, "")
 	r.Body = io.NopCloser(&beforeRead{Reader: r.Body, before: func() {
 		if _, err := inventory.PatchUnit(t.Context(), cookie.Value, "unit-search-body-patch", unit.ID, unit.Revision,
 			store.UnitPatch{SerialNumber: store.NullableString{Set: true, Value: &replacement}}); err != nil {
@@ -184,7 +221,7 @@ func TestUnitIdentifiersHTTPRechecksSourceAfterBodyReading(t *testing.T) {
 	if len(page.Data) != 0 || page.NextCursor != nil {
 		t.Fatal("identifier search returned a source changed while the body was read")
 	}
-	page = unitIdentifierHTTPPage(t, respond(handler, domainRequest(http.MethodGet, "/api/v1/search/unit-identifiers?value="+replacement, "", cookie, csrf, "", "")))
+	page = unitIdentifierHTTPPage(t, respond(handler, domainRequest(http.MethodPost, unitIdentifierPath, unitIdentifierJSON(t, replacement, 0, ""), cookie, csrf, unitIdentifierReadKey, "")))
 	if len(page.Data) != 1 || page.Data[0].UnitID != unit.ID || !page.Data[0].SerialNumberMatch {
 		t.Fatal("identifier search did not use the actual post-body source")
 	}
@@ -194,46 +231,60 @@ func TestUnitIdentifiersHTTPRequiresCompletedSession(t *testing.T) {
 	auth := newTestAuth(t)
 	setupAccount(t, auth, false)
 	cookie, csrf := testCredentials(t, auth, initialPassword)
-	response := respond(authHandler(t, auth), domainRequest(http.MethodGet, "/api/v1/search/unit-identifiers?value=001", "", cookie, csrf, "", ""))
+	response := respond(authHandler(t, auth), domainRequest(http.MethodPost, unitIdentifierPath, `{"value":"001"}`, cookie, csrf, unitIdentifierReadKey, ""))
 	expectError(t, response, 403, "PASSWORD_CHANGE_REQUIRED")
 }
 
-func FuzzUnitIdentifierSearchQuery(f *testing.F) {
-	for _, query := range []string{"value=001", "value=%00e%CC%81", "value=%FF", "value=x&limit=1", "value=x&value=y"} {
-		f.Add(query)
+func FuzzUnitIdentifierSearchBody(f *testing.F) {
+	for _, body := range []string{`{"value":"001"}`, `{"value":"\u0000é"}`, `{"value":"x","limit":1}`, `{"value":"x","value":"y"}`, `{"value":"\ud800"}`} {
+		f.Add(body)
 	}
-	f.Fuzz(func(t *testing.T, query string) {
-		r := apiRequest(http.MethodGet, "/api/v1/search/unit-identifiers", "")
-		r.URL.RawQuery = query
-		value, cursor, limit, ok := unitIdentifierSearchQuery(httptest.NewRecorder(), r, "fuzz")
-		if ok && (len(query) > 16<<10 || !boundedString(value, 1, 10000) || limit < 1 || limit > 100 || cursor != "" && !boundedString(cursor, 1, 2048)) {
-			t.Fatal("accepted an invalid identifier query")
+	f.Fuzz(func(t *testing.T, body string) {
+		r := apiRequest(http.MethodPost, unitIdentifierPath, body)
+		r.Header.Set("Content-Type", "application/json")
+		value, cursor, limit, ok := readUnitIdentifierSearchBody(httptest.NewRecorder(), r, "fuzz")
+		if ok && (len(body) > unitIdentifierSearchBodyLimit || !boundedString(value, 1, 10000) || limit < 1 || limit > 100 || cursor != "" && (!boundedString(cursor, 1, 2048) || len(cursor) > 2048)) {
+			t.Fatal("accepted an invalid identifier body")
 		}
 	})
 }
 
-func TestUnitIdentifierSearchQueryBoundsAndExactValues(t *testing.T) {
+func TestUnitIdentifierSearchBodyBoundsAndExactValues(t *testing.T) {
 	value := "  \x00é +%_001  "
-	valid := url.Values{"value": {value}, "limit": {"100"}, "cursor": {"opaque"}}.Encode()
-	atRawLimit := "value=" + strings.Repeat("a", 10000)
-	atRawLimit += strings.Repeat("&", (16<<10)-len(atRawLimit))
-	for _, query := range []string{valid, "value=" + strings.Repeat("a", 10000), atRawLimit} {
-		response := httptest.NewRecorder()
-		got, _, _, ok := unitIdentifierSearchQuery(response, apiRequest(http.MethodGet, "/api/v1/search/unit-identifiers?"+query, ""), "test")
+	valid := unitIdentifierJSON(t, value, 100, strings.Repeat("😀", 512))
+	atLimit := `{"value":"x"}` + strings.Repeat(" ", unitIdentifierSearchBodyLimit-len(`{"value":"x"}`))
+	for _, body := range []string{valid, unitIdentifierJSON(t, strings.Repeat("😀", 10000), 0, ""), atLimit, `{"value":"x","limit":1e2}`} {
+		r := apiRequest(http.MethodPost, unitIdentifierPath, body)
+		r.Header.Set("Content-Type", "application/json")
+		got, _, _, ok := readUnitIdentifierSearchBody(httptest.NewRecorder(), r, "test")
 		if !ok || got == "" {
-			t.Fatal("valid exact query rejected", query, response.Code)
+			t.Fatal("valid exact body rejected")
 		}
-		if query == valid && got != value {
-			t.Fatal("query value was normalized")
+		if body == valid && got != value {
+			t.Fatal("body value was normalized")
 		}
 	}
-	for _, query := range []string{"", "value=", "value=one&value=two", "value=%FF", "value=%", "value=one&unknown=x", "value=one&limit=0", "value=one&limit=101", "value=one&cursor=", "value=one&cursor=%FF", "value=" + strings.Repeat("a", 10001), "value=x&cursor=" + strings.Repeat("a", 2049), "value=x&" + strings.Repeat("a", 16384)} {
+	for _, tc := range []struct {
+		body   string
+		status int
+		code   string
+	}{
+		{`{}`, 422, "VALIDATION_ERROR"}, {`{"value":""}`, 422, "VALIDATION_ERROR"},
+		{`{"value":null}`, 422, "VALIDATION_ERROR"}, {`{"value":"x","value":"y"}`, 400, "INVALID_JSON"},
+		{`{"value":"\ud800"}`, 400, "INVALID_JSON"}, {"{\"value\":\"" + string([]byte{0xff}) + "\"}", 400, "INVALID_JSON"},
+		{`{"value":"x","extra":1}`, 422, "VALIDATION_ERROR"}, {`{"value":"x","limit":0}`, 422, "VALIDATION_ERROR"},
+		{`{"value":"x","limit":101}`, 422, "VALIDATION_ERROR"}, {`{"value":"x","limit":1.5}`, 422, "VALIDATION_ERROR"},
+		{`{"value":"x","cursor":""}`, 422, "VALIDATION_ERROR"}, {unitIdentifierJSON(t, strings.Repeat("a", 10001), 0, ""), 422, "VALIDATION_ERROR"},
+		{unitIdentifierJSON(t, "x", 0, strings.Repeat("😀", 512)+"x"), 422, "VALIDATION_ERROR"}, {atLimit + " ", 413, "BODY_TOO_LARGE"},
+	} {
+		r := apiRequest(http.MethodPost, unitIdentifierPath, tc.body)
+		r.Header.Set("Content-Type", "application/json")
 		response := httptest.NewRecorder()
 		response.Header().Set("X-Request-ID", "test")
-		_, _, _, ok := unitIdentifierSearchQuery(response, apiRequest(http.MethodGet, "/api/v1/search/unit-identifiers?"+query, ""), "test")
+		_, _, _, ok := readUnitIdentifierSearchBody(response, r, "test")
 		if ok {
-			t.Fatal("invalid exact identifier query accepted", query)
+			t.Fatal("invalid exact identifier body accepted")
 		}
-		expectError(t, response, 400, "INVALID_QUERY")
+		expectError(t, response, tc.status, tc.code)
 	}
 }

@@ -4,6 +4,8 @@
 
 ### Changed
 
+- Move exact Unit identifier and continuation inputs from GET query strings to a protected non-mutating POST JSON body to reduce URL-log exposure.
+
 - Expose protected exact Unit identifier discovery with bounded response fields, scoped continuations and a stateless browser reader.
 
 - Read exact retained Unit asset-code and shared serial matches with actual owner/location context and independently indicated match evidence.

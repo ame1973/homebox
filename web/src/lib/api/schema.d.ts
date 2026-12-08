@@ -1772,13 +1772,13 @@ export interface paths {
             readonly path?: never;
             readonly cookie?: never;
         };
+        readonly get?: never;
+        readonly put?: never;
         /**
          * Exact Unit asset-code or serial discovery
-         * @description Read one live Unit-ID-ordered page of exact retained asset-code or non-null serial matches after completed-session activity. Preserve input case, Unicode, whitespace and leading zeros; shared serials can match multiple Units, and a Unit matching both fields appears once with both evidence flags. Return only bounded discovery fields, not raw identifier values, complete source, location paths or mutation proofs. Location and status reflect retained source, not physical-presence evidence; a disposed Unit's location is its last retained location. Validate actual Unit, Item, location ancestry and lookahead; corrupt source or late session failure withholds the page. Signed 15-minute continuations bind principal, dataset epoch, exact value and page size, but are not encrypted, frozen snapshots or authorization. Raw query values and cursor IDs can appear in access logs. Result size is bounded, but source reads, location depth, SQLite allocations and target-NAS latency are not bounded by the page size. This is not the merged/ranked search endpoint.
+         * @description Read one live Unit-ID-ordered page of exact retained asset-code or non-null serial matches after completed-session activity. Send the identifier and signed continuation only in the bounded JSON body, never in a URL; do not log request bodies, headers or response bodies at the application, proxy or observability layer. Require the normal completed-session, exact Origin, CSRF, client-version and idempotency-header admission. The key is only checked by the shared POST gate; this read does not create an idempotency receipt or mutation. Preserve input case, Unicode, whitespace and leading zeros; shared serials can match multiple Units, and a Unit matching both fields appears once with both evidence flags. Return only bounded discovery fields, not raw identifier values, complete source, location paths or mutation proofs. Location and status reflect retained source, not physical-presence evidence; a disposed Unit's location is its last retained location. Validate actual Unit, Item, location ancestry and lookahead; corrupt source or late session failure withholds the page. Signed 15-minute continuations bind principal, dataset epoch, exact value and page size, but are not encrypted, frozen snapshots or authorization. Result size is bounded, but source reads, location depth, SQLite allocations and target-NAS latency are not bounded by page size. This is not the merged/ranked search endpoint.
          */
-        readonly get: operations["get_search_unit_identifiers"];
-        readonly put?: never;
-        readonly post?: never;
+        readonly post: operations["post_search_unit_identifiers"];
         readonly delete?: never;
         readonly options?: never;
         readonly head?: never;
@@ -4318,6 +4318,15 @@ export interface components {
             /** @enum {unknown} */
             readonly unit_status: "stored" | "in_use" | "lent" | "lost" | "retired" | "disposed";
         } & unknown;
+        /** @description Sensitive, non-mutating lookup input. A 128-KiB body limit applies independently of field lengths. */
+        readonly UnitIdentifierSearchInput: {
+            /** @description At most 2048 UTF-8 bytes; signed but not encrypted, so do not log it. */
+            readonly cursor?: string;
+            /** @default 50 */
+            readonly limit?: number;
+            /** @description Exact retained identifier; never place it in a URL or request log. */
+            readonly value: string;
+        };
         /** @description One complete live stable-ID page belonging to the requested Item, including retained lifecycle states. Required null terminates pagination; no collection ETag or frozen-snapshot claim. */
         readonly UnitList: {
             readonly data: readonly components["schemas"]["Unit"][];
@@ -9413,20 +9422,24 @@ export interface operations {
             readonly 503: components["responses"]["Error503"];
         };
     };
-    readonly get_search_unit_identifiers: {
+    readonly post_search_unit_identifiers: {
         readonly parameters: {
-            readonly query: {
-                /** @description At most 2048 decoded UTF-8 bytes, independently of the raw query budget. */
-                readonly cursor?: string;
-                readonly limit?: number;
-                /** @description Exact retained identifier; URL encoding must also fit the independent raw query byte budget. */
-                readonly value: string;
+            readonly query?: never;
+            readonly header: {
+                /** @description Shared POST admission only; use an unrelated random value. No receipt or mutation is created. */
+                readonly "Idempotency-Key": string;
+                readonly Origin: string;
+                readonly "X-CSRF-Token": string;
+                readonly "X-HomeBox-Client-Version": string;
             };
-            readonly header?: never;
             readonly path?: never;
             readonly cookie?: never;
         };
-        readonly requestBody?: never;
+        readonly requestBody: {
+            readonly content: {
+                readonly "application/json": components["schemas"]["UnitIdentifierSearchInput"];
+            };
+        };
         readonly responses: {
             /** @description One compact live page; null next_cursor ends the current traversal. */
             readonly 200: {
@@ -9442,6 +9455,10 @@ export interface operations {
             readonly 400: components["responses"]["Error400"];
             readonly 401: components["responses"]["Error401"];
             readonly 403: components["responses"]["Error403"];
+            readonly 413: components["responses"]["Error413"];
+            readonly 415: components["responses"]["Error415"];
+            readonly 422: components["responses"]["Error422"];
+            readonly 426: components["responses"]["Error426"];
             readonly 429: components["responses"]["Error429"];
             readonly 503: components["responses"]["Error503"];
         };

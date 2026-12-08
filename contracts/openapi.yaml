@@ -7746,39 +7746,50 @@ paths:
       x-max-query-bytes: 16384
       description: Return one live stable-barcode-ID page of exact stored normalized values, including archived Items and every independently identified shared match. Omit symbology to search all supported namespaces; supplying it restricts the exact namespace without cross-format conversion. Current new writes validate checksum and preserve exact input, while retained reads do not apply today's checksum or alphabet policy to historical values. Never trim, fold, normalize Unicode, convert digits to numbers or treat a product match as a unique physical Unit. Validate actual Barcode and Item source/counters including lookahead; a missing or corrupt authority withholds the page. Signed 15-minute continuations bind principal, dataset epoch, exact value, optional symbology and page size; they are not frozen snapshots or authorization and do not contain the filter as a field. No body, list ETag, implicit pagination or read-side repair.
   /search/unit-identifiers:
-    get:
-      operationId: get_search_unit_identifiers
+    post:
+      operationId: post_search_unit_identifiers
       summary: Exact Unit asset-code or serial discovery
       tags:
       - search
-      description: Read one live Unit-ID-ordered page of exact retained asset-code or non-null serial matches after completed-session activity. Preserve input case, Unicode, whitespace and leading zeros; shared serials can match multiple Units, and a Unit matching both fields appears once with both evidence flags. Return only bounded discovery fields, not raw identifier values, complete source, location paths or mutation proofs. Location and status reflect retained source, not physical-presence evidence; a disposed Unit's location is its last retained location. Validate actual Unit, Item, location ancestry and lookahead; corrupt source or late session failure withholds the page. Signed 15-minute continuations bind principal, dataset epoch, exact value and page size, but are not encrypted, frozen snapshots or authorization. Raw query values and cursor IDs can appear in access logs. Result size is bounded, but source reads, location depth, SQLite allocations and target-NAS latency are not bounded by the page size. This is not the merged/ranked search endpoint.
+      description: Read one live Unit-ID-ordered page of exact retained asset-code or non-null serial matches after completed-session activity. Send the identifier and signed continuation only in the bounded JSON body, never in a URL; do not log request bodies, headers or response bodies at the application, proxy or observability layer. Require the normal completed-session, exact Origin, CSRF, client-version and idempotency-header admission. The key is only checked by the shared POST gate; this read does not create an idempotency receipt or mutation. Preserve input case, Unicode, whitespace and leading zeros; shared serials can match multiple Units, and a Unit matching both fields appears once with both evidence flags. Return only bounded discovery fields, not raw identifier values, complete source, location paths or mutation proofs. Location and status reflect retained source, not physical-presence evidence; a disposed Unit's location is its last retained location. Validate actual Unit, Item, location ancestry and lookahead; corrupt source or late session failure withholds the page. Signed 15-minute continuations bind principal, dataset epoch, exact value and page size, but are not encrypted, frozen snapshots or authorization. Result size is bounded, but source reads, location depth, SQLite allocations and target-NAS latency are not bounded by page size. This is not the merged/ranked search endpoint.
       parameters:
-      - name: value
-        in: query
+      - name: Origin
+        in: header
         required: true
         schema:
           type: string
           minLength: 1
-          maxLength: 10000
-        description: Exact retained identifier; URL encoding must also fit the independent raw query byte budget.
-      - name: limit
-        in: query
-        required: false
+          maxLength: 2048
+      - name: X-CSRF-Token
+        in: header
+        required: true
         schema:
-          type: integer
-          minimum: 1
-          maximum: 100
-          default: 50
-      - name: cursor
-        in: query
-        required: false
+          type: string
+          minLength: 16
+          maxLength: 256
+      - name: Idempotency-Key
+        in: header
+        required: true
+        description: Shared POST admission only; use an unrelated random value. No receipt or mutation is created.
+        schema:
+          type: string
+          minLength: 8
+          maxLength: 128
+      - name: X-HomeBox-Client-Version
+        in: header
+        required: true
         schema:
           type: string
           minLength: 1
-          maxLength: 2048
-        description: At most 2048 decoded UTF-8 bytes, independently of the raw query budget.
-      x-max-body-bytes: 0
-      x-max-query-bytes: 16384
+          maxLength: 32
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/UnitIdentifierSearchInput'
+      x-max-body-bytes: 131072
+      x-max-query-bytes: 0
       responses:
         '200':
           description: One compact live page; null next_cursor ends the current traversal.
@@ -7797,6 +7808,14 @@ paths:
           $ref: '#/components/responses/Error401'
         '403':
           $ref: '#/components/responses/Error403'
+        '413':
+          $ref: '#/components/responses/Error413'
+        '415':
+          $ref: '#/components/responses/Error415'
+        '422':
+          $ref: '#/components/responses/Error422'
+        '426':
+          $ref: '#/components/responses/Error426'
         '429':
           $ref: '#/components/responses/Error429'
         '503':
@@ -13830,6 +13849,28 @@ components:
           minLength: 1
           maxLength: 2048
       description: One bounded live page; required null terminates the current traversal, which is not a frozen snapshot.
+    UnitIdentifierSearchInput:
+      type: object
+      additionalProperties: false
+      required:
+      - value
+      properties:
+        value:
+          type: string
+          minLength: 1
+          maxLength: 10000
+          description: Exact retained identifier; never place it in a URL or request log.
+        limit:
+          type: integer
+          minimum: 1
+          maximum: 100
+          default: 50
+        cursor:
+          type: string
+          minLength: 1
+          maxLength: 2048
+          description: At most 2048 UTF-8 bytes; signed but not encrypted, so do not log it.
+      description: Sensitive, non-mutating lookup input. A 128-KiB body limit applies independently of field lengths.
     UnitIdentifierMatch:
       type: object
       additionalProperties: false
