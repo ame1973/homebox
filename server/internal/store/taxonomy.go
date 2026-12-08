@@ -90,7 +90,16 @@ func (taxonomy *Taxonomy) ListCategories(ctx context.Context, token, afterID str
 }
 
 func listCategories(ctx context.Context, tx *sql.Tx, afterID string, limit int) (CategoryPage, error) {
-	rows, err := tx.QueryContext(ctx, categorySelect+" WHERE c.id>? ORDER BY c.id LIMIT ?", afterID, limit+1)
+	statement := categorySelect
+	var args []any
+	// The initial page must validate even an invalid empty source ID.
+	if afterID != "" {
+		statement += " WHERE c.id>?"
+		args = append(args, afterID)
+	}
+	statement += " ORDER BY c.id LIMIT ?"
+	args = append(args, limit+1)
+	rows, err := tx.QueryContext(ctx, statement, args...)
 	if err != nil {
 		return CategoryPage{}, err
 	}
@@ -123,7 +132,16 @@ func (taxonomy *Taxonomy) ListTags(ctx context.Context, token, afterID string, l
 }
 
 func listTags(ctx context.Context, tx *sql.Tx, afterID string, limit int) (TagPage, error) {
-	rows, err := tx.QueryContext(ctx, tagSelect+" WHERE t.id>? ORDER BY t.id LIMIT ?", afterID, limit+1)
+	statement := tagSelect
+	var args []any
+	// The initial page must validate even an invalid empty source ID.
+	if afterID != "" {
+		statement += " WHERE t.id>?"
+		args = append(args, afterID)
+	}
+	statement += " ORDER BY t.id LIMIT ?"
+	args = append(args, limit+1)
+	rows, err := tx.QueryContext(ctx, statement, args...)
 	if err != nil {
 		return TagPage{}, err
 	}

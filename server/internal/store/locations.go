@@ -105,7 +105,16 @@ func (l *Locations) List(ctx context.Context, token, afterID string, limit int) 
 }
 
 func listLocations(ctx context.Context, tx *sql.Tx, afterID string, limit int) (LocationPage, error) {
-	rows, err := tx.QueryContext(ctx, locationSelect+" WHERE l.deleted_at IS NULL AND l.id>? ORDER BY l.id LIMIT ?", afterID, limit+1)
+	statement := locationSelect + " WHERE l.deleted_at IS NULL"
+	var args []any
+	// The initial page must validate even an invalid empty source ID.
+	if afterID != "" {
+		statement += " AND l.id>?"
+		args = append(args, afterID)
+	}
+	statement += " ORDER BY l.id LIMIT ?"
+	args = append(args, limit+1)
+	rows, err := tx.QueryContext(ctx, statement, args...)
 	if err != nil {
 		return LocationPage{}, err
 	}

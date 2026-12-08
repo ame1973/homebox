@@ -4,6 +4,8 @@
 
 ### Changed
 
+- Reject invalid empty first Location, Category and Tag identities in their initial live metadata pages instead of silently omitting them.
+
 - Reject an invalid empty first Item or matching Barcode identity instead of silently skipping it in initial catalog and exact-barcode pages.
 
 - Read live Unit-scoped approved text matches and their actual location paths in a private completed-session transaction, without treating the FTS cache as authority.

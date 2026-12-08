@@ -196,7 +196,7 @@ Timeout or cancellation after sending does not prove rollback. No client should 
 
 The location-list service returns stable-ID pages of at most 100 records and an opaque HMAC-signed continuation. Each cursor binds the administrator, dataset epoch, page size, final ID, and a 15-minute expiry in a dedicated signing namespace. Changing a token, page size, principal, or dataset invalidates it. A fresh active session for the same principal may continue the read; the cursor is not a credential and cannot reactivate a revoked session. It contains no raw cookie/password, and private signing key material never leaves SQLite/server memory.
 
-These are live metadata pages, not a frozen offline snapshot. Mutations between pages are reflected in later reads; callers must refresh ordinary tree reads when needed rather than treating them as a certified replica. `GET /locations/tree` exposes this signed protocol; follow the cursor with the same page size.
+These are live metadata pages, not a frozen offline snapshot. The initial page validates the first nondeleted source even if its retained identity is invalid and empty; corruption returns an error without a partial page or repair. A logically deleted Location is outside this list, and a continuation does not revalidate rows before its last-seen identity. Mutations between pages are reflected in later reads; callers must refresh ordinary tree reads when needed rather than treating them as a certified replica. `GET /locations/tree` exposes this signed protocol; follow the cursor with the same page size.
 
 ## Projections and verification
 
