@@ -101,7 +101,7 @@ func (a *Auth) backfillSyncItem(ctx context.Context, token, grant, key string, r
 		}
 		revision := item.Revision
 		if !present {
-			revision, err = m.touch("item", item.ID, false)
+			revision, err = m.touchBackfill("item", item.ID, current, present)
 			if err != nil {
 				return ActionAck{}, err
 			}

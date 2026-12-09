@@ -273,7 +273,7 @@ func (a *Auth) backfillSyncSearch(ctx context.Context, token, grant, key string,
 			return nil
 		})
 		if !present {
-			revision, err = m.touch("search_doc", identity, false)
+			revision, err = m.touchBackfill("search_doc", identity, current, present)
 			if err != nil {
 				return ActionAck{}, err
 			}

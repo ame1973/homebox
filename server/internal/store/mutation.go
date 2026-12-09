@@ -31,6 +31,14 @@ type projectionKey struct{ kind, id string }
 type pendingProjection struct {
 	revision int64
 	deleted  bool
+	prior    *backfillProjectionPrior
+}
+
+// An explicitly reviewed backfill must not overwrite a current projection that
+// changed after the source read. Ordinary domain mutations have no such guard.
+type backfillProjectionPrior struct {
+	current syncBackfillCurrent
+	present bool
 }
 
 // mutationTx is private to authoritative domain services. One identity receives
@@ -453,6 +461,41 @@ func (m *mutationTx) touch(kind, id string, deleted bool) (int64, error) {
 	return revision, nil
 }
 
+func (m *mutationTx) touchBackfill(kind, id string, current syncBackfillCurrent, present bool) (int64, error) {
+	revision, err := m.touch(kind, id, false)
+	if err != nil {
+		return 0, err
+	}
+	key := projectionKey{kind, id}
+	pending := m.pending[key]
+	if pending.prior != nil {
+		return 0, ErrDomainState
+	}
+	pending.prior = &backfillProjectionPrior{current: current, present: present}
+	m.pending[key] = pending
+	return revision, nil
+}
+
+func (m *mutationTx) writeCurrentProjection(key projectionKey, pending pendingProjection, payload string) error {
+	instant := stamp(m.now)
+	if pending.prior == nil {
+		return requireDomainRow(m.tx.ExecContext(m.ctx, `INSERT INTO current_projections(entity_type,entity_id,entity_revision,payload_json,updated_at)
+ VALUES(?,?,?,?,?) ON CONFLICT(entity_type,entity_id) DO UPDATE SET entity_revision=excluded.entity_revision,
+ payload_json=excluded.payload_json,updated_at=excluded.updated_at`, key.kind, key.id, pending.revision, payload, instant))
+	}
+	if !pending.prior.present {
+		// A conflicting row, including one inserted by a BEFORE INSERT trigger,
+		// must not be overwritten or treated as a successful publication.
+		return requireDomainRow(m.tx.ExecContext(m.ctx, `INSERT INTO current_projections(entity_type,entity_id,entity_revision,payload_json,updated_at)
+ VALUES(?,?,?,?,?) ON CONFLICT(entity_type,entity_id) DO NOTHING`, key.kind, key.id, pending.revision, payload, instant))
+	}
+	previous := pending.prior.current
+	return requireDomainRow(m.tx.ExecContext(m.ctx, `UPDATE current_projections SET entity_revision=?,payload_json=?,updated_at=?
+ WHERE entity_type=? AND entity_id=? AND entity_revision=? AND projection_version=1
+ AND CAST(payload_json AS BLOB)=CAST(? AS BLOB) AND CAST(updated_at AS BLOB)=CAST(? AS BLOB)`,
+		pending.revision, payload, instant, key.kind, key.id, previous.revision, previous.payload, previous.updated))
+}
+
 func (m *mutationTx) flush() error {
 	keys := make([]projectionKey, 0, len(m.pending))
 	for key := range m.pending {
@@ -480,11 +523,9 @@ func (m *mutationTx) flush() error {
 			if err != nil {
 				return err
 			}
-			payload = string(encoded)
-			err = requireDomainRow(m.tx.ExecContext(m.ctx, `INSERT INTO current_projections(entity_type,entity_id,entity_revision,payload_json,updated_at)
- VALUES(?,?,?,?,?) ON CONFLICT(entity_type,entity_id) DO UPDATE SET entity_revision=excluded.entity_revision,
- payload_json=excluded.payload_json,updated_at=excluded.updated_at`, key.kind, key.id, pending.revision, payload, stamp(m.now)))
-			if err != nil {
+			text := string(encoded)
+			payload = text
+			if err = m.writeCurrentProjection(key, pending, text); err != nil {
 				return err
 			}
 		}

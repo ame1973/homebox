@@ -68,7 +68,7 @@ func (a *Auth) backfillSyncCategory(ctx context.Context, token, grant, key strin
 		}
 		if missing {
 			for _, entry := range before {
-				if _, err = m.touch("category", entry.category.ID, false); err != nil {
+				if _, err = m.touchBackfill("category", entry.category.ID, entry.current, entry.present); err != nil {
 					return ActionAck{}, err
 				}
 			}
