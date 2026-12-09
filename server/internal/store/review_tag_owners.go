@@ -16,8 +16,20 @@ type reviewTagOwner struct {
 // Snapshot every other actual owner of the selected Tag, not only the Item being
 // reviewed. No missing derived projection is repaired by this read.
 func readReviewTagOtherOwners(ctx context.Context, tx *sql.Tx, dataset syncDataset, itemID, tagID string) ([]reviewTagOwner, error) {
-	ids, err := queryIDs(ctx, tx, `SELECT CASE WHEN length(CAST(item_id AS BLOB))<=512 THEN item_id END
- FROM item_tags WHERE tag_id=? AND item_id<>? ORDER BY item_id`, tagID, itemID)
+	return readReviewTagOwners(ctx, tx, dataset, tagID, &itemID)
+}
+
+// A nil exclusion includes every source membership, including invalid empty IDs.
+// ponytail: materialize all owners; page the snapshot if measured scale requires it.
+func readReviewTagOwners(ctx context.Context, tx *sql.Tx, dataset syncDataset, tagID string, excludeItemID *string) ([]reviewTagOwner, error) {
+	query := `SELECT CASE WHEN length(CAST(item_id AS BLOB))<=512 THEN item_id END
+ FROM item_tags WHERE tag_id=?`
+	args := []any{tagID}
+	if excludeItemID != nil {
+		query += " AND item_id<>?"
+		args = append(args, *excludeItemID)
+	}
+	ids, err := queryIDs(ctx, tx, query+" ORDER BY item_id", args...)
 	if err != nil {
 		return nil, err
 	}

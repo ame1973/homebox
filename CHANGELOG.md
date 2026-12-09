@@ -6,6 +6,8 @@
 
 - Guard reviewed projection backfills against unexpected current rows at publication, preserving original bytes or rolling back.
 
+- Backfill one explicitly reviewed Tag projection with reauthentication, actual owner and membership checks, and exact original-key reconciliation.
+
 - Backfill a reviewed Category projection path atomically with reauthentication, aggregate revisions, frozen upserts and exact original-key reconciliation.
 
 - Build exact Unit identifier discovery pages from validated compact source rows without retaining complete Item, Unit or Location paths for every result.
