@@ -21,9 +21,15 @@ import (
 
 func domainHTTPFixture(t *testing.T, databasePath ...*string) (*store.Auth, http.Handler, *http.Cookie, string) {
 	t.Helper()
-	auth := newTestAuth(t, databasePath...)
-	setupAccount(t, auth, true)
-	cookie, csrf := testCredentials(t, auth, changedPassword)
+	auth, db, path := newTestAuthFixture(t, databasePath...)
+	setupAccount(t, auth, true, func(token string, started time.Time) string {
+		return diagnoseFixtureBootstrap(t, db, path, token, started)
+	}, func(token string, started time.Time) string {
+		return diagnoseFixtureSession(t, &db, path, token, started)
+	})
+	cookie, csrf := testCredentials(t, auth, changedPassword, func(token string, started time.Time) string {
+		return diagnoseFixtureSession(t, &db, path, token, started)
+	})
 	return auth, authHandler(t, auth), cookie, csrf
 }
 

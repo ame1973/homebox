@@ -17,6 +17,41 @@ import (
 	"homebox/internal/store"
 )
 
+// diagnoseFixtureBootstrap closes the disposable Store before a read-only
+// inspection and returns boolean relationships, never the token or database path.
+func diagnoseFixtureBootstrap(t *testing.T, db *store.Store, path, token string, started time.Time) string {
+	t.Helper()
+	ended := time.Now().UTC()
+	if db == nil {
+		return "fixture inspection unavailable"
+	}
+	if err := db.Close(); err != nil {
+		return "fixture close failed"
+	}
+	u := url.URL{Scheme: "file", Path: path, RawQuery: "mode=ro"}
+	inspection, err := sql.Open("sqlite", u.String())
+	if err != nil {
+		return "fixture inspection failed"
+	}
+	defer inspection.Close()
+	var created, expires string
+	var epochMatches, unconfigured bool
+	digest := sha256.Sum256([]byte(token))
+	if err = inspection.QueryRowContext(t.Context(), `SELECT created_at,expires_at,
+ dataset_epoch=(SELECT dataset_epoch FROM sync_state WHERE singleton=1),
+ (SELECT COUNT(*) FROM admin_accounts)=0 FROM auth_bootstrap WHERE token_hash=?`, hex.EncodeToString(digest[:])).
+		Scan(&created, &expires, &epochMatches, &unconfigured); err != nil {
+		return "fixture bootstrap inspection failed"
+	}
+	creation, firstErr := time.Parse(time.RFC3339Nano, created)
+	expiry, secondErr := time.Parse(time.RFC3339Nano, expires)
+	if firstErr != nil || secondErr != nil {
+		return "fixture bootstrap timestamps are invalid"
+	}
+	return fmt.Sprintf("clock comparisons: end_before_start=%t start_before_creation=%t end_before_creation=%t start_at_or_after_expiry=%t end_at_or_after_expiry=%t creation_before_expiry=%t epoch_matches=%t unconfigured=%t",
+		ended.Before(started), started.Before(creation), ended.Before(creation), !started.Before(expiry), !ended.Before(expiry), creation.Before(expiry), epochMatches, unconfigured)
+}
+
 // diagnoseFixtureSession closes the disposable Store before opening its own
 // database read-only. It returns relationships only, never paths or credentials.
 func diagnoseFixtureSession(t *testing.T, db **store.Store, path, token string, started time.Time) string {

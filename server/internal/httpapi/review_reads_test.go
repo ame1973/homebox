@@ -64,8 +64,14 @@ func newReviewHTTPFixtureWithSeed(t *testing.T, corruptLookahead bool, ids []str
 	if err != nil {
 		t.Fatal(err)
 	}
-	setupAccount(t, auth, true)
-	cookie, _ := testCredentials(t, auth, changedPassword)
+	setupAccount(t, auth, true, func(token string, started time.Time) string {
+		return diagnoseFixtureBootstrap(t, db, path, token, started)
+	}, func(token string, started time.Time) string {
+		return diagnoseFixtureSession(t, &db, path, token, started)
+	})
+	cookie, _ := testCredentials(t, auth, changedPassword, func(token string, started time.Time) string {
+		return diagnoseFixtureSession(t, &db, path, token, started)
+	})
 	catalog, err := store.NewCatalog(auth)
 	if err != nil {
 		t.Fatal(err)

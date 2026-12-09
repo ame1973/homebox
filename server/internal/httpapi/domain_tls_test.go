@@ -19,8 +19,12 @@ import (
 // cookie jar. Credentials never enter diagnostic captures or request URLs.
 func domainTLSFixture(t *testing.T, captureSession ...func(*store.Auth, string)) (func(method, path, body, key, revision string) *httptest.ResponseRecorder, func()) {
 	t.Helper()
-	auth := newTestAuth(t)
-	setupAccount(t, auth, true)
+	auth, db, path := newTestAuthFixture(t)
+	setupAccount(t, auth, true, func(token string, started time.Time) string {
+		return diagnoseFixtureBootstrap(t, db, path, token, started)
+	}, func(token string, started time.Time) string {
+		return diagnoseFixtureSession(t, &db, path, token, started)
+	})
 	server := httptest.NewUnstartedServer(nil)
 	origin := "https://" + server.Listener.Addr().String()
 	handler, err := New(Config{Auth: auth, PublicOrigin: origin, Assets: fstest.MapFS{"index.html": {Data: []byte("<main>App</main>")}}})

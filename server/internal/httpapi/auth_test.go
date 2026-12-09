@@ -25,6 +25,12 @@ const changedPassword = "different HTTP fixture password"
 
 func newTestAuth(t *testing.T, databasePath ...*string) *store.Auth {
 	t.Helper()
+	auth, _, _ := newTestAuthFixture(t, databasePath...)
+	return auth
+}
+
+func newTestAuthFixture(t *testing.T, databasePath ...*string) (*store.Auth, *store.Store, string) {
+	t.Helper()
 	directory := t.TempDir()
 	if err := os.Chmod(directory, 0o700); err != nil {
 		t.Fatal(err)
@@ -46,7 +52,7 @@ func newTestAuth(t *testing.T, databasePath ...*string) *store.Auth {
 	if err != nil {
 		t.Fatal(err)
 	}
-	return auth
+	return auth, db, path
 }
 
 func authHandler(t *testing.T, auth *store.Auth) http.Handler {
@@ -60,13 +66,17 @@ func authHandler(t *testing.T, auth *store.Auth) http.Handler {
 	return handler
 }
 
-func setupAccount(t *testing.T, auth *store.Auth, complete bool) {
+func setupAccount(t *testing.T, auth *store.Auth, complete bool, diagnose ...func(string, time.Time) string) {
 	t.Helper()
 	bootstrap, _, err := auth.IssueBootstrap(t.Context())
 	if err != nil {
 		t.Fatal("issue bootstrap:", err)
 	}
+	started := time.Now().UTC()
 	if _, err = auth.Setup(t.Context(), bootstrap, "管理員", initialPassword); err != nil {
+		if errors.Is(err, store.ErrAuthentication) && len(diagnose) > 0 && diagnose[0] != nil {
+			t.Fatalf("provision account: %v; %s", store.ErrAuthentication, diagnose[0](bootstrap, started))
+		}
 		t.Fatal("provision account:", err)
 	}
 	if complete {
@@ -74,7 +84,11 @@ func setupAccount(t *testing.T, auth *store.Auth, complete bool) {
 		if err != nil {
 			t.Fatal("initial fixture login:", err)
 		}
+		started = time.Now().UTC()
 		if _, err = auth.ChangePassword(t.Context(), token, "fixture-password-key", initialPassword, changedPassword); err != nil {
+			if errors.Is(err, store.ErrAuthentication) && len(diagnose) > 1 && diagnose[1] != nil {
+				t.Fatalf("fixture password change: %v; %s", store.ErrAuthentication, diagnose[1](token, started))
+			}
 			t.Fatal("fixture password change:", err)
 		}
 	}
