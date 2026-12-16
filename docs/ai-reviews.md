@@ -12,14 +12,34 @@ duplicate, malformed or over-16-KiB query strings are rejected. The session is
 checked again after body reading inside the Store transaction. Protected
 `PATCH /api/v1/ai/reviews/{id}` delegates explicit decisions to `Reviews.Decide`
 for retained `keyword`, `specification`, `title`, `brand`, `model`, `category` and
-`tag` candidates. The browser review screen, optional worker, candidate producer,
-rebuild scheduling, model inventory and complete legacy backfill remain
+`tag` candidates. The browser decision workflow, optional worker, candidate
+producer, rebuild scheduling, model inventory and complete legacy backfill remain
 unfinished. The [AI job status diagnostic](ai-jobs.md) has an independent
 protected HTTP read and browser adapter, not a worker or candidate producer. The
 stateless browser `fetchReviewPage` adapter makes one caller-cancellable network
 request, validates complete source, state-dependent
 effective values, page scope and continuation, and does not persist or
 automatically replay private data.
+
+## Browser candidate browsing
+
+After signing in, open **Settings → AI suggestion records** or `/ai/reviews`.
+The read-only screen displays retained candidates and their state-dependent
+values, with an optional exact state filter and explicit live-page continuation.
+It does not accept, correct or reject candidates; the decision workflow remains
+unfinished. An effective review value may differ from the current curated Item
+field. Model identifiers, confidence and review timestamps are retained claims,
+not proof of a model run or a human decision.
+
+Candidate text is private and may include sensitive OCR. The screen renders it
+as inert, exact text and hides previous results during reauthorization, read
+failures and offline operation. A delivered session-clear signal cancels and
+clears the query; before back-forward-cache suspension the screen is redacted,
+and restoration requires another session check and explicit continuation.
+Cross-window session notifications are best effort. The continuation stays in
+volatile page state and is discarded on suspension, session clearance and an
+offline transition. It is sent in the endpoint query, so proxy and access logs
+must be protected. Each page is a live read, not a frozen or complete queue.
 
 ## Source and privacy
 
@@ -308,7 +328,7 @@ review, catalog, holding, purchase, Asset, Media and sync-status reads rather
 than install a frozen acknowledgement. For Category or Tag acceptance or
 correction it also invalidates the corresponding taxonomy reads after a possible
 dispatch. These model and command
-helpers are not a review screen, image viewer, batch workflow or legacy backfill.
+helpers are not a decision screen, image viewer, batch workflow or legacy backfill.
 
 ## Live pagination
 

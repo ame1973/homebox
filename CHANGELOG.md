@@ -4,6 +4,8 @@
 
 ### Changed
 
+- Add private read-only AI candidate browsing with state filters, live paging and session-aware redaction.
+
 - Add a read-only AI job status screen with live paging, status filtering and session-aware redaction.
 
 - Guard reviewed projection backfills against unexpected current rows at publication, preserving original bytes or rolling back.

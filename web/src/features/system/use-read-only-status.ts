@@ -4,13 +4,13 @@ import { useQuery, useQueryClient } from '@tanstack/react-query'
 import { fetchAdmin } from '@/lib/api/auth'
 import { ApiError } from '@/lib/api/client'
 import { subscribeSessionCleared } from '@/lib/session-lifecycle'
-import { settingsReturnPath } from '@/lib/settings-navigation'
+import { applicationReturnPath } from '@/lib/settings-navigation'
 import { useOnline } from '@/lib/use-online'
 import { clearSessionQueries } from '@/features/auth/use-auth-action'
 
 export function useReadOnlyStatus<T>(returnTo: string, statusKey: readonly string[], read: (signal: AbortSignal) => Promise<T>) {
   const route = useLocation(), navigate = useNavigate(), client = useQueryClient(), online = useOnline()
-  const valid = settingsReturnPath(route.pathname + route.search) === returnTo && !route.hash
+  const valid = applicationReturnPath(route.pathname + route.search) === returnTo && !route.hash
   const [blocked, setBlocked] = useState(false), [transitioning, setTransitioning] = useState(false)
   const generation = useRef(0), mounted = useRef(false), redirecting = useRef(false)
   const auth = useQuery({ queryKey: ['auth', 'me'], enabled: online && valid && !blocked && !transitioning, staleTime: 0, refetchOnMount: 'always', queryFn: async ({ signal }) => {

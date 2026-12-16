@@ -31,8 +31,10 @@ it.each([null, undefined, {}, 7, '', '/login', '/settings-extra', '/settings/sys
   expect(applicationReturnPath(path)).toBeUndefined()
 })
 
-it('preserves only the parameter-free implemented scan return', () => {
+it('preserves only parameter-free scan and review returns', () => {
   expect(applicationReturnPath('/scan')).toBe('/scan')
+  expect(applicationReturnPath('/ai/reviews')).toBe('/ai/reviews')
+  for (const path of ['/ai/reviews?', '/ai/reviews?state=private', '/ai/reviews#private', '/ai/reviews/']) expect(applicationReturnPath(path)).toBeUndefined()
   for (const path of ['/scan?value=secret', '/scan?', '/scan#secret', '/scan/', '//evil.example/scan', '/scan\\elsewhere']) expect(applicationReturnPath(path)).toBeUndefined()
 })
 
