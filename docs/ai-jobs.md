@@ -8,11 +8,33 @@ The Go Store's `Auth.PageAIJobStatus` powers protected, bodyless
 `GET /api/v1/ai/jobs` over retained `ai_jobs` rows. The read and its stateless
 browser adapter do **not** start a worker, enqueue or lease work, retry or cancel
 a job, or inspect an AI result. The queue controls, worker credentials, worker
-lifecycle, job-status screen and error-detail workflow remain unfinished.
+lifecycle and error-detail workflow remain unfinished.
 
 The independent [image embedding utility](ai-embeddings.md) validates bounded
 normalized vectors and model/source claims but does not produce jobs or verify
 provenance.
+
+## Browser status screen
+
+After signing in, open **Settings → AI job status** (`/settings/ai-jobs`).
+The screen reads a bounded live page after checking the completed session. It
+can select an exact status, follow the returned continuation, or explicitly
+return to the first page. A filter change starts a new traversal. The cursor is
+kept only in page memory, is not displayed or added to the browser route, and
+is discarded on session clearance, page suspension or an offline transition.
+The endpoint still receives its opaque cursor in the request query, so protect
+server and proxy access logs as described below. Reconnection reads from the
+first page; it does not change or start any work.
+
+The page preserves the exact retained identifiers and timestamps, flags only
+whether a message exists, and labels model and content-digest values as claims.
+It hides prior results while checking authorization, after a failed read, and
+while offline. A delivered session-clear signal cancels and clears the read;
+before back-forward-cache suspension the page is redacted and restoration
+requires a fresh session check and explicit continuation. Cross-window session
+notifications are best effort, not a guarantee that every other tab cleared.
+The status page is not a worker control, a complete queue snapshot, a result
+provenance check, or permission to mutate jobs.
 
 ## What a page means
 

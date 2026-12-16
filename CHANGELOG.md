@@ -4,6 +4,8 @@
 
 ### Changed
 
+- Add a read-only AI job status screen with live paging, status filtering and session-aware redaction.
+
 - Guard reviewed projection backfills against unexpected current rows at publication, preserving original bytes or rolling back.
 
 - Backfill one explicitly reviewed Tag projection with reauthentication, actual owner and membership checks, and exact original-key reconciliation.

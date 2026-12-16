@@ -13,6 +13,7 @@ import { RestoreGate } from '@/features/auth/restore-gate'
 import { ConnectivityIndicator } from '@/features/system/connectivity-indicator'
 import { ShellIndicator } from '@/features/system/shell-indicator'
 
+const AIJobsPage = lazy(() => import('@/features/ai/jobs-page'))
 const ConnectionPage = lazy(() => import('@/features/system/connection-page'))
 const MediaRecoveryPage = lazy(() => import('@/features/system/media-recovery-page'))
 const SyncStatusPage = lazy(() => import('@/features/system/sync-status-page'))
@@ -43,7 +44,7 @@ export default function App() {
   const restoreGuard = useRef(false)
   const restoreFocus = useRef(false)
   const [restoration, setRestoration] = useState<'active' | 'suspended' | 'checking'>('active')
-  const [restoreKind, setRestoreKind] = useState<'scan' | 'item' | 'capture' | 'recovery' | 'sync' | 'version' | 'storage'>('scan')
+  const [restoreKind, setRestoreKind] = useState<'scan' | 'item' | 'capture' | 'recovery' | 'sync' | 'version' | 'storage' | 'jobs'>('scan')
   const [restoreGeneration, setRestoreGeneration] = useState(0)
   useEffect(() => {
     if (restoration === 'active' && (previousPath.current !== location.pathname || restoreFocus.current)) {
@@ -68,14 +69,14 @@ export default function App() {
       const marker: unknown = location.state?.scanToken
       const scanMarker = typeof marker === 'string' && marker.length === 36
       const guarded = restoreGuard.current
-      if (!guarded && location.pathname !== '/scan' && location.pathname !== '/items/new' && location.pathname !== '/photos/capture' && location.pathname !== '/settings/media-recovery' && location.pathname !== '/settings/sync-status' && location.pathname !== '/settings/version' && location.pathname !== '/settings/storage' && !scanMarker) return
+      if (!guarded && location.pathname !== '/scan' && location.pathname !== '/items/new' && location.pathname !== '/photos/capture' && location.pathname !== '/settings/media-recovery' && location.pathname !== '/settings/sync-status' && location.pathname !== '/settings/version' && location.pathname !== '/settings/storage' && location.pathname !== '/settings/ai-jobs' && !scanMarker) return
       restoreGuard.current = true
       // Wipe only this page's volatile state; suspension is not a logout in
       // another tab. Commit the redacted screen before the browser freezes it.
       notifyPageSuspended()
       flushSync(() => {
         clearBarcodeHandoff()
-        if (!guarded) setRestoreKind(location.pathname === '/photos/capture' ? 'capture' : location.pathname === '/settings/media-recovery' ? 'recovery' : location.pathname === '/settings/sync-status' ? 'sync' : location.pathname === '/settings/version' ? 'version' : location.pathname === '/settings/storage' ? 'storage' : location.pathname === '/items/new' && !scanMarker ? 'item' : 'scan')
+        if (!guarded) setRestoreKind(location.pathname === '/photos/capture' ? 'capture' : location.pathname === '/settings/media-recovery' ? 'recovery' : location.pathname === '/settings/sync-status' ? 'sync' : location.pathname === '/settings/version' ? 'version' : location.pathname === '/settings/storage' ? 'storage' : location.pathname === '/settings/ai-jobs' ? 'jobs' : location.pathname === '/items/new' && !scanMarker ? 'item' : 'scan')
         setRestoration('suspended')
       })
       void client.cancelQueries()
@@ -118,6 +119,7 @@ export default function App() {
               <Route path="/login" element={<AccountPage key={location.key} mode="login" />} />
               <Route path="/setup" element={<AccountPage key={location.key} mode="setup" />} />
               <Route path="/settings/account" element={<AccountPage key={location.key} mode="account" />} />
+              <Route path="/settings/ai-jobs" element={<AIJobsPage key={location.key} />} />
               <Route path="/settings/media-recovery" element={<MediaRecoveryPage key={location.key} />} />
               <Route path="/settings/sync-status" element={<SyncStatusPage key={location.key} />} />
               <Route path="/settings/version" element={<VersionStatusPage key={location.key} />} />
