@@ -15,6 +15,7 @@ import { symbologySchema } from '@/lib/api/catalog-links'
 import { ApiError, validText } from '@/lib/api/client'
 import { pathIDSchema } from '@/lib/api/domain'
 import { catalogRoute } from '@/lib/catalog-navigation'
+import { itemHoldingsRoute } from '@/lib/holding-navigation'
 import { messages } from '@/lib/messages'
 import { barcodeJSONInputMax, startBarcodeHandoff } from '@/lib/scan-handoff'
 import { type ScannedCode } from '@/lib/scan-native'
@@ -162,7 +163,7 @@ export default function ScanPage() {
                         return <li key={barcode.barcode_id} className="min-w-0 space-y-3 p-5"><h3 className="whitespace-pre-wrap text-lg font-semibold [overflow-wrap:anywhere]">{quoteExactText(item.name)}</h3>
                           <p className="text-sm leading-relaxed text-muted-foreground [overflow-wrap:anywhere]">{catalog.fields.status}：{catalogDisplay('status', item.status)}；{catalog.fields.tracking_mode}：{catalogDisplay('tracking_mode', item.tracking_mode)}<br />{text.symbology}：{messages.owned.symbologies[barcode.symbology]}<br />{text.itemID}：{quoteExactText(item.id)}<br />{text.barcodeID}：{quoteExactText(barcode.barcode_id)}</p>
                           <details className="min-w-0"><summary className="min-h-11 cursor-pointer rounded-sm py-3 font-medium focus-visible:outline-2 focus-visible:outline-ring">{text.itemDetails}</summary><dl className="grid min-w-0 gap-3 sm:grid-cols-2">{Object.entries(catalog.fields).map(([key, label]) => <div key={key} className="min-w-0"><dt className="text-sm text-muted-foreground">{label}</dt><dd className="whitespace-pre-wrap [overflow-wrap:anywhere]">{itemValue(key as keyof typeof catalog.fields, item)}</dd></div>)}</dl></details>
-                          {path ? <Button asChild variant="outline" className={control}><Link to={path} aria-label={`${text.openItem}：${quoteExactText(item.name)} ${quoteExactText(item.id)}`}>{text.openItem}</Link></Button> : <p className="text-sm leading-relaxed">{text.unavailableItem}</p>}
+                          {path ? <div className="flex flex-wrap gap-2"><Button asChild variant="outline" className={control}><Link to={path} aria-label={`${text.openItem}：${quoteExactText(item.name)} ${quoteExactText(item.id)}`}>{text.openItem}</Link></Button><Button asChild variant="outline" className={control}><Link to={itemHoldingsRoute(item.id)} aria-label={`${messages.holdings.nav}：${quoteExactText(item.name)} ${quoteExactText(item.id)}`}>{messages.holdings.nav}</Link></Button></div> : <p className="text-sm leading-relaxed">{text.unavailableItem}</p>}
                         </li>
                       })}</ul>)}
                 <nav aria-label={text.pagination} className="flex flex-wrap gap-2"><Button type="button" variant="outline" disabled={!canPage || !trail.length} className={control} onClick={previous}>{catalog.previousPage}</Button><Button type="button" variant="outline" disabled={!canPage || !scope.cursor} className={control} onClick={first}>{text.reset}</Button><Button type="button" variant="outline" disabled={!canChoose || !current?.next_cursor} className={control} onClick={next}>{catalog.nextPage}</Button><Button type="button" variant="outline" disabled={!canPage} className={control} onClick={() => setScope({ ...scope, sequence: ++sequence.current })}>{text.refresh}</Button></nav>
