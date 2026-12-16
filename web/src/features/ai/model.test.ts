@@ -63,7 +63,8 @@ it('does not reinterpret a failed or absent selected review as an empty success'
 it('snapshots scope before asynchronous reads and honors cancellation', async () => {
   let release: ((value: typeof item) => void) | undefined
   vi.mocked(catalog.fetchItemByIdentity).mockImplementationOnce(() => new Promise((resolve) => { release = resolve }))
-  const requested = { ...scope }, abort = new AbortController(), result = readReviewContext(requested, abort.signal)
+  const requested: { itemID: string; reviewID: string } = { ...scope }
+  const abort = new AbortController(), result = readReviewContext(requested, abort.signal)
   requested.itemID = 'changed'; requested.reviewID = 'changed'
   release?.(item)
   expect(await result).toEqual({ item, review })
