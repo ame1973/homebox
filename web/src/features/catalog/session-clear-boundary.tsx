@@ -9,7 +9,7 @@ import { catalogReturnPath } from '@/lib/catalog-navigation'
 import { messages } from '@/lib/messages'
 import { subscribeSessionCleared } from '@/lib/session-lifecycle'
 
-export function SessionClearBoundary({ children }: { children: ReactNode }) {
+export function SessionClearBoundary({ children, resolveReturnPath = catalogReturnPath }: { children: ReactNode; resolveReturnPath?: (value: unknown) => string | undefined }) {
   const client = useQueryClient(), route = useLocation()
   const [cleared, setCleared] = useState(false)
   const latched = useRef(false)
@@ -24,7 +24,7 @@ export function SessionClearBoundary({ children }: { children: ReactNode }) {
     else setCleared(true)
   }), [client])
   if (cleared) {
-    const returnTo = catalogReturnPath(route.pathname + route.search) ?? '/items'
+    const returnTo = resolveReturnPath(route.pathname + route.search) ?? '/items'
     const notice = typeof route.state?.scanToken === 'string' && route.state.scanToken.length === 36 ? 'scanHandoffLost' : 'expired'
     const text = messages.owned
     return <div className="max-w-3xl py-8"><Alert role="alert" className="space-y-3 p-4"><AlertTitle>{text.sessionCleared}</AlertTitle><AlertDescription className="space-y-3 text-base leading-relaxed"><p>{text.sessionClearedHelp}</p><p>{text.sessionClearedUncertain}</p><Button asChild variant="outline" className={control}><Link to="/login" state={{ notice, returnTo }}>{messages.scan.signIn}</Link></Button></AlertDescription></Alert></div>

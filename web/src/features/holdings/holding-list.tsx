@@ -6,15 +6,17 @@ import { mutationControl as control } from '@/components/mutation-review'
 import { pathIDSchema } from '@/lib/api/domain'
 import { stockActions, stockRoute, unitCreateRoute, unitRoute } from '@/lib/holding-navigation'
 import { messages } from '@/lib/messages'
+import { quoteExactText } from '@/lib/text-literal'
 import type { LocationTree } from '@/features/locations/tree'
 import { baseQuantity, holdingValue } from './display'
+import { HoldingListPath } from './holding-fields'
 import type { ItemHoldings } from './model'
 
 const text = messages.holdings
 export function HoldingList({ data, locations, navigationState, canWrite }: { data: ItemHoldings; locations: LocationTree; navigationState: object; canWrite: boolean }) {
   const searchID = useId(), [search, setSearch] = useState('')
   const term = search.trim().toLocaleLowerCase('zh-Hant')
-  const rows = data.kind === 'units' ? data.units.filter((unit) => !term || `${unit.id}\n${unit.asset_code}\n${unit.serial_number ?? ''}\n${unit.notes}\n${unit.location_id ?? ''}\n${locations.byID.get(unit.location_id ?? '')?.name ?? ''}`.toLocaleLowerCase('zh-Hant').includes(term))
+  const rows = data.kind === 'units' ? data.units.filter((unit) => !term || `${unit.id}\n${unit.asset_code}\n${unit.serial_number ?? ''}\n${unit.notes}\n${unit.location_id ?? ''}\n${locations.byID.get(unit.location_id ?? '')?.name ?? ''}\n${locations.byID.get(unit.location_id ?? '')?.code ?? ''}`.toLocaleLowerCase('zh-Hant').includes(term))
     : data.stock.filter((stock) => !term || `${stock.location_id}\n${locations.byID.get(stock.location_id)?.name ?? ''}\n${locations.byID.get(stock.location_id)?.code ?? ''}`.toLocaleLowerCase('zh-Hant').includes(term))
   const count = data.kind === 'units' ? data.units.length : data.stock.length
   const label = data.kind === 'units' ? text.createUnit : text.actions.receive
@@ -28,10 +30,12 @@ export function HoldingList({ data, locations, navigationState, canWrite }: { da
         {'id' in row ? <>
           {pathIDSchema.safeParse(row.id).success ? <Link to={unitRoute(row.id)} state={navigationState} className="block min-h-12 rounded-sm py-2 text-lg font-semibold underline-offset-4 hover:underline [overflow-wrap:anywhere] focus-visible:outline-2 focus-visible:outline-ring">{JSON.stringify(row.asset_code)}</Link> : <><p className="whitespace-pre-wrap text-lg font-semibold [overflow-wrap:anywhere]">{JSON.stringify(row.asset_code)}</p><p>{text.unaddressable}</p></>}
           <p className="text-base">{holdingValue('status', row.status)}</p><p className="whitespace-pre-wrap text-base [overflow-wrap:anywhere]">{text.fields.serial_number}：{holdingValue('serial_number', row.serial_number)}</p>
-          <p className="whitespace-pre-wrap text-base [overflow-wrap:anywhere]">{text.fields.location_id}：{row.location_id === null ? text.unknownLocation : locations.byID.has(row.location_id) ? JSON.stringify(locations.byID.get(row.location_id)!.name) : text.unavailable}</p>
+          <p className="whitespace-pre-wrap text-base [overflow-wrap:anywhere]">{text.fields.location_id}：{row.location_id === null ? text.unknownLocation : locations.byID.has(row.location_id) ? quoteExactText(locations.byID.get(row.location_id)!.name) : text.unavailable}</p>
+          {row.location_id !== null && <HoldingListPath locations={locations} locationID={row.location_id} />}
           <p className="text-sm text-muted-foreground [overflow-wrap:anywhere]">{row.id}；{text.unitProof}{row.revision}</p>
         </> : <>
-          <h3 className="whitespace-pre-wrap text-lg font-semibold [overflow-wrap:anywhere]">{locations.byID.has(row.location_id) ? JSON.stringify(locations.byID.get(row.location_id)!.name) : text.unavailable}</h3><p className="text-lg font-semibold [overflow-wrap:anywhere]">{baseQuantity(row.quantity_base, row.base_unit)}</p>
+          <h3 className="whitespace-pre-wrap text-lg font-semibold [overflow-wrap:anywhere]">{locations.byID.has(row.location_id) ? quoteExactText(locations.byID.get(row.location_id)!.name) : text.unavailable}</h3><p className="text-lg font-semibold [overflow-wrap:anywhere]">{baseQuantity(row.quantity_base, row.base_unit)}</p>
+          <HoldingListPath locations={locations} locationID={row.location_id} />
           {row.quantity_base === 0 && <p className="text-sm text-muted-foreground">{text.retainedZero}</p>}<p className="text-sm text-muted-foreground [overflow-wrap:anywhere]">{row.location_id}<br />{text.stockProof}{row.revision}</p>
           <div className="flex flex-wrap gap-2">{stockActions.map((action) => {
             const allowed = canWrite && locations.byID.has(row.location_id) && (action === 'consume' || action === 'transfer' ? row.quantity_base > 0 : action === 'receive' ? locations.canReceive.get(row.location_id) === true : true)

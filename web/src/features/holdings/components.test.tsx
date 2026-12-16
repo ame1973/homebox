@@ -89,6 +89,53 @@ it('keeps zero/archived Stock visible and exposes only actual source/placement a
   expect(screen.getByRole('button', { name: text.actions.consume })).toBeDisabled()
   expect(screen.getByRole('button', { name: text.actions.transfer })).toBeDisabled()
 })
+it('distinguishes same-named Unit locations by code and lazily displays their actual ancestry', async () => {
+  const roomA = { ...source, id: 'room-a', name: 'Room A', code: 'ROOM-A' }
+  const roomB = { ...source, id: 'room-b', name: 'Room B', code: 'ROOM-B' }
+  const boxA = { ...source, id: 'box-a', name: 'Box', code: 'BOX-A', parent_id: roomA.id }
+  const boxB = { ...source, id: 'box-b', name: 'Box', code: 'BOX-B', parent_id: roomB.id }
+  const records = [
+    { ...unit, id: 'unit-a', asset_code: 'Unit A', location_id: boxA.id },
+    { ...unit, id: 'unit-b', asset_code: 'Unit B', location_id: boxB.id },
+    { ...unit, id: 'unit-unknown', asset_code: 'Unknown', location_id: null },
+    { ...unit, id: 'unit-missing', asset_code: 'Missing', location_id: 'missing' },
+  ]
+  render(<MemoryRouter><HoldingList data={{ kind: 'units', item: owner, units: records }} locations={buildLocationTree([roomA, roomB, boxA, boxB])} canWrite navigationState={{}} /></MemoryRouter>)
+  const first = screen.getByText(`${text.selectedPath}："Box" ("BOX-A")`)
+  const second = screen.getByText(`${text.selectedPath}："Box" ("BOX-B")`)
+  expect(first).toBeVisible(); expect(second).toBeVisible()
+  expect(screen.queryByText('"Room A" ("ROOM-A")')).not.toBeInTheDocument()
+  expect(screen.queryByText('"Room B" ("ROOM-B")')).not.toBeInTheDocument()
+  expect(screen.getByText(`${text.fields.location_id}：${text.unknownLocation}`)).toBeVisible()
+  expect(screen.getByText(`${text.fields.location_id}：${text.unavailable}`)).toBeVisible()
+  fireEvent.click(first)
+  expect(await screen.findByText('"Room A" ("ROOM-A")')).toBeVisible()
+  expect(screen.queryByText('"Room B" ("ROOM-B")')).not.toBeInTheDocument()
+  fireEvent.click(second)
+  expect(await screen.findByText('"Room B" ("ROOM-B")')).toBeVisible()
+  fireEvent.change(screen.getByRole('textbox', { name: text.search }), { target: { value: 'BOX-B' } })
+  expect(screen.getByText(`${text.selectedPath}："Box" ("BOX-B")`)).toBeVisible()
+  expect(screen.queryByText(`${text.selectedPath}："Box" ("BOX-A")`)).not.toBeInTheDocument()
+})
+it('escapes invisible directional and format characters in location names and codes', async () => {
+  const disguised = { ...source, name: 'Box\u202eX', code: 'L\u2066' }
+  render(<MemoryRouter><HoldingList data={{ kind: 'units', item: owner, units: [unit] }} locations={buildLocationTree([disguised])} canWrite navigationState={{}} /></MemoryRouter>)
+  const summary = screen.getByText(`${text.selectedPath}："Box\\u202eX" ("L\\u2066")`)
+  expect(summary).toBeVisible()
+  expect(screen.getByText(`${text.fields.location_id}："Box\\u202eX"`)).toBeVisible()
+  fireEvent.click(summary)
+  expect(await screen.findByText('"Box\\u202eX" ("L\\u2066")')).toBeVisible()
+})
+it('shows a Stock location code and the full path only when requested', async () => {
+  const child = { ...target, name: 'Box', code: 'BOX', parent_id: source.id }
+  render(<MemoryRouter><HoldingList data={{ kind: 'stock', item: quantity, stock: [{ ...balance, location_id: child.id }] }} locations={buildLocationTree([source, child])} canWrite navigationState={{}} /></MemoryRouter>)
+  const summary = screen.getByText(`${text.selectedPath}："Box" ("BOX")`)
+  expect(summary).toBeVisible()
+  expect(screen.queryByText(`${JSON.stringify(source.name)} ("SRC")`, { normalizer: (value) => value })).not.toBeInTheDocument()
+  fireEvent.click(summary)
+  expect(await screen.findByText(`${JSON.stringify(source.name)} ("SRC")`, { normalizer: (value) => value })).toBeVisible()
+  expect(screen.getByText('1,500 "g"')).toBeVisible()
+})
 const cases: { input: HoldingCommandInput; confirm: string }[] = [
   { input: { kind: 'create-unit', owner, destination: [], body: { location_id: null, serial_number: '', notes: '' } }, confirm: text.confirmCreate },
   { input: { ...context, kind: 'patch-unit', body: { serial_number: '', notes: 'Reviewed' } }, confirm: text.confirmSave },

@@ -17,6 +17,7 @@ import { mediaOwnerRoute } from '@/lib/media-navigation'
 import { messages } from '@/lib/messages'
 import { useOnline } from '@/lib/use-online'
 import { clearSessionQueries } from '@/features/auth/use-auth-action'
+import { SessionClearBoundary } from '@/features/catalog/session-clear-boundary'
 import { QRLabelPanel } from '@/features/qr/qr-label-panel'
 import { readLocationTree } from '@/features/locations/tree'
 import { holdingCommandCurrent, holdingPath } from './display'
@@ -33,7 +34,10 @@ import { useHoldingMutation } from './use-holding-mutation'
 const text = messages.holdings
 type View = ItemHoldings | (UnitHolding & { kind: 'unit' })
 type Mode = 'item' | 'create-unit' | 'unit' | 'edit-unit' | 'move-unit' | 'status-unit' | 'stock'
-export default function HoldingPage({ mode, action }: { mode: Mode; action?: StockAction }) {
+export default function HoldingPage(props: { mode: Mode; action?: StockAction }) {
+  return <SessionClearBoundary resolveReturnPath={holdingReturnPath}><HoldingPageContent {...props} /></SessionClearBoundary>
+}
+function HoldingPageContent({ mode, action }: { mode: Mode; action?: StockAction }) {
   const route = useLocation(), navigate = useNavigate(), client = useQueryClient(), { id = '' } = useParams()
   const online = useOnline(), point = ['unit', 'edit-unit', 'move-unit', 'status-unit'].includes(mode)
   const [transitioning, setTransitioning] = useState(false), [remembered, setRemembered] = useState<View>()

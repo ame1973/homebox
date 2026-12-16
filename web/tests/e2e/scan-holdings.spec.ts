@@ -130,3 +130,186 @@ test('withholds holdings when the location read fails and retries only on reques
   expect(reads).toBe(2)
   expect(writes).toEqual([])
 })
+
+for (const quantity of [false, true]) {
+  test(`disambiguates same-named locations and ${quantity ? 'transfers stock' : 'moves a Unit'} from a barcode result`, async ({ page, application }) => {
+    await provision(page, application)
+    const { item, child } = await createFixture(page, application.url, quantity)
+    const firstUnits = quantity ? undefined : await page.request.get(`/api/v1/items/${item.id}/units`)
+    if (firstUnits) expect(firstUnits.status()).toBe(200)
+    const firstUnit: components['schemas']['Unit'] | undefined = firstUnits ? (await firstUnits.json()).data[0] : undefined
+    const secondRootReply = await page.request.post('/api/v1/locations', { headers: await writeContext(page, application.url), data: { name: 'Other room', code: 'OTHER-ROOM' } })
+    expect(secondRootReply.status()).toBe(200)
+    const secondRoot: Location = await secondRootReply.json()
+    const secondBoxReply = await page.request.post('/api/v1/locations', { headers: await writeContext(page, application.url, secondRoot.revision), data: { name: child.name, code: 'OTHER-BOX', parent_id: secondRoot.id } })
+    expect(secondBoxReply.status()).toBe(200)
+    const secondBox: Location = await secondBoxReply.json()
+    const current: Item = await (await page.request.get(`/api/v1/items/${item.id}`)).json()
+    const secondHolding = quantity
+      ? await page.request.post('/api/v1/stock/receive', { headers: await writeContext(page, application.url, current.revision), data: { item_id: item.id, target_location_id: secondBox.id, quantity_base: 200 } })
+      : await page.request.post(`/api/v1/items/${item.id}/units`, { headers: await writeContext(page, application.url, current.revision), data: { location_id: secondBox.id } })
+    expect(secondHolding.status()).toBe(200)
+
+    await page.setViewportSize({ width: 320, height: 568 })
+    await search(page)
+    await page.getByRole('link', { name: `${holdings.nav}：${JSON.stringify(item.name)} ${JSON.stringify(item.id)}` }).click()
+    const firstSummary = `${holdings.selectedPath}："Fixture box" ("SCAN-BOX")`
+    const secondSummary = `${holdings.selectedPath}："Fixture box" ("OTHER-BOX")`
+    await expect(page.getByText(firstSummary, { exact: true })).toBeVisible()
+    await expect(page.getByText(secondSummary, { exact: true })).toBeVisible()
+    await expect(page.getByText('"Fixture room" ("SCAN-ROOM")', { exact: true })).toHaveCount(0)
+    await expect(page.getByText('"Other room" ("OTHER-ROOM")', { exact: true })).toHaveCount(0)
+    await page.getByText(firstSummary, { exact: true }).click()
+    await expect(page.getByText('"Fixture room" ("SCAN-ROOM")', { exact: true })).toBeVisible()
+    await expect(page.getByText('"Other room" ("OTHER-ROOM")', { exact: true })).toHaveCount(0)
+    await page.getByText(secondSummary, { exact: true }).click()
+    await expect(page.getByText('"Other room" ("OTHER-ROOM")', { exact: true })).toBeVisible()
+    await page.locator('html').evaluate((element) => { element.style.fontSize = '200%' })
+    await noOverflow(page)
+    expect((await new AxeBuilder({ page }).withTags(['wcag2a', 'wcag2aa', 'wcag21aa', 'wcag22aa']).analyze()).violations).toEqual([])
+    const writes = watchDomainWrites(page, ['/api/v1/items', '/api/v1/units', '/api/v1/stock', '/api/v1/locations'])
+
+    if (quantity) {
+      const firstRow = page.locator('li').filter({ has: page.getByText(firstSummary, { exact: true }) })
+      await firstRow.getByRole('link', { name: holdings.actions.transfer, exact: true }).click()
+      await page.getByRole('combobox', { name: holdings.fields.target_location_id, exact: true }).selectOption(secondBox.id)
+      await page.getByLabel(new RegExp(`^${holdings.fields.quantity_base}`)).fill('500')
+      await page.getByRole('button', { name: holdings.review, exact: true }).click()
+      await expect(page.getByRole('alertdialog')).toContainText('OTHER-BOX')
+      await page.getByRole('alertdialog').getByRole('button', { name: holdings.confirms.transfer, exact: true }).click()
+      await expect(page.getByText(holdings.done, { exact: true })).toBeVisible()
+      const result = await page.request.get(`/api/v1/inventory?item_id=${item.id}`)
+      expect(result.status()).toBe(200)
+      const balances: components['schemas']['StockList'] = await result.json()
+      expect(balances.data.find((row) => row.location_id === child.id)?.quantity_base).toBe(1000)
+      expect(balances.data.find((row) => row.location_id === secondBox.id)?.quantity_base).toBe(700)
+      expect(writes.map((write) => [write.method, write.path])).toEqual([['POST', '/api/v1/stock/transfer']])
+    } else {
+      expect(firstUnit).toBeDefined()
+      await page.getByRole('link', { name: JSON.stringify(firstUnit!.asset_code), exact: true }).click()
+      await page.getByRole('link', { name: holdings.moveUnit, exact: true }).click()
+      await page.getByRole('combobox', { name: holdings.fields.target_location_id, exact: true }).selectOption(secondBox.id)
+      await page.getByRole('button', { name: holdings.review, exact: true }).click()
+      await expect(page.getByRole('alertdialog')).toContainText('OTHER-BOX')
+      await page.getByRole('alertdialog').getByRole('button', { name: holdings.confirmMove, exact: true }).click()
+      await expect(page.getByText(holdings.done, { exact: true })).toBeVisible()
+      const actual = await page.request.get(`/api/v1/units/${firstUnit!.id}`)
+      expect(actual.status()).toBe(200)
+      expect((await actual.json()).location_id).toBe(secondBox.id)
+      expect(writes.map((write) => [write.method, write.path])).toEqual([['POST', `/api/v1/units/${firstUnit!.id}/move`]])
+      await page.getByRole('link', { name: holdings.back, exact: true }).click()
+    }
+    await page.reload()
+    if (quantity) {
+      await expect(page.getByText('1,000 "g"', { exact: true })).toBeVisible()
+      await expect(page.getByText('700 "g"', { exact: true })).toBeVisible()
+    } else {
+      await expect(page.getByText(secondSummary, { exact: true })).toHaveCount(2)
+      await expect(page.getByText(firstSummary, { exact: true })).toHaveCount(0)
+    }
+  })
+}
+
+for (const transport of ['storage', 'broadcast'] as const) {
+  test(`clears expanded private holding locations after cross-tab logout using ${transport} only`, async ({ page, context, application }) => {
+    await page.addInitScript((selected) => {
+      if (selected === 'storage') Object.defineProperty(window, 'BroadcastChannel', { configurable: true, value: undefined })
+      else window.addEventListener = new Proxy(window.addEventListener, { apply(target, receiver, args: unknown[]) {
+        return args[0] === 'storage' ? undefined : Reflect.apply(target, receiver, args)
+      } })
+    }, transport)
+    await provision(page, application)
+    const { item } = await createFixture(page, application.url, false)
+    await search(page)
+    await page.getByRole('link', { name: `${holdings.nav}：${JSON.stringify(item.name)} ${JSON.stringify(item.id)}` }).click()
+    await page.getByText(`${holdings.selectedPath}："Fixture box" ("SCAN-BOX")`, { exact: true }).click()
+    await expect(page.getByText('"Fixture room" ("SCAN-ROOM")', { exact: true })).toBeVisible()
+    const other = await context.newPage()
+    try {
+      await other.goto('/settings/account')
+      await other.getByRole('button', { name: messages.auth.logout, exact: true }).click()
+      await other.getByRole('alertdialog').getByRole('button', { name: messages.auth.logout, exact: true }).click()
+      await expect(page.getByText(messages.owned.sessionClearedHelp)).toBeVisible()
+      await expect(page.locator('body')).not.toContainText('Fixture room')
+      await expect(page.locator('body')).not.toContainText('Fixture box')
+      await expect(page.locator('body')).not.toContainText(item.name)
+      await page.getByRole('link', { name: messages.scan.signIn }).click()
+      await expect(page).toHaveURL(/\/login$/)
+      expect((await page.evaluate(() => history.state)).usr.returnTo).toBe(`/items/${item.id}/holdings`)
+    } finally { await other.close() }
+  })
+}
+
+test('clears an unsent Unit move review after logout without submitting it', async ({ page, context, application }) => {
+  await provision(page, application)
+  const { item } = await createFixture(page, application.url, false)
+  const unitReply = await page.request.get(`/api/v1/items/${item.id}/units`)
+  expect(unitReply.status()).toBe(200)
+  const unit: components['schemas']['Unit'] = (await unitReply.json()).data[0]
+  const targetReply = await page.request.post('/api/v1/locations', { headers: await writeContext(page, application.url), data: { name: 'Private destination', code: 'PRIVATE-DST' } })
+  expect(targetReply.status()).toBe(200)
+  const target: Location = await targetReply.json()
+  const writes = watchDomainWrites(page, ['/api/v1/units'])
+  await page.goto(`/units/${unit.id}/move`)
+  await page.getByRole('combobox', { name: holdings.fields.target_location_id, exact: true }).selectOption(target.id)
+  await page.getByRole('button', { name: holdings.review, exact: true }).click()
+  await expect(page.getByRole('alertdialog')).toContainText('PRIVATE-DST')
+  const other = await context.newPage()
+  try {
+    await other.goto('/settings/account')
+    await other.getByRole('button', { name: messages.auth.logout, exact: true }).click()
+    await other.getByRole('alertdialog').getByRole('button', { name: messages.auth.logout, exact: true }).click()
+    await expect(page.getByText(messages.owned.sessionClearedHelp)).toBeVisible()
+    await expect(page.getByText(messages.owned.sessionClearedUncertain)).toBeVisible()
+    await expect(page.getByRole('alertdialog')).toHaveCount(0)
+    await expect(page.locator('body')).not.toContainText('PRIVATE-DST')
+    expect(writes).toEqual([])
+  } finally { await other.close() }
+})
+
+test('withholds a committed Unit move reply after logout without replaying the write', async ({ page, context, application }) => {
+  const password = await provision(page, application)
+  const { item } = await createFixture(page, application.url, false)
+  const unitReply = await page.request.get(`/api/v1/items/${item.id}/units`)
+  expect(unitReply.status()).toBe(200)
+  const unit: components['schemas']['Unit'] = (await unitReply.json()).data[0]
+  const targetReply = await page.request.post('/api/v1/locations', { headers: await writeContext(page, application.url), data: { name: 'Late private destination', code: 'LATE-DST' } })
+  expect(targetReply.status()).toBe(200)
+  const target: Location = await targetReply.json()
+  const writes = watchDomainWrites(page, ['/api/v1/units'])
+  let release!: () => void, committed!: () => void, delivered!: () => void
+  const held = new Promise<void>((resolve) => { release = resolve })
+  const received = new Promise<void>((resolve) => { committed = resolve })
+  const finished = new Promise<void>((resolve) => { delivered = resolve })
+  await page.route((url) => url.pathname === `/api/v1/units/${unit.id}/move`, async (route) => {
+    if (route.request().method() !== 'POST') return route.continue()
+    const response = await route.fetch()
+    expect(response.status()).toBe(200)
+    committed()
+    await held
+    try { await route.fulfill({ response }) } catch { /* The page may have aborted its local request. */ }
+    finally { delivered() }
+  })
+  await page.goto(`/units/${unit.id}/move`)
+  await page.getByRole('combobox', { name: holdings.fields.target_location_id, exact: true }).selectOption(target.id)
+  await page.getByRole('button', { name: holdings.review, exact: true }).click()
+  await page.getByRole('alertdialog').getByRole('button', { name: holdings.confirmMove, exact: true }).click()
+  await received
+  const other = await context.newPage()
+  try {
+    await other.goto('/settings/account')
+    await other.getByRole('button', { name: messages.auth.logout, exact: true }).click()
+    await other.getByRole('alertdialog').getByRole('button', { name: messages.auth.logout, exact: true }).click()
+    await expect(page.getByText(messages.owned.sessionClearedUncertain)).toBeVisible()
+    await expect(page.getByRole('alertdialog')).toHaveCount(0)
+    await expect(page.locator('body')).not.toContainText('LATE-DST')
+    release()
+    await finished
+    expect(writes.map((write) => [write.method, write.path])).toEqual([['POST', `/api/v1/units/${unit.id}/move`]])
+    expect((await page.request.post('/api/v1/auth/login', { headers: { Origin: application.url }, data: { username: 'owner', password } })).status()).toBe(200)
+    const current = await page.request.get(`/api/v1/units/${unit.id}`)
+    expect(current.status()).toBe(200)
+    expect((await current.json()).location_id).toBe(target.id)
+    expect(writes).toHaveLength(1)
+  } finally { release(); await other.close() }
+})

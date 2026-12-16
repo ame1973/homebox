@@ -16,6 +16,7 @@ import * as qr from '@/lib/qr-label-client'
 import { encodeQRLabel } from '@/lib/qr-label-encode'
 import { makeQRLabelLink } from '@/lib/qr-label-link'
 import { createQueryClient } from '@/lib/query'
+import { notifySessionCleared } from '@/lib/session-lifecycle'
 import { buildLocationTree } from '@/features/locations/tree'
 
 vi.mock('@/lib/api/auth', async (original) => ({ ...await original<typeof import('@/lib/api/auth')>(), fetchAdmin: vi.fn(), fetchCSRF: vi.fn(), login: vi.fn() }))
@@ -476,6 +477,24 @@ it.each([false, true])('clears volatile proposal and returns safely after mutati
   await waitFor(() => expect(work.router.state.location.pathname).toBe(mandatory ? '/settings/account' : '/login'))
   expect(work.client.getQueryData(['holdings', 'item', quantity.id])).toBeUndefined()
   expect(work.router.state.location.state.returnTo).toBe('/items/quantity/stock/receive?location=target')
+})
+it('purges a local session-clear signal without retaining the reviewed command or draft', async () => {
+  const work = mount('/items/quantity/stock/receive?location=target'); await ready()
+  fill(text.fields.quantity_base, '1000')
+  await userEvent.setup().click(screen.getByRole('button', { name: text.review }))
+  expect(screen.getByRole('alertdialog')).toHaveTextContent('1000')
+  administrator = null
+  act(() => { notifySessionCleared() })
+  expect(await screen.findByText(messages.owned.sessionClearedHelp)).toBeVisible()
+  expect(screen.getByText(messages.owned.sessionClearedUncertain)).toBeVisible()
+  expect(screen.queryByRole('alertdialog')).not.toBeInTheDocument()
+  expect(screen.queryByLabelText(new RegExp(`^${text.fields.quantity_base}`))).not.toBeInTheDocument()
+  expect(work.client.getQueryData(['holdings', 'item', quantity.id])).toBeUndefined()
+  expect(api.receiveStock).not.toHaveBeenCalled()
+  await userEvent.setup().click(screen.getByRole('link', { name: messages.scan.signIn }))
+  await waitFor(() => expect(work.router.state.location.pathname).toBe('/login'))
+  expect(work.router.state.location.state.returnTo).toBe('/items/quantity/stock/receive?location=target')
+  expect(JSON.stringify(work.router.state.location.state)).not.toContain('1000')
 })
 it('redirects on transactional read revocation even when the account read initially succeeded', async () => {
   vi.mocked(api.fetchUnit).mockRejectedValue(new ApiError('AUTHENTICATION_REQUIRED', { status: 401 }))
