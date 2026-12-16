@@ -51,5 +51,5 @@ export function useReadOnlyStatus<T>(returnTo: string, statusKey: readonly strin
   const fetching = auth.isFetching || status.isFetching
   const waiting = transitioning || denied || auth.isPending || !checked && !auth.isError || status.isPending || fetching
   return { valid, online, blocked, transitioning, fetching, waiting, error: auth.isError || status.isError,
-    checking: auth.isFetching || !checked || denied, status, refresh }
+    checking: auth.isFetching || !checked || denied, status, refresh, sessionLost }
 }

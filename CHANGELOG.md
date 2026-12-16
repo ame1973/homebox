@@ -4,6 +4,8 @@
 
 ### Changed
 
+- Add explicit authenticated Item and candidate source inspection before future AI review decisions.
+
 - Add private read-only AI candidate browsing with state filters, live paging and session-aware redaction.
 
 - Add a read-only AI job status screen with live paging, status filtering and session-aware redaction.

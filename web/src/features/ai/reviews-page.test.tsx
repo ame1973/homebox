@@ -12,16 +12,20 @@ import { messages } from '@/lib/messages'
 import { createQueryClient } from '@/lib/query'
 import { notifyPageSuspended } from '@/lib/session-lifecycle'
 import { quoteExactText } from '@/lib/text-literal'
+import * as model from './model'
 
 vi.mock('@/lib/api/client', async (original) => ({ ...await original<typeof import('@/lib/api/client')>(), fetchHealth: vi.fn().mockResolvedValue({ status: 'ok' }) }))
 vi.mock('@/lib/api/auth', async (original) => ({ ...await original<typeof import('@/lib/api/auth')>(), fetchAdmin: vi.fn(), fetchCSRF: vi.fn(), login: vi.fn() }))
 vi.mock('@/lib/api/reviews', async (original) => ({ ...await original<typeof import('@/lib/api/reviews')>(), fetchReviewPage: vi.fn(), submitReviewDecision: vi.fn() }))
+vi.mock('./model', async (original) => ({ ...await original<typeof import('./model')>(), readReviewContext: vi.fn() }))
 
 const text = messages.aiReviews
 const owner: auth.Admin = { id: 'owner', username: 'owner', revision: 2, must_change_password: false }
 const candidate: reviews.Review = { id: 'review\0家', revision: 7, item_id: 'item/家', field_key: 'keyword', raw_value: '<script>private‮OCR</script>',
   corrected_value: null, state: 'needs_review', media_id: null, source_job_id: null, effective_value: null,
   confidence: null, model_id: null, reviewed_at: null }
+const item = { id: candidate.item_id, revision: 3, name: 'Actual Item', brand: null, model: null, category_id: null, description: 'Private item description', notes: '',
+  tracking_mode: 'individual', unit_code: 'pcs', base_unit: 'pcs', scale_factor: 1, status: 'active' } as const
 const page: reviews.ReviewPage = { data: [candidate], next_cursor: null }
 const disposers: (() => void)[] = []
 
@@ -29,10 +33,12 @@ beforeAll(async () => { await Promise.all([import('./reviews-page'), import('@/f
 beforeEach(() => {
   vi.clearAllMocks()
   Object.defineProperty(navigator, 'onLine', { configurable: true, value: true })
+  Object.defineProperty(document, 'visibilityState', { configurable: true, value: 'visible' })
   vi.mocked(auth.fetchAdmin).mockReset().mockResolvedValue(owner)
   vi.mocked(auth.fetchCSRF).mockReset()
   vi.mocked(reviews.fetchReviewPage).mockReset().mockResolvedValue(page)
   vi.mocked(reviews.submitReviewDecision).mockReset()
+  vi.mocked(model.readReviewContext).mockReset().mockResolvedValue({ item, review: candidate })
 })
 afterEach(() => { for (const dispose of disposers.splice(0)) dispose() })
 
@@ -216,4 +222,113 @@ it('is reachable from authenticated settings', async () => {
   await userEvent.setup().click(within(screen.getByRole('list')).getByRole('link', { name: new RegExp(messages.settings.reviews) }))
   await screen.findByText(quoteExactText(candidate.id))
   expect(work.router.state.location.pathname).toBe('/ai/reviews')
+})
+
+
+it('explicitly rechecks the session and displays the actual Item and selected review without writing', async () => {
+  const pending = deferred<auth.Admin>()
+  vi.mocked(auth.fetchAdmin).mockResolvedValueOnce(owner).mockReturnValueOnce(pending.promise)
+  mount()
+  await screen.findByText(quoteExactText(candidate.id))
+  await userEvent.setup().click(screen.getByRole('button', { name: `${text.inspect} ${quoteExactText(candidate.id)}` }))
+  expect(await screen.findByText(text.inspectionLoading)).toBeVisible()
+  expect(screen.getByRole('heading', { name: text.inspectionTitle })).toHaveFocus()
+  expect(model.readReviewContext).not.toHaveBeenCalled()
+  await act(async () => { pending.resolve(owner); await pending.promise })
+  const region = await screen.findByRole('region', { name: text.inspectionTitle })
+  expect(within(region).getByText(quoteExactText(item.name))).toBeVisible()
+  expect(within(region).getByText(quoteExactText(item.description))).toBeVisible()
+  expect(within(region).getByText(quoteExactText(candidate.raw_value))).toBeVisible()
+  expect(within(region).getByRole('heading', { name: text.states.needs_review, level: 4 })).toBeVisible()
+  expect(model.readReviewContext).toHaveBeenCalledExactlyOnceWith({ itemID: candidate.item_id, reviewID: candidate.id }, expect.any(AbortSignal))
+  expect(reviews.submitReviewDecision).not.toHaveBeenCalled()
+  expect(auth.fetchCSRF).not.toHaveBeenCalled()
+})
+
+it('clearly distinguishes a changed selected candidate from the previously displayed list row', async () => {
+  vi.mocked(model.readReviewContext).mockResolvedValueOnce({ item, review: { ...candidate, revision: 8, raw_value: 'Changed retained text' } })
+  mount()
+  await screen.findByText(quoteExactText(candidate.id))
+  await userEvent.setup().click(screen.getByRole('button', { name: `${text.inspect} ${quoteExactText(candidate.id)}` }))
+  const region = await screen.findByRole('region', { name: text.inspectionTitle })
+  expect(await within(region).findByText(text.inspectionChanged)).toBeVisible()
+  expect(within(region).getByText(quoteExactText('Changed retained text'))).toBeVisible()
+  expect(screen.getByText(quoteExactText(candidate.raw_value))).toBeVisible()
+  await userEvent.setup().click(within(region).getByRole('button', { name: text.closeInspection }))
+  expect(screen.queryByRole('region', { name: text.inspectionTitle })).not.toBeInTheDocument()
+  expect(screen.getByRole('button', { name: `${text.inspect} ${quoteExactText(candidate.id)}` })).toHaveFocus()
+  expect(reviews.submitReviewDecision).not.toHaveBeenCalled()
+})
+
+it('withholds failed inspection details and retries only on explicit request', async () => {
+  vi.mocked(model.readReviewContext).mockRejectedValueOnce(new Error('private transport detail'))
+  mount()
+  await screen.findByText(quoteExactText(candidate.id))
+  await userEvent.setup().click(screen.getByRole('button', { name: `${text.inspect} ${quoteExactText(candidate.id)}` }))
+  const region = await screen.findByRole('region', { name: text.inspectionTitle })
+  expect(await within(region).findByText(text.inspectionError)).toBeVisible()
+  expect(within(region).queryByText(quoteExactText(item.name))).not.toBeInTheDocument()
+  expect(document.body).not.toHaveTextContent('private transport detail')
+  act(() => { window.dispatchEvent(new Event('online')) })
+  expect(model.readReviewContext).toHaveBeenCalledTimes(1)
+  await userEvent.setup().click(within(region).getByRole('button', { name: text.retryInspection }))
+  expect(await within(region).findByText(quoteExactText(item.name))).toBeVisible()
+})
+
+it('clears and aborts a pending inspection when starting a new list read', async () => {
+  const late = deferred<model.ReviewContext>()
+  vi.mocked(model.readReviewContext).mockReturnValueOnce(late.promise)
+  mount()
+  await screen.findByText(quoteExactText(candidate.id))
+  await userEvent.setup().click(screen.getByRole('button', { name: `${text.inspect} ${quoteExactText(candidate.id)}` }))
+  await waitFor(() => expect(model.readReviewContext).toHaveBeenCalledTimes(1))
+  const signal = vi.mocked(model.readReviewContext).mock.calls[0]![1]
+  await userEvent.setup().click(screen.getByRole('button', { name: text.refresh }))
+  expect(signal.aborted).toBe(true)
+  await act(async () => { late.resolve({ item, review: candidate }); await late.promise })
+  await screen.findByText(quoteExactText(candidate.id))
+  expect(screen.queryByRole('region', { name: text.inspectionTitle })).not.toBeInTheDocument()
+})
+
+it('clears private inspection and safely redirects on lost authorization', async () => {
+  vi.mocked(model.readReviewContext).mockRejectedValueOnce(new ApiError('AUTHENTICATION_REQUIRED', { status: 401 }))
+  const work = mount()
+  await screen.findByText(quoteExactText(candidate.id))
+  await userEvent.setup().click(screen.getByRole('button', { name: `${text.inspect} ${quoteExactText(candidate.id)}` }))
+  await waitFor(() => expect(work.router.state.location.pathname).toBe('/login'))
+  expect(work.router.state.location.state?.returnTo).toBe('/ai/reviews')
+  expect(screen.queryByText(quoteExactText(item.name))).not.toBeInTheDocument()
+  expect(work.client.getQueryData(['reviews', 'page'])).toBeUndefined()
+})
+
+it('redacts inspected Item data before suspension and does not restore it without another inspection', async () => {
+  mount()
+  await screen.findByText(quoteExactText(candidate.id))
+  await userEvent.setup().click(screen.getByRole('button', { name: `${text.inspect} ${quoteExactText(candidate.id)}` }))
+  expect(await screen.findByText(quoteExactText(item.name))).toBeVisible()
+  act(() => { window.dispatchEvent(new PageTransitionEvent('pagehide', { persisted: true })) })
+  expect(await screen.findByRole('heading', { name: text.restoreTitle })).toBeVisible()
+  expect(screen.queryByText(quoteExactText(item.name))).not.toBeInTheDocument()
+  act(() => { window.dispatchEvent(new PageTransitionEvent('pageshow', { persisted: true })) })
+  const resume = await screen.findByRole('button', { name: messages.scan.restoreContinue })
+  await userEvent.setup().click(resume)
+  await screen.findByText(quoteExactText(candidate.id))
+  expect(screen.queryByText(quoteExactText(item.name))).not.toBeInTheDocument()
+  expect(model.readReviewContext).toHaveBeenCalledTimes(1)
+})
+
+
+it('clears inspected source when backgrounded and does not automatically inspect again', async () => {
+  mount()
+  await screen.findByText(quoteExactText(candidate.id))
+  await userEvent.setup().click(screen.getByRole('button', { name: `${text.inspect} ${quoteExactText(candidate.id)}` }))
+  expect(await screen.findByText(quoteExactText(item.name))).toBeVisible()
+  Object.defineProperty(document, 'visibilityState', { configurable: true, value: 'hidden' })
+  act(() => { document.dispatchEvent(new Event('visibilitychange')) })
+  expect(screen.queryByRole('region', { name: text.inspectionTitle })).not.toBeInTheDocument()
+  expect(screen.queryByText(quoteExactText(item.name))).not.toBeInTheDocument()
+  Object.defineProperty(document, 'visibilityState', { configurable: true, value: 'visible' })
+  act(() => { document.dispatchEvent(new Event('visibilitychange')) })
+  expect(screen.queryByText(quoteExactText(item.name))).not.toBeInTheDocument()
+  expect(model.readReviewContext).toHaveBeenCalledTimes(1)
 })

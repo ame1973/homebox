@@ -27,8 +27,15 @@ After signing in, open **Settings → AI suggestion records** or `/ai/reviews`.
 The read-only screen displays retained candidates and their state-dependent
 values, with an optional exact state filter and explicit live-page continuation.
 It does not accept, correct or reject candidates; the decision workflow remains
-unfinished. An effective review value may differ from the current curated Item
-field. Model identifiers, confidence and review timestamps are retained claims,
+unfinished. A user may explicitly inspect a candidate to recheck the session,
+read the actual Item, complete that Item's live review pages and reread the Item.
+The screen presents the actual selected candidate and Item, warns if the
+candidate changed since the list read, and does not interpret that bracket as a
+frozen snapshot or write permission. Inspection is canceled and cleared when
+changing list pages, going offline, backgrounding, suspending or clearing the
+session. Complete Item-scoped review reads can require many requests and
+unbounded aggregate browser memory. An effective review value may differ from
+the current curated Item field. Model identifiers, confidence and review timestamps are retained claims,
 not proof of a model run or a human decision.
 
 Candidate text is private and may include sensitive OCR. The screen renders it
