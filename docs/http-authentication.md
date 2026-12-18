@@ -4,6 +4,8 @@
 
 ## Start locally
 
+A separate [private container candidate](container.md) has a limited local smoke test; it is not yet a supported production or QNAP deployment.
+
 Build the real frontend and binary, explicitly migrate the private database, then issue a bootstrap file while the server is stopped:
 
 ```sh

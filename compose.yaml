@@ -1,0 +1,60 @@
+services:
+  homebox:
+    image: homebox:local
+    build:
+      context: .
+      dockerfile: Dockerfile
+    user: "${HOMEBOX_UID:?Set a non-root numeric HOMEBOX_UID}:${HOMEBOX_GID:?Set a non-root numeric HOMEBOX_GID}"
+    command:
+      - serve
+      - --require-non-root
+      - --listen
+      - 0.0.0.0:8443
+      - --database
+      - /data/homebox.sqlite
+      - --web-dir
+      - /web
+      - --public-origin
+      - "${HOMEBOX_PUBLIC_ORIGIN:?Set the exact trusted HTTPS origin}"
+      - --tls-cert
+      - /tls/fullchain.pem
+      - --tls-key
+      - /tls/key.pem
+    ports:
+      - host_ip: "${HOMEBOX_BIND_IP:-127.0.0.1}"
+        published: "${HOMEBOX_PORT:-8443}"
+        target: 8443
+        protocol: tcp
+    volumes:
+      - type: bind
+        source: "${HOMEBOX_DATA_DIR:?Set an existing private data directory}"
+        target: /data
+        bind:
+          create_host_path: false
+      - type: bind
+        source: "${HOMEBOX_TLS_DIR:?Set an existing private TLS directory}"
+        target: /tls
+        read_only: true
+        bind:
+          create_host_path: false
+    read_only: true
+    tmpfs:
+      - /tmp:rw,noexec,nosuid,nodev,size=64m,mode=1777
+    cap_drop:
+      - ALL
+    security_opt:
+      - no-new-privileges:true
+    pids_limit: 128
+    restart: unless-stopped
+    stop_grace_period: 60s
+    healthcheck:
+      test: ["CMD", "/healthcheck", "${HOMEBOX_PUBLIC_ORIGIN:?Set the exact trusted HTTPS origin}", "/tls/ca.pem"]
+      interval: 30s
+      timeout: 5s
+      start_period: 15s
+      retries: 3
+    logging:
+      driver: json-file
+      options:
+        max-size: 10m
+        max-file: "3"

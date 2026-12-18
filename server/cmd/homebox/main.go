@@ -28,7 +28,7 @@ Usage:
   homebox version
   homebox serve [--listen HOST:PORT] [--database PATH] [--web-dir DIR]
                 [--public-origin ORIGIN] [--tls-cert FILE --tls-key FILE]
-                [--trusted-proxy IP_PREFIX ...]
+                [--trusted-proxy IP_PREFIX ...] [--require-non-root]
   homebox db migrate [--database PATH] [--allow-legacy] [--legacy-units FILE]
                      [--backup-dir DIR] [--reserve-bytes BYTES] [--timeout DURATION]
   homebox db check [--database PATH] [--timeout DURATION]

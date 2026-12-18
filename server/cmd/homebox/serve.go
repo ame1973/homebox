@@ -30,6 +30,7 @@ func serve(ctx context.Context, args []string, stdout, stderr io.Writer) (finalE
 	origin := flags.String("public-origin", "", "Fixed browser origin; required for non-loopback, otherwise derived from the listener")
 	certFile := flags.String("tls-cert", "", "PEM certificate chain for direct HTTPS; requires --tls-key")
 	keyFile := flags.String("tls-key", "", "Private PEM key for direct HTTPS; requires --tls-cert")
+	requireNonRoot := flags.Bool("require-non-root", false, "Refuse to serve with a root user or group")
 	var proxies []netip.Prefix
 	flags.Func("trusted-proxy", "Trusted reverse-proxy IP prefix (repeatable); proxy must preserve Host and overwrite forwarding headers", func(value string) error {
 		prefix, err := netip.ParsePrefix(value)
@@ -50,6 +51,9 @@ func serve(ctx context.Context, args []string, stdout, stderr io.Writer) (finalE
 	}
 	if err := ctx.Err(); err != nil {
 		return err
+	}
+	if *requireNonRoot && !nonRootIdentity(os.Geteuid(), os.Getegid()) {
+		return errors.New("serving requires a non-root user and group")
 	}
 	if (*certFile == "") != (*keyFile == "") {
 		return errors.New("direct HTTPS requires both --tls-cert and --tls-key")
@@ -270,3 +274,5 @@ func requirePrivateWebSeparation(root *os.Root, webDir, database, keyFile string
 	}
 	return nil
 }
+
+func nonRootIdentity(uid, gid int) bool { return uid > 0 && gid > 0 }

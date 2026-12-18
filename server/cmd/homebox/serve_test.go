@@ -347,3 +347,14 @@ func TestServeRejectsMissingBuildInvalidFlagsAndUnmigratedData(t *testing.T) {
 		t.Fatalf("failed startup leaked database ownership: %v", err)
 	}
 }
+
+func TestNonRootServingIdentity(t *testing.T) {
+	for _, test := range []struct {
+		uid, gid int
+		allowed  bool
+	}{{0, 0, false}, {1, 0, false}, {0, 1, false}, {-1, 1, false}, {1, -1, false}, {1, 1, true}, {65532, 65532, true}} {
+		if got := nonRootIdentity(test.uid, test.gid); got != test.allowed {
+			t.Errorf("identity %d:%d: got %t", test.uid, test.gid, got)
+		}
+	}
+}
