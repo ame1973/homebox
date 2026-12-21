@@ -4,6 +4,8 @@ This is a **development candidate**, not a 1.0 release or a supported QNAP deplo
 
 An authorized, anonymized npm audit on 2026-12-21 of the patched lockfile's dependency graph reported **no known advisories** in either production dependencies or the complete dependency tree. The earlier 2026-12-18 audit reported two critical and four moderate development-tool advisories; the lockfile now includes patched Vite, Rolldown, `cross-spawn` and `minimatch` versions. The audited copy used a generic root package identity and omitted scripts. An audit is a point-in-time check, not proof of security; a fresh authorized audit remains mandatory before release. The prior container smoke test used the earlier dependency graph and must not be treated as a test of a rebuilt image with this lockfile.
 
+Local development and CI target Node 26.15.0/npm 11.21.3. The digest-pinned container frontend builder remains on Node 24.14.1, which is retained in the supported engine range during this transition. A Node 26 container builder has not been validated.
+
 ## Boundaries and prerequisites
 
 - Use a Linux Docker/Compose installation with local POSIX-backed storage. The target QNAP architecture, QTS version, filesystem, permissions, bind-mount semantics, and resource limits still require testing on the actual device. Do not use an SMB/NFS mount for the SQLite directory.

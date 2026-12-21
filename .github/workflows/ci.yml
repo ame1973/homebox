@@ -47,7 +47,7 @@ jobs:
         with:
           go-version-file: server/go.mod
           cache-dependency-path: server/go.sum
-      - run: npm install --global npm@11.14.1 --ignore-scripts
+      - run: npm install --global npm@11.21.3 --ignore-scripts
       - run: make setup-web check-web audit-web
       - run: npm exec --prefix web -- playwright install --with-deps chromium
       - run: npm --prefix web run test:e2e

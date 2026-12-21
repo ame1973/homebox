@@ -105,7 +105,7 @@ Local specifications, environment files, databases, private media, backups, keys
 
 ## Development checks
 
-Prerequisites: Linux (including WSL2), Go 1.26.2, Node 24.14.1/npm 11.14.1, Python 3.12, and [uv](https://docs.astral.sh/uv/). The race detector also needs a C compiler; the application SQLite driver itself does not require CGO. Python and Node are development/build tools, not NAS runtime dependencies. Exact dependencies are recorded in `go.sum`, `uv.lock`, and `web/package-lock.json`.
+Prerequisites: Linux (including WSL2), Go 1.26.2, Node 26.15.0/npm 11.21.3, Python 3.12, and [uv](https://docs.astral.sh/uv/). The race detector also needs a C compiler; the application SQLite driver itself does not require CGO. Python and Node are development/build tools, not NAS runtime dependencies. Exact dependencies are recorded in `go.sum`, `uv.lock`, and `web/package-lock.json`.
 
 ```sh
 uv sync --frozen
