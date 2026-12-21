@@ -4,9 +4,12 @@ import userEvent from '@testing-library/user-event'
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
 import { ApiError } from '@/lib/api/client'
 import * as api from '@/lib/api/locations'
+import { holdingReturnPath, stockPrefill } from '@/lib/holding-navigation'
 import { messages } from '@/lib/messages'
+import { quoteExactText } from '@/lib/text-literal'
 import { notifyPageSuspended } from '@/lib/session-lifecycle'
 import { LocationContentsPanel } from './location-contents-panel'
+import { stockContentsActions } from './stock-contents-messages'
 
 vi.mock('@/lib/api/locations', async (original) => ({ ...await original<typeof import('@/lib/api/locations')>(), fetchLocationContents: vi.fn() }))
 const text = messages.locations
@@ -66,6 +69,37 @@ it('gives each repeated detail action an accessible exact identity', async () =>
   expect(within(region()).getByRole('link', { name: `${text.contentsUnitLink}："unit-2"` })).toHaveAttribute('href', '/units/unit-2')
   expect(within(region()).getByRole('link', { name: `${text.contentsItemLink}："item-3"` })).toHaveAttribute('href', '/items/item-3')
   expect(within(region()).getByRole('link', { name: `${text.contentsLocationLink}："location-1"` })).toHaveAttribute('href', '/locations/location-1')
+})
+
+it('offers uniquely labeled, exact source routes only for addressable positive Stock rows', async () => {
+  const oddLocation = 'shelf/legacy\0😀&'
+  vi.mocked(api.fetchLocationContents).mockResolvedValue(page({ stock: [
+    { ...stock, item_id: 'item-1', location_id: 'room', quantity_base: 5 },
+    { ...stock, item_id: 'item-1', location_id: oddLocation, quantity_base: 3 },
+    { ...stock, item_id: 'empty', location_id: 'room', quantity_base: 0 },
+    { ...stock, item_id: 'unsafe/legacy', location_id: 'room', quantity_base: 2 },
+    { ...stock, item_id: 'literal%2Fitem', location_id: 'room', quantity_base: 1 },
+  ] }))
+  const user = userEvent.setup(); mount(); await user.click(open())
+  const context = (itemID: string, locationID: string) => `${stockContentsActions.item} ${quoteExactText(itemID)}；${stockContentsActions.location} ${quoteExactText(locationID)}`
+  const label = (action: string, itemID: string, locationID: string) => `${action}：${context(itemID, locationID)}`
+  expect(await within(region()).findByRole('link', { name: label(stockContentsActions.holdings, 'item-1', 'room') })).toHaveAttribute('href', '/items/item-1/holdings')
+  for (const [action, mode] of [[stockContentsActions.consume, 'consume'], [stockContentsActions.transfer, 'transfer']] as const) {
+    const normal = within(region()).getByRole('link', { name: label(action, 'item-1', 'room') })
+    expect(normal).toHaveAttribute('href', `/items/item-1/stock/${mode}?location=room`)
+    const odd = within(region()).getByRole('link', { name: label(action, 'item-1', oddLocation) })
+    const href = odd.getAttribute('href')!
+    expect(holdingReturnPath(href)).toBe(href)
+    expect(stockPrefill(new URL(href, 'https://example.invalid').search)).toBe(oddLocation)
+  }
+  expect(within(region()).getByRole('link', { name: label(stockContentsActions.holdings, 'empty', 'room') })).toHaveAttribute('href', '/items/empty/holdings')
+  expect(within(region()).queryByRole('link', { name: label(stockContentsActions.consume, 'empty', 'room') })).not.toBeInTheDocument()
+  expect(within(region()).queryByRole('link', { name: label(stockContentsActions.transfer, 'empty', 'room') })).not.toBeInTheDocument()
+  for (const itemID of ['unsafe/legacy', 'literal%2Fitem']) {
+    for (const action of [stockContentsActions.holdings, stockContentsActions.consume, stockContentsActions.transfer]) {
+      expect(within(region()).queryByRole('link', { name: label(action, itemID, 'room') })).not.toBeInTheDocument()
+    }
+  }
 })
 
 it('withholds ambiguous router paths and a Unit whose owning Item cannot be addressed', async () => {

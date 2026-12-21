@@ -4,16 +4,17 @@ import { Link } from 'react-router'
 import { Button } from '@/components/ui/button'
 import { mutationControl as control } from '@/components/mutation-review'
 import { ApiError } from '@/lib/api/client'
-import { pathIDSchema } from '@/lib/api/domain'
+import { idSchema, pathIDSchema } from '@/lib/api/domain'
 import { fetchLocationContents, type LocationContents } from '@/lib/api/locations'
 import { catalogRoute } from '@/lib/catalog-navigation'
-import { unitRoute } from '@/lib/holding-navigation'
+import { itemHoldingsRoute, stockRoute, unitRoute } from '@/lib/holding-navigation'
 import { locationReturnPath, locationRoute } from '@/lib/location-navigation'
 import { messages } from '@/lib/messages'
 import { subscribeSessionCleared } from '@/lib/session-lifecycle'
 import { quoteExactText } from '@/lib/text-literal'
 import { baseQuantity } from '@/features/holdings/display'
 import { appendContentsPage, type ContentsTrail } from './contents-trail'
+import { stockContentsActions } from './stock-contents-messages'
 
 const text = messages.locations, pageSize = 20
 type Scope = 'direct' | 'subtree'
@@ -50,12 +51,21 @@ function ContentsRows({ data }: { data: LocationContents }) {
           {(!canUnit || !canItem) && <p className="text-sm leading-relaxed text-muted-foreground">{text.contentsUnaddressable}</p>}</li>
       })}</ul></section>}
     {data.stock.length > 0 && <section aria-labelledby="contents-stock" className="min-w-0 space-y-3"><h3 id="contents-stock" className="text-lg font-semibold">{text.contentsStock}</h3>
-      <ul className="divide-y border-y">{data.stock.map((row) => <li key={JSON.stringify([row.item_id, row.location_id])} className="min-w-0 space-y-3 py-4">
-        <dl className="grid min-w-0 gap-3 sm:grid-cols-2"><Field label={text.contentsItemID} value={quoteExactText(row.item_id)} /><Field label={text.contentsLocationID} value={quoteExactText(row.location_id)} />
-          <Field label={text.contentsQuantity} value={baseQuantity(row.quantity_base, row.base_unit)} /><Field label={text.contentsMeasurement} value={`1 ${quoteExactText(row.unit_code)} = ${String(row.scale_factor)} ${quoteExactText(row.base_unit)}`} /></dl>
-        {row.quantity_base === 0 && <p className="text-sm leading-relaxed text-muted-foreground">{text.contentsZero}</p>}
-        {addressable(row.item_id) ? <Button asChild variant="outline" className={control}><Link to={catalogRoute(row.item_id)} aria-label={`${text.contentsItemLink}：${quoteExactText(row.item_id)}`}>{text.contentsItemLink}</Link></Button> : <p className="text-sm leading-relaxed text-muted-foreground">{text.contentsUnaddressable}</p>}
-      </li>)}</ul></section>}
+      <ul className="divide-y border-y">{data.stock.map((row) => {
+        const canItem = addressable(row.item_id), canSource = canItem && row.quantity_base > 0 && idSchema.safeParse(row.location_id).success
+        const identity = `${stockContentsActions.item} ${quoteExactText(row.item_id)}；${stockContentsActions.location} ${quoteExactText(row.location_id)}`
+        return <li key={JSON.stringify([row.item_id, row.location_id])} className="min-w-0 space-y-3 py-4">
+          <dl className="grid min-w-0 gap-3 sm:grid-cols-2"><Field label={text.contentsItemID} value={quoteExactText(row.item_id)} /><Field label={text.contentsLocationID} value={quoteExactText(row.location_id)} />
+            <Field label={text.contentsQuantity} value={baseQuantity(row.quantity_base, row.base_unit)} /><Field label={text.contentsMeasurement} value={`1 ${quoteExactText(row.unit_code)} = ${String(row.scale_factor)} ${quoteExactText(row.base_unit)}`} /></dl>
+          {row.quantity_base === 0 && <p className="text-sm leading-relaxed text-muted-foreground">{text.contentsZero}</p>}
+          {canItem ? <div className="flex max-w-full flex-wrap gap-2">
+            <Button asChild variant="outline" className={control}><Link to={catalogRoute(row.item_id)} aria-label={`${text.contentsItemLink}：${quoteExactText(row.item_id)}`}>{text.contentsItemLink}</Link></Button>
+            <Button asChild variant="outline" className={control}><Link to={itemHoldingsRoute(row.item_id)} aria-label={`${stockContentsActions.holdings}：${identity}`}>{stockContentsActions.holdings}</Link></Button>
+            {canSource && <><Button asChild variant="outline" className={control}><Link to={stockRoute(row.item_id, 'consume', row.location_id)} aria-label={`${stockContentsActions.consume}：${identity}`}>{stockContentsActions.consume}</Link></Button>
+              <Button asChild variant="outline" className={control}><Link to={stockRoute(row.item_id, 'transfer', row.location_id)} aria-label={`${stockContentsActions.transfer}：${identity}`}>{stockContentsActions.transfer}</Link></Button></>}
+          </div> : <p className="text-sm leading-relaxed text-muted-foreground">{text.contentsUnaddressable}</p>}
+        </li>
+      })}</ul></section>}
     {data.sub_locations.length > 0 && <section aria-labelledby="contents-locations" className="min-w-0 space-y-3"><h3 id="contents-locations" className="text-lg font-semibold">{text.contentsLocations}</h3>
       <ul className="divide-y border-y">{data.sub_locations.map((location) => {
         const path = locationLink(location.id)
