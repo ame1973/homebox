@@ -14,6 +14,7 @@ import { messages } from '@/lib/messages'
 import { quoteExactText } from '@/lib/text-literal'
 import { useOnline } from '@/lib/use-online'
 import { clearSessionQueries } from '@/features/auth/use-auth-action'
+import { SessionClearBoundary } from '@/features/catalog/session-clear-boundary'
 import { QRLabelPanel } from '@/features/qr/qr-label-panel'
 import { LocationActions } from './actions'
 import { LocationBreadcrumbs } from './breadcrumbs'
@@ -27,6 +28,7 @@ import { LocationSummaryPanel } from './location-summary-panel'
 import { LocationMutationNotice, LocationReviewDialog } from './review-dialog'
 import { readLocationTree } from './tree'
 import { LocationTreeView } from './tree-view'
+import { locationSessionClear } from './session-messages'
 import { useLocationMutation } from './use-location-mutation'
 import type { LocationCommand, LocationResult } from './commands'
 
@@ -40,7 +42,11 @@ export function LocationAlias() {
   return path ? <Navigate to={path} replace /> : <section className="space-y-4 py-10"><h1 className="text-3xl font-semibold">{text.missing}</h1><p>{text.missingHelp}</p><Link to="/locations" className="inline-flex min-h-12 items-center underline">{text.back}</Link></section>
 }
 
-export default function LocationsPage({ mode }: { mode: Mode }) {
+export default function LocationsPage(props: { mode: Mode }) {
+  return <SessionClearBoundary resolveReturnPath={locationReturnPath} fallbackReturnPath="/locations" labels={locationSessionClear}><LocationsPageContent {...props} /></SessionClearBoundary>
+}
+
+function LocationsPageContent({ mode }: { mode: Mode }) {
   const route = useLocation()
   const navigate = useNavigate()
   const client = useQueryClient()

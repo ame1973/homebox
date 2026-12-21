@@ -14,6 +14,7 @@ import * as qr from '@/lib/qr-label-client'
 import { encodeQRLabel } from '@/lib/qr-label-encode'
 import { makeQRLabelLink } from '@/lib/qr-label-link'
 import { notifyPageSuspended } from '@/lib/session-lifecycle'
+import { locationSessionClear } from './session-messages'
 
 vi.mock('@/lib/api/client', async (original) => ({ ...await original<typeof import('@/lib/api/client')>(), fetchHealth: vi.fn().mockResolvedValue({ status: 'ok' }) }))
 vi.mock('@/lib/api/auth', async (original) => ({ ...await original<typeof import('@/lib/api/auth')>(), fetchAdmin: vi.fn(), fetchCSRF: vi.fn(), login: vi.fn() }))
@@ -108,6 +109,24 @@ async function confirm(user: ReturnType<typeof userEvent.setup>, label: string) 
   await screen.findByText(text.done, { exact: true })
   await waitFor(() => expect(screen.queryByRole('alertdialog')).not.toBeInTheDocument())
 }
+
+it.each([
+  { path: '/locations/new?parent=room', expected: '/locations/new?parent=room' },
+  { path: '/locations/new?parent=room&note=private', expected: '/locations' },
+])('clears location inputs and keeps only the safe login return: $path', async ({ path, expected }) => {
+  const user = userEvent.setup(), work = mount(path)
+  await editor()
+  expect(screen.getByDisplayValue('文件箱')).toBeVisible()
+  administrator = null
+  act(() => { notifyPageSuspended() })
+  expect(await screen.findByText(locationSessionClear.sessionClearedHelp)).toBeVisible()
+  expect(screen.queryByDisplayValue('文件箱')).not.toBeInTheDocument()
+  expect(work.client.getQueryData(['locations', 'tree'])).toBeUndefined()
+  await user.click(screen.getByRole('link', { name: messages.scan.signIn }))
+  expect(work.router.state.location.pathname).toBe('/login')
+  expect(work.router.state.location.state).toEqual({ notice: 'expired', returnTo: expected })
+  expect(JSON.stringify(work.router.state.location.state)).not.toContain('private')
+})
 
 it('opens a retained deleted owner from the location list without treating the live tree as its authority', async () => {
   const id = 'deleted/location\0😀', user = userEvent.setup()
@@ -270,11 +289,11 @@ it('purges a pending summary on session-clear and ignores its late result', asyn
   const { client } = mount('/locations/room')
   await waitFor(() => expect(api.fetchLocationSummary).toHaveBeenCalledOnce())
   act(() => { notifyPageSuspended() })
-  expect(await screen.findByText('登入狀態已變更，位置統計已清除。')).toBeVisible()
+  expect(await screen.findByText(locationSessionClear.sessionClearedHelp)).toBeVisible()
   expect(client.getQueryData(['locations', 'summary', 'room'])).toBeUndefined()
   await act(async () => { release({ revision: 3, value: { location_id: 'room', direct_units: 0, subtree_units: 0,
     distinct_item_count: 0, direct_quantities: [], subtree_quantities: [] } }) })
-  expect(screen.getByText('登入狀態已變更，位置統計已清除。')).toBeVisible()
+  expect(screen.getByText(locationSessionClear.sessionClearedHelp)).toBeVisible()
   expect(screen.queryByText('此位置的個體')).not.toBeInTheDocument()
 })
 
@@ -307,7 +326,7 @@ it('does not resume a restored summary after session-clear during revalidation',
   await waitFor(() => expect(release).toBeTypeOf('function'))
   act(() => { notifyPageSuspended() })
   await act(async () => { release(administrator!) })
-  expect(screen.getByText('登入狀態已變更，位置統計已清除。')).toBeVisible()
+  expect(screen.getByText(locationSessionClear.sessionClearedHelp)).toBeVisible()
   expect(screen.queryByText('1500')).not.toBeInTheDocument()
   expect(api.fetchLocationSummary).toHaveBeenCalledTimes(1)
 })

@@ -9,7 +9,11 @@ import { catalogReturnPath } from '@/lib/catalog-navigation'
 import { messages } from '@/lib/messages'
 import { subscribeSessionCleared } from '@/lib/session-lifecycle'
 
-export function SessionClearBoundary({ children, resolveReturnPath = catalogReturnPath }: { children: ReactNode; resolveReturnPath?: (value: unknown) => string | undefined }) {
+type SessionClearLabels = { sessionCleared: string; sessionClearedHelp: string; sessionClearedUncertain: string }
+
+export function SessionClearBoundary({ children, resolveReturnPath = catalogReturnPath, fallbackReturnPath = '/items', labels = messages.owned }: {
+  children: ReactNode; resolveReturnPath?: (value: unknown) => string | undefined; fallbackReturnPath?: string; labels?: SessionClearLabels
+}) {
   const client = useQueryClient(), route = useLocation()
   const [cleared, setCleared] = useState(false)
   const latched = useRef(false)
@@ -24,9 +28,9 @@ export function SessionClearBoundary({ children, resolveReturnPath = catalogRetu
     else setCleared(true)
   }), [client])
   if (cleared) {
-    const returnTo = resolveReturnPath(route.pathname + route.search) ?? '/items'
+    const returnTo = resolveReturnPath(route.pathname + route.search) ?? fallbackReturnPath
     const notice = typeof route.state?.scanToken === 'string' && route.state.scanToken.length === 36 ? 'scanHandoffLost' : 'expired'
-    const text = messages.owned
+    const text = labels
     return <div className="max-w-3xl py-8"><Alert role="alert" className="space-y-3 p-4"><AlertTitle>{text.sessionCleared}</AlertTitle><AlertDescription className="space-y-3 text-base leading-relaxed"><p>{text.sessionClearedHelp}</p><p>{text.sessionClearedUncertain}</p><Button asChild variant="outline" className={control}><Link to="/login" state={{ notice, returnTo }}>{messages.scan.signIn}</Link></Button></AlertDescription></Alert></div>
   }
   return children
