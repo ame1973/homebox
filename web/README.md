@@ -16,7 +16,7 @@ The bundled ZXing and transitive dependency notices are also available from the 
 
 ## Install and run
 
-Use Linux/WSL2, Node 26.15.0 (see `../.node-version`), npm 11.21.3, and the Go version in `../server/go.mod`. The container builder still uses Node 24.14.1; its Node 26 migration has not been validated. Node type definitions remain on major 24 pending the broader dependency update. From the repository root:
+Use Linux/WSL2, Node 26.15.0 (see `../.node-version`), npm 11.21.3, and the Go version in `../server/go.mod`. The digest-pinned container frontend builder uses the same Node version. Node 24.14.1 remains accepted during migration, and Node type definitions remain on major 24 pending the broader dependency update. From the repository root:
 
 ```sh
 make setup-web build-web build
