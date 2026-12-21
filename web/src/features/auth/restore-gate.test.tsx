@@ -7,6 +7,7 @@ import * as auth from '@/lib/api/auth'
 import { ApiError } from '@/lib/api/client'
 import { messages } from '@/lib/messages'
 import { createQueryClient } from '@/lib/query'
+import { holdingRestore } from '@/features/holdings/restore-messages'
 import { RestoreGate } from './restore-gate'
 
 vi.mock('@/lib/api/auth', async (original) => ({ ...await original<typeof import('@/lib/api/auth')>(), fetchAdmin: vi.fn() }))
@@ -90,6 +91,27 @@ it.each([
   await userEvent.setup().click(await screen.findByRole('link', { name: label }))
   expect(router.state.location.pathname).toBe(target)
   expect(router.state.location.state).toEqual(state)
+  expect(onLeave).toHaveBeenCalledOnce()
+})
+
+it.each([
+  { path: '/items/item/stock/receive?location=target', mandatory: false, target: '/login', state: { notice: 'expired', returnTo: '/items/item/stock/receive?location=target' } },
+  { path: '/items/item/stock/receive?location=target&note=private', mandatory: false, target: '/login', state: { notice: 'expired', returnTo: '/items' } },
+  { path: '/units/unit/move', mandatory: true, target: '/settings/account', state: { returnTo: '/units/unit/move' } },
+])('restores only a safe holding return path after authentication: $path', async ({ path, mandatory, target, state }) => {
+  if (mandatory) vi.mocked(auth.fetchAdmin).mockResolvedValueOnce({ ...owner, must_change_password: true })
+  else vi.mocked(auth.fetchAdmin).mockRejectedValueOnce(new ApiError('AUTHENTICATION_REQUIRED', { status: 401 }))
+  const client = createQueryClient(), onLeave = vi.fn()
+  const router = createMemoryRouter([{ path: '/', element: <RestoreGate kind="holding" restored generation={0} returnPath={path} onLeave={onLeave} /> },
+    { path: '/login', element: <p>Login</p> }, { path: '/settings/account', element: <p>Account</p> }])
+  const view = render(<QueryClientProvider client={client}><RouterProvider router={router} /></QueryClientProvider>)
+  disposers.push(() => { view.unmount(); router.dispose(); client.clear() })
+  expect(screen.getByRole('heading', { name: holdingRestore.title })).toHaveFocus()
+  expect(screen.getByText(holdingRestore.help)).toBeVisible()
+  await userEvent.setup().click(await screen.findByRole('link', { name: mandatory ? messages.scan.restorePassword : messages.scan.signIn }))
+  expect(router.state.location.pathname).toBe(target)
+  expect(router.state.location.state).toEqual(state)
+  expect(JSON.stringify(router.state.location.state)).not.toContain('private')
   expect(onLeave).toHaveBeenCalledOnce()
 })
 

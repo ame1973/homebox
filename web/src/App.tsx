@@ -37,6 +37,13 @@ const UnitAlias = lazy(() => import('@/features/holdings/holding-page').then((mo
 const LocationsPage = lazy(() => import('@/features/locations/locations-page'))
 const LocationAlias = lazy(() => import('@/features/locations/locations-page').then((module) => ({ default: module.LocationAlias })))
 
+// Keep the suspension boundary aligned with the holding routes below. Match
+// even invalid identities and queries so they cannot bypass privacy cleanup.
+function isHoldingPath(path: string) {
+  return /^\/items\/[^/]+\/(?:holdings|units\/new|stock\/(?:receive|consume|transfer|adjust))\/*$/i.test(path)
+    || /^\/(?:units\/[^/]+(?:\/(?:edit|move|status))?|u\/[^/]+)\/*$/i.test(path)
+}
+
 export default function App() {
   const location = useLocation()
   const client = useQueryClient()
@@ -45,7 +52,7 @@ export default function App() {
   const restoreGuard = useRef(false)
   const restoreFocus = useRef(false)
   const [restoration, setRestoration] = useState<'active' | 'suspended' | 'checking'>('active')
-  const [restoreKind, setRestoreKind] = useState<'scan' | 'item' | 'capture' | 'recovery' | 'sync' | 'version' | 'storage' | 'jobs' | 'reviews'>('scan')
+  const [restoreKind, setRestoreKind] = useState<'scan' | 'item' | 'holding' | 'capture' | 'recovery' | 'sync' | 'version' | 'storage' | 'jobs' | 'reviews'>('scan')
   const [restoreGeneration, setRestoreGeneration] = useState(0)
   useEffect(() => {
     if (restoration === 'active' && (previousPath.current !== location.pathname || restoreFocus.current)) {
@@ -69,15 +76,15 @@ export default function App() {
     const pagehide = () => {
       const marker: unknown = location.state?.scanToken
       const scanMarker = typeof marker === 'string' && marker.length === 36
-      const guarded = restoreGuard.current
-      if (!guarded && location.pathname !== '/scan' && location.pathname !== '/items/new' && location.pathname !== '/photos/capture' && location.pathname !== '/settings/media-recovery' && location.pathname !== '/settings/sync-status' && location.pathname !== '/settings/version' && location.pathname !== '/settings/storage' && location.pathname !== '/settings/ai-jobs' && location.pathname !== '/ai/reviews' && !scanMarker) return
+      const guarded = restoreGuard.current, holding = isHoldingPath(location.pathname)
+      if (!guarded && !holding && location.pathname !== '/scan' && location.pathname !== '/items/new' && location.pathname !== '/photos/capture' && location.pathname !== '/settings/media-recovery' && location.pathname !== '/settings/sync-status' && location.pathname !== '/settings/version' && location.pathname !== '/settings/storage' && location.pathname !== '/settings/ai-jobs' && location.pathname !== '/ai/reviews' && !scanMarker) return
       restoreGuard.current = true
       // Wipe only this page's volatile state; suspension is not a logout in
       // another tab. Commit the redacted screen before the browser freezes it.
       notifyPageSuspended()
       flushSync(() => {
         clearBarcodeHandoff()
-        if (!guarded) setRestoreKind(location.pathname === '/photos/capture' ? 'capture' : location.pathname === '/settings/media-recovery' ? 'recovery' : location.pathname === '/settings/sync-status' ? 'sync' : location.pathname === '/settings/version' ? 'version' : location.pathname === '/settings/storage' ? 'storage' : location.pathname === '/settings/ai-jobs' ? 'jobs' : location.pathname === '/ai/reviews' ? 'reviews' : location.pathname === '/items/new' && !scanMarker ? 'item' : 'scan')
+        if (!guarded) setRestoreKind(holding ? 'holding' : location.pathname === '/photos/capture' ? 'capture' : location.pathname === '/settings/media-recovery' ? 'recovery' : location.pathname === '/settings/sync-status' ? 'sync' : location.pathname === '/settings/version' ? 'version' : location.pathname === '/settings/storage' ? 'storage' : location.pathname === '/settings/ai-jobs' ? 'jobs' : location.pathname === '/ai/reviews' ? 'reviews' : location.pathname === '/items/new' && !scanMarker ? 'item' : 'scan')
         setRestoration('suspended')
       })
       void client.cancelQueries()
