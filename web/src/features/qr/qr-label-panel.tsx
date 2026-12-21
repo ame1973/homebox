@@ -16,7 +16,7 @@ const text = messages.qr
 type Phase = 'ready' | 'suspended' | 'restored' | 'cleared'
 type Issue = 'changed' | 'error' | 'offline' | 'hidden' | undefined
 type Props = {
-  kind: QRLabelKind; id: string; revision: number; online: boolean; checked: boolean; checking: boolean; invalid: boolean
+  kind: QRLabelKind; id: string; revision: number; online: boolean; checked: boolean; checking: boolean; invalid: boolean; restored?: boolean
   onSessionLost: (mandatory: boolean) => void
 }
 type Label = { matrix: PreparedQRLabel; code: string; revision: number; path: string; downloadURL?: string }
@@ -48,11 +48,12 @@ function clearPrintDocument(doc: Document | undefined) {
   try { doc?.body?.replaceChildren() } catch { /* A discarded document may be inaccessible. */ }
 }
 
-export function QRLabelPanel({ kind, id, revision, online, checked, checking, invalid, onSessionLost }: Props) {
-  const headingID = useId(), [phase, setPhase] = useState<Phase>('ready'), [issue, setIssue] = useState<Issue>()
+export function QRLabelPanel({ kind, id, revision, online, checked, checking, invalid, restored = false, onSessionLost }: Props) {
+  const initialPhase: Phase = restored ? 'restored' : 'ready'
+  const headingID = useId(), [phase, setPhase] = useState<Phase>(initialPhase), [issue, setIssue] = useState<Issue>()
   const [visible, setVisible] = useState(document.visibilityState === 'visible'), [working, setWorking] = useState(false), [label, setLabel] = useState<Label>()
   const [printError, setPrintError] = useState(false)
-  const phaseRef = useRef<Phase>('ready'), generation = useRef(0), mounted = useRef(false), pending = useRef(false), request = useRef<AbortController | null>(null)
+  const phaseRef = useRef<Phase>(initialPhase), generation = useRef(0), mounted = useRef(false), pending = useRef(false), request = useRef<AbortController | null>(null)
   const downloadURL = useRef<string | undefined>(undefined), heading = useRef<HTMLHeadingElement>(null), printButton = useRef<HTMLButtonElement>(null)
   const downloadLink = useRef<HTMLAnchorElement>(null), printFrame = useRef<HTMLIFrameElement>(null), actionFocus = useRef({ active: false })
   const printAttempt = useRef<{ frame: HTMLIFrameElement; doc: Document; token: object } | undefined>(undefined)

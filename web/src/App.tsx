@@ -44,6 +44,12 @@ function isHoldingPath(path: string) {
     || /^\/(?:units\/[^/]+(?:\/(?:edit|move|status))?|u\/[^/]+)\/*$/i.test(path)
 }
 
+function isLocationPath(path: string) {
+  return /^\/(?:locations(?:\/[^/]+(?:\/(?:edit|view))?)?|l\/[^/]+)\/*$/i.test(path)
+}
+
+type ContentsScope = 'direct' | 'subtree'
+
 export default function App() {
   const location = useLocation()
   const client = useQueryClient()
@@ -51,8 +57,12 @@ export default function App() {
   const previousPath = useRef(location.pathname)
   const restoreGuard = useRef(false)
   const restoreFocus = useRef(false)
+  // Retain only the non-sensitive contents scope for this history entry.
+  // Reset synchronously on SPA navigation so Back cannot inherit old gates.
+  const [locationState, setLocationState] = useState<{ key: string; scope: ContentsScope; resumed: boolean }>(() => ({ key: location.key, scope: 'subtree', resumed: false }))
+  if (locationState.key !== location.key) setLocationState({ key: location.key, scope: 'subtree', resumed: false })
   const [restoration, setRestoration] = useState<'active' | 'suspended' | 'checking'>('active')
-  const [restoreKind, setRestoreKind] = useState<'scan' | 'item' | 'holding' | 'capture' | 'recovery' | 'sync' | 'version' | 'storage' | 'jobs' | 'reviews'>('scan')
+  const [restoreKind, setRestoreKind] = useState<'scan' | 'item' | 'holding' | 'location' | 'capture' | 'recovery' | 'sync' | 'version' | 'storage' | 'jobs' | 'reviews'>('scan')
   const [restoreGeneration, setRestoreGeneration] = useState(0)
   useEffect(() => {
     if (restoration === 'active' && (previousPath.current !== location.pathname || restoreFocus.current)) {
@@ -76,15 +86,15 @@ export default function App() {
     const pagehide = () => {
       const marker: unknown = location.state?.scanToken
       const scanMarker = typeof marker === 'string' && marker.length === 36
-      const guarded = restoreGuard.current, holding = isHoldingPath(location.pathname)
-      if (!guarded && !holding && location.pathname !== '/scan' && location.pathname !== '/items/new' && location.pathname !== '/photos/capture' && location.pathname !== '/settings/media-recovery' && location.pathname !== '/settings/sync-status' && location.pathname !== '/settings/version' && location.pathname !== '/settings/storage' && location.pathname !== '/settings/ai-jobs' && location.pathname !== '/ai/reviews' && !scanMarker) return
+      const guarded = restoreGuard.current, holding = isHoldingPath(location.pathname), locationScreen = isLocationPath(location.pathname)
+      if (!guarded && !holding && !locationScreen && location.pathname !== '/scan' && location.pathname !== '/items/new' && location.pathname !== '/photos/capture' && location.pathname !== '/settings/media-recovery' && location.pathname !== '/settings/sync-status' && location.pathname !== '/settings/version' && location.pathname !== '/settings/storage' && location.pathname !== '/settings/ai-jobs' && location.pathname !== '/ai/reviews' && !scanMarker) return
       restoreGuard.current = true
       // Wipe only this page's volatile state; suspension is not a logout in
       // another tab. Commit the redacted screen before the browser freezes it.
       notifyPageSuspended()
       flushSync(() => {
         clearBarcodeHandoff()
-        if (!guarded) setRestoreKind(holding ? 'holding' : location.pathname === '/photos/capture' ? 'capture' : location.pathname === '/settings/media-recovery' ? 'recovery' : location.pathname === '/settings/sync-status' ? 'sync' : location.pathname === '/settings/version' ? 'version' : location.pathname === '/settings/storage' ? 'storage' : location.pathname === '/settings/ai-jobs' ? 'jobs' : location.pathname === '/ai/reviews' ? 'reviews' : location.pathname === '/items/new' && !scanMarker ? 'item' : 'scan')
+        if (!guarded) setRestoreKind(holding ? 'holding' : locationScreen ? 'location' : location.pathname === '/photos/capture' ? 'capture' : location.pathname === '/settings/media-recovery' ? 'recovery' : location.pathname === '/settings/sync-status' ? 'sync' : location.pathname === '/settings/version' ? 'version' : location.pathname === '/settings/storage' ? 'storage' : location.pathname === '/settings/ai-jobs' ? 'jobs' : location.pathname === '/ai/reviews' ? 'reviews' : location.pathname === '/items/new' && !scanMarker ? 'item' : 'scan')
         setRestoration('suspended')
       })
       void client.cancelQueries()
@@ -98,7 +108,13 @@ export default function App() {
   useEffect(() => {
     retainBarcodeHandoff(location.state?.scanToken, location.pathname + location.search + location.hash)
   }, [location.pathname, location.search, location.hash, location.state])
-  if (restoration !== 'active') return <RestoreGate kind={restoreKind} restored={restoration === 'checking'} generation={restoreGeneration} returnPath={location.pathname + location.search} onLeave={() => { restoreGuard.current = false; restoreFocus.current = true; setRestoration('active') }} />
+  if (restoration !== 'active') return <RestoreGate kind={restoreKind} restored={restoration === 'checking'} generation={restoreGeneration} returnPath={location.pathname + location.search} onLeave={() => {
+    if (restoreKind === 'location') setLocationState((current) => current.key === location.key ? { ...current, resumed: true } : { key: location.key, scope: 'subtree', resumed: true })
+    restoreGuard.current = false; restoreFocus.current = true; setRestoration('active')
+  }} />
+  const locationRestored = locationState.key === location.key && locationState.resumed
+  const initialContentsScope = locationState.key === location.key ? locationState.scope : 'subtree'
+  const rememberContentsScope = (scope: ContentsScope) => setLocationState((current) => current.key === location.key && current.scope === scope ? current : { key: location.key, scope, resumed: current.key === location.key && current.resumed })
   return (
     <div className="safe-page mx-auto flex min-h-dvh max-w-5xl flex-col">
       <a href="#main" onClick={(event) => { event.preventDefault(); main.current?.focus() }} className="sr-only z-50 rounded-md bg-primary p-3 text-primary-foreground focus:not-sr-only focus:absolute focus:top-2">{messages.app.skip}</a>
@@ -140,11 +156,11 @@ export default function App() {
               <Route path="/settings/tags" element={<SettingsPage key={location.key} kind="tags" mode="list" />} />
               <Route path="/settings/tags/new" element={<SettingsPage key={location.key} kind="tags" mode="create" />} />
               <Route path="/settings/tags/:id/edit" element={<SettingsPage key={location.key} kind="tags" mode="edit" />} />
-              <Route path="/locations" element={<LocationsPage key={location.key} mode="list" />} />
-              <Route path="/locations/new" element={<LocationsPage key={location.key} mode="create" />} />
-              <Route path="/locations/:id/view" element={<LocationsPage key={location.key} mode="detail" />} />
-              <Route path="/locations/:id" element={<LocationsPage key={location.key} mode="detail" />} />
-              <Route path="/locations/:id/edit" element={<LocationsPage key={location.key} mode="edit" />} />
+              <Route path="/locations" element={<LocationsPage key={location.key} mode="list" restored={locationRestored} />} />
+              <Route path="/locations/new" element={<LocationsPage key={location.key} mode="create" restored={locationRestored} />} />
+              <Route path="/locations/:id/view" element={<LocationsPage key={location.key} mode="detail" restored={locationRestored} initialContentsScope={initialContentsScope} onContentsScopeChange={rememberContentsScope} />} />
+              <Route path="/locations/:id" element={<LocationsPage key={location.key} mode="detail" restored={locationRestored} initialContentsScope={initialContentsScope} onContentsScopeChange={rememberContentsScope} />} />
+              <Route path="/locations/:id/edit" element={<LocationsPage key={location.key} mode="edit" restored={locationRestored} />} />
               <Route path="/scan" element={<ScanPage key={location.key} />} />
               <Route path="/items" element={<CatalogPage key={location.key} mode="list" />} />
               <Route path="/items/new" element={<CatalogPage key={location.key} mode="create" />} />

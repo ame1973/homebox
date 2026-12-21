@@ -38,10 +38,12 @@ test('redacts contents before actual BFCache and requires a fresh session and ex
   const initialReads = reads, initialSessionReads = sessionReads
   await leaveDocument(page, false); await returnFromBFCache(page, diagnostics)
   expect(await page.evaluate(() => (window as Window & { __contentsRedacted?: boolean }).__contentsRedacted)).toBe(true)
+  await page.getByRole('button', { name: messages.scan.restoreContinue }).click()
   await expect(region.getByText(text.contentsRestore)).toBeVisible()
   await expect(region.getByText(text.contentsUnits, { exact: true })).toHaveCount(0)
   expect(reads).toBe(initialReads)
-  await region.getByRole('button', { name: text.contentsContinue }).click()
+  const resume = region.getByRole('button', { name: text.contentsContinue })
+  await expect(resume).toHaveAttribute('aria-disabled', 'false'); await resume.click()
   await expect(region.getByText(text.contentsUnits, { exact: true })).toBeVisible()
   await expect(region.getByRole('heading', { name: text.contentsTitle })).toBeFocused()
   expect(sessionReads).toBeGreaterThan(initialSessionReads)

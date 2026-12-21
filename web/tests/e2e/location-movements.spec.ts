@@ -1,5 +1,6 @@
 import AxeBuilder from '@axe-core/playwright'
 import type { Page } from '@playwright/test'
+import { locationSessionClear } from '../../src/features/locations/session-messages.ts'
 import { messages } from '../../src/lib/messages.ts'
 import { quoteExactText } from '../../src/lib/text-literal.ts'
 import { test, expect } from './auth-fixture.ts'
@@ -105,11 +106,13 @@ for (const transport of ['storage', 'broadcast'] as const) test(`discards a late
   }, transport)
   await provision(page, application)
   await page.goto(`/locations/${movementRoot}`); await open(page)
-  let started!: () => void, release!: () => void
+  let started!: () => void, release!: () => void, delivered!: () => void
   const requested = new Promise<void>((resolve) => { started = resolve }), gate = new Promise<void>((resolve) => { release = resolve })
+  const finished = new Promise<void>((resolve) => { delivered = resolve })
   await page.route((url) => url.pathname === `/api/v1/locations/${movementRoot}/movements`, async (route) => {
     const response = await route.fetch(); started(); await gate
-    await route.fulfill({ response }).catch(() => {})
+    try { await route.fulfill({ response }) } catch { /* Session clearance may abort the response. */ }
+    finally { delivered() }
   })
   const other = await context.newPage()
   try {
@@ -117,10 +120,11 @@ for (const transport of ['storage', 'broadcast'] as const) test(`discards a late
     await other.goto('/settings/account')
     await other.getByRole('button', { name: messages.auth.logout, exact: true }).click()
     await other.getByRole('alertdialog').getByRole('button', { name: messages.auth.logout, exact: true }).click()
-    await expect(panel(page).getByText(text.movementsCleared)).toBeVisible()
-    release()
-    await expect(panel(page).getByText(quoteExactText(firstMovement), { exact: true })).toHaveCount(0)
-    await expect(panel(page).getByText(text.movementsCleared)).toBeVisible()
+    await expect(page.getByText(locationSessionClear.sessionClearedHelp)).toBeVisible()
+    await expect(panel(page)).toHaveCount(0)
+    release(); await finished
+    await expect(page.getByText(quoteExactText(firstMovement), { exact: true })).toHaveCount(0)
+    await expect(page.getByText(locationSessionClear.sessionClearedHelp)).toBeVisible()
   } finally { release(); await other.close() }
 })
 
@@ -201,11 +205,13 @@ for (const transport of ['storage', 'broadcast'] as const) test(`clears a delete
     } })
   }, transport)
   await provision(page, application); await page.goto('/locations'); await selectDeletedOwner(page)
-  let started!: () => void, release!: () => void
+  let started!: () => void, release!: () => void, delivered!: () => void
   const requested = new Promise<void>((resolve) => { started = resolve }), gate = new Promise<void>((resolve) => { release = resolve })
+  const finished = new Promise<void>((resolve) => { delivered = resolve })
   await page.route((url) => url.pathname === '/api/v1/location-movements', async (route) => {
     const response = await route.fetch(); started(); await gate
-    await route.fulfill({ response }).catch(() => {})
+    try { await route.fulfill({ response }) } catch { /* Session clearance may abort the response. */ }
+    finally { delivered() }
   })
   const other = await context.newPage()
   try {
@@ -213,11 +219,12 @@ for (const transport of ['storage', 'broadcast'] as const) test(`clears a delete
     await other.goto('/settings/account')
     await other.getByRole('button', { name: messages.auth.logout, exact: true }).click()
     await other.getByRole('alertdialog').getByRole('button', { name: messages.auth.logout, exact: true }).click()
-    await expect(lookup(page).getByText(text.movementLookupCleared)).toBeVisible()
-    await expect(lookup(page).getByRole('textbox', { name: text.movementLookupID })).toHaveCount(0)
+    await expect(page.getByText(locationSessionClear.sessionClearedHelp)).toBeVisible()
+    await expect(lookup(page)).toHaveCount(0)
     await expect(page.getByRole('region', { name: text.movementsTitle, exact: true })).toHaveCount(0)
-    release()
-    await expect(lookup(page).getByText(text.movementLookupCleared)).toBeVisible()
+    release(); await finished
+    await expect(page.getByText(locationSessionClear.sessionClearedHelp)).toBeVisible()
+    await expect(page.locator('body')).not.toContainText(quoteExactText(deletedMovementOwner))
   } finally { release(); await other.close() }
 })
 

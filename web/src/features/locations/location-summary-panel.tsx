@@ -18,6 +18,7 @@ type Props = {
   checked: boolean
   checking: boolean
   invalid: boolean
+  restored?: boolean
   revalidate: () => Promise<boolean>
   onSessionLost: (mandatory: boolean) => void
 }
@@ -32,10 +33,11 @@ function Quantities({ title, values }: { title: string; values: LocationSummary[
   </section>
 }
 
-export function LocationSummaryPanel({ id, revision, online, checked, checking, invalid, revalidate, onSessionLost }: Props) {
-  const client = useQueryClient(), [phase, setPhase] = useState<Phase>('ready')
+export function LocationSummaryPanel({ id, revision, online, checked, checking, invalid, restored = false, revalidate, onSessionLost }: Props) {
+  const initialPhase: Phase = restored ? 'restored' : 'ready'
+  const client = useQueryClient(), [phase, setPhase] = useState<Phase>(initialPhase)
   const [working, setWorking] = useState(false), [refreshError, setRefreshError] = useState(false)
-  const phaseRef = useRef<Phase>('ready'), generation = useRef(0), mounted = useRef(false), pending = useRef(false), reported = useRef(false)
+  const phaseRef = useRef<Phase>(initialPhase), generation = useRef(0), mounted = useRef(false), pending = useRef(false), reported = useRef(false)
   const heading = useRef<HTMLHeadingElement>(null), resumeButton = useRef<HTMLButtonElement>(null), focusAfterResume = useRef(false)
   const query = useQuery({ queryKey: ['locations', 'summary', id], queryFn: ({ signal }) => fetchLocationSummary(id, signal),
     enabled: online && checked && phase === 'ready', staleTime: 0, gcTime: 0, retry: false, refetchOnWindowFocus: false, refetchOnReconnect: false })

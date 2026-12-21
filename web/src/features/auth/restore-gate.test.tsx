@@ -8,6 +8,7 @@ import { ApiError } from '@/lib/api/client'
 import { messages } from '@/lib/messages'
 import { createQueryClient } from '@/lib/query'
 import { holdingRestore } from '@/features/holdings/restore-messages'
+import { locationRestore } from '@/features/locations/session-messages'
 import { RestoreGate } from './restore-gate'
 
 vi.mock('@/lib/api/auth', async (original) => ({ ...await original<typeof import('@/lib/api/auth')>(), fetchAdmin: vi.fn() }))
@@ -111,6 +112,25 @@ it.each([
   await userEvent.setup().click(await screen.findByRole('link', { name: mandatory ? messages.scan.restorePassword : messages.scan.signIn }))
   expect(router.state.location.pathname).toBe(target)
   expect(router.state.location.state).toEqual(state)
+  expect(JSON.stringify(router.state.location.state)).not.toContain('private')
+  expect(onLeave).toHaveBeenCalledOnce()
+})
+
+it.each([
+  { path: '/locations/new?parent=room', expected: '/locations/new?parent=room' },
+  { path: '/locations/new?parent=room&note=private', expected: '/items' },
+])('forwards only a validated location route after expired restore: $path', async ({ path, expected }) => {
+  vi.mocked(auth.fetchAdmin).mockRejectedValueOnce(new ApiError('AUTHENTICATION_REQUIRED', { status: 401 }))
+  const client = createQueryClient(), onLeave = vi.fn()
+  const router = createMemoryRouter([{ path: '/', element: <RestoreGate kind="location" restored generation={0} returnPath={path} onLeave={onLeave} /> },
+    { path: '/login', element: <p>Login</p> }])
+  const view = render(<QueryClientProvider client={client}><RouterProvider router={router} /></QueryClientProvider>)
+  disposers.push(() => { view.unmount(); router.dispose(); client.clear() })
+  expect(screen.getByRole('heading', { name: locationRestore.title })).toHaveFocus()
+  expect(screen.getByText(locationRestore.help)).toBeVisible()
+  await userEvent.setup().click(await screen.findByRole('link', { name: messages.scan.signIn }))
+  expect(router.state.location.pathname).toBe('/login')
+  expect(router.state.location.state).toEqual({ notice: 'expired', returnTo: expected })
   expect(JSON.stringify(router.state.location.state)).not.toContain('private')
   expect(onLeave).toHaveBeenCalledOnce()
 })

@@ -35,6 +35,8 @@ import type { LocationCommand, LocationResult } from './commands'
 const text = messages.locations
 const control = 'min-h-12 h-auto whitespace-normal py-3 text-base! leading-normal transition-colors'
 type Mode = 'list' | 'detail' | 'create' | 'edit'
+type ContentsScope = 'direct' | 'subtree'
+type Props = { mode: Mode; restored?: boolean; initialContentsScope?: ContentsScope; onContentsScopeChange?: (scope: ContentsScope) => void }
 
 export function LocationAlias() {
   const { id } = useParams()
@@ -42,11 +44,11 @@ export function LocationAlias() {
   return path ? <Navigate to={path} replace /> : <section className="space-y-4 py-10"><h1 className="text-3xl font-semibold">{text.missing}</h1><p>{text.missingHelp}</p><Link to="/locations" className="inline-flex min-h-12 items-center underline">{text.back}</Link></section>
 }
 
-export default function LocationsPage(props: { mode: Mode }) {
+export default function LocationsPage(props: Props) {
   return <SessionClearBoundary resolveReturnPath={locationReturnPath} fallbackReturnPath="/locations" labels={locationSessionClear}><LocationsPageContent {...props} /></SessionClearBoundary>
 }
 
-function LocationsPageContent({ mode }: { mode: Mode }) {
+function LocationsPageContent({ mode, restored = false, initialContentsScope = 'subtree', onContentsScopeChange }: Props) {
   const route = useLocation()
   const navigate = useNavigate()
   const client = useQueryClient()
@@ -152,16 +154,16 @@ function LocationsPageContent({ mode }: { mode: Mode }) {
                       <dl className="space-y-4 rounded-lg border bg-card p-5">
                         {[[text.movementsOwner, quoteExactText(record.id)], [text.status, record.status === 'active' ? text.active : text.archived], [text.kind, isKnownKind(record.kind) ? text.kinds[record.kind] : record.kind], [text.sortOrder, String(record.sort_order)], [text.version, String(record.revision)], [text.description, record.description || text.emptyValue]].map(([label, value]) => <div key={label} className="space-y-1"><dt className="text-sm text-muted-foreground">{label}</dt><dd className="whitespace-pre-wrap text-base leading-relaxed [overflow-wrap:anywhere]">{value}</dd></div>)}
                       </dl>
-                      <QRLabelPanel key={`qr:${record.id}:${record.revision}`} kind="location" id={record.id} revision={record.revision} online={online}
+                      <QRLabelPanel key={`qr:${record.id}:${record.revision}`} kind="location" id={record.id} revision={record.revision} online={online} restored={restored}
                         checked={authorized && auth.isFetchedAfterMount && treeQuery.isFetchedAfterMount && recordQuery.isFetchedAfterMount}
                         checking={isReading} invalid={!!readError || inconsistentRecord || transitioning} onSessionLost={(mandatory) => { allowNavigation(); sessionLost(mandatory) }} />
-                      <LocationSummaryPanel key={`summary:${record.id}`} id={record.id} revision={record.revision} online={online} checked={authorized && auth.isFetchedAfterMount}
+                      <LocationSummaryPanel key={`summary:${record.id}`} id={record.id} revision={record.revision} online={online} checked={authorized && auth.isFetchedAfterMount} restored={restored}
                         checking={isReading} invalid={!!readError || inconsistentRecord} revalidate={revalidateLocation}
                         onSessionLost={(mandatory) => { allowNavigation(); sessionLost(mandatory) }} />
-                      <LocationContentsPanel key={`contents:${record.id}`} id={record.id} revision={record.revision} online={online} checked={authorized && auth.isFetchedAfterMount}
-                        checking={isReading} invalid={!!readError || inconsistentRecord} revalidate={revalidateLocation}
+                      <LocationContentsPanel key={`contents:${record.id}`} id={record.id} revision={record.revision} online={online} checked={authorized && auth.isFetchedAfterMount} restored={restored}
+                        initialScope={initialContentsScope} onScopeChange={onContentsScopeChange} checking={isReading} invalid={!!readError || inconsistentRecord} revalidate={revalidateLocation}
                         onSessionLost={(mandatory) => { allowNavigation(); sessionLost(mandatory) }} />
-                      <LocationMovementsPanel key={`movements:${record.id}`} id={record.id} revision={record.revision} online={online} checked={authorized && auth.isFetchedAfterMount}
+                      <LocationMovementsPanel key={`movements:${record.id}`} id={record.id} revision={record.revision} online={online} checked={authorized && auth.isFetchedAfterMount} restored={restored}
                         checking={isReading} invalid={!!readError || inconsistentRecord} revalidate={revalidateLocation}
                         onSessionLost={(mandatory) => { allowNavigation(); sessionLost(mandatory) }} />
                       <Button asChild variant="outline" className={control}><Link to={mediaOwnerRoute({ kind: 'location', id: record.id })}>{messages.media.nav}</Link></Button>
@@ -179,7 +181,7 @@ function LocationsPageContent({ mode }: { mode: Mode }) {
               {treeQuery.dataUpdatedAt > 0 && <p className="text-sm text-muted-foreground">{text.readAt}：{new Intl.DateTimeFormat('zh-TW', { dateStyle: 'short', timeStyle: 'short' }).format(treeQuery.dataUpdatedAt)}</p>}
               <LocationReviewDialog operation={operation} tree={tree} online={online} onReadCurrent={readCurrent} />
             </>}
-    {mode === 'list' && authorized && <LocationMovementLookup online={online} checked={auth.isFetchedAfterMount} checking={auth.isFetching} invalid={auth.isError}
+    {mode === 'list' && authorized && <LocationMovementLookup online={online} checked={auth.isFetchedAfterMount} checking={auth.isFetching} invalid={auth.isError} restored={restored}
       revalidate={revalidateSession} onSessionLost={(mandatory) => { allowNavigation(); sessionLost(mandatory) }} />}
   </div>
 }

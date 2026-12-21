@@ -1,5 +1,6 @@
 import AxeBuilder from '@axe-core/playwright'
 import type { Page } from '@playwright/test'
+import { locationSessionClear } from '../../src/features/locations/session-messages.ts'
 import { messages } from '../../src/lib/messages.ts'
 import { test, expect } from './auth-fixture.ts'
 import { noOverflow, provision, watchDomainWrites, writeContext } from './domain-helpers.ts'
@@ -101,13 +102,15 @@ for (const transport of ['storage', 'broadcast'] as const) test(`discards a late
   const root = await post(page, application.url, '/api/v1/locations', { name: '安全位置', code: 'SUMMARY-LOGOUT' })
   await page.goto(`/locations/${root.id}`)
   await expect(amount(page, text.summaryDirectUnits)).toHaveText('0')
-  let started!: () => void, release!: () => void
+  let started!: () => void, release!: () => void, delivered!: () => void
   const requested = new Promise<void>((resolve) => { started = resolve })
   const gate = new Promise<void>((resolve) => { release = resolve })
+  const finished = new Promise<void>((resolve) => { delivered = resolve })
   await page.route((url) => url.pathname === `/api/v1/locations/${root.id}/summary`, async (route) => {
     const response = await route.fetch()
     started(); await gate
-    await route.fulfill({ response }).catch(() => {})
+    try { await route.fulfill({ response }) } catch { /* Session clearance may abort the response. */ }
+    finally { delivered() }
   })
   const other = await context.newPage()
   try {
@@ -116,10 +119,11 @@ for (const transport of ['storage', 'broadcast'] as const) test(`discards a late
     await other.goto('/settings/account')
     await other.getByRole('button', { name: messages.auth.logout, exact: true }).click()
     await other.getByRole('alertdialog').getByRole('button', { name: messages.auth.logout, exact: true }).click()
-    await expect(panel(page).getByText(text.summaryCleared)).toBeVisible()
-    release()
-    await expect(panel(page).getByText(text.summaryDirectUnits, { exact: true })).toHaveCount(0)
-    await expect(panel(page).getByText(text.summaryCleared)).toBeVisible()
+    await expect(page.getByText(locationSessionClear.sessionClearedHelp)).toBeVisible()
+    await expect(panel(page)).toHaveCount(0)
+    release(); await finished
+    await expect(page.getByText(text.summaryDirectUnits, { exact: true })).toHaveCount(0)
+    await expect(page.getByText(locationSessionClear.sessionClearedHelp)).toBeVisible()
   } finally { release(); await other.close() }
 })
 

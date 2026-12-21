@@ -43,6 +43,16 @@ async function generate() {
 }
 
 describe('local QR label panel', () => {
+  it('requires explicit fresh checks when remounted after page restoration', async () => {
+    render(<QRLabelPanel {...props} restored />)
+    expect(screen.getByText(text.restore)).toBeVisible()
+    expect(screen.queryByRole('img')).not.toBeInTheDocument()
+    expect(auth.fetchAdmin).not.toHaveBeenCalled(); expect(qr.prepareQRLabel).not.toHaveBeenCalled()
+    await userEvent.setup().click(screen.getByRole('button', { name: text.continue }))
+    expect(await screen.findByRole('img', { name: text.locationImage })).toBeVisible()
+    expect(auth.fetchAdmin).toHaveBeenCalledTimes(2); expect(locations.fetchLocation).toHaveBeenCalledTimes(2)
+  })
+
   it('generates an exact same-origin Location label only after explicit session and source checks', async () => {
     render(<QRLabelPanel {...props} />)
     expect(auth.fetchAdmin).not.toHaveBeenCalled(); expect(locations.fetchLocation).not.toHaveBeenCalled(); expect(qr.prepareQRLabel).not.toHaveBeenCalled()

@@ -12,14 +12,15 @@ import { LocationMovementsPanel } from './location-movements-panel'
 const text = messages.locations
 type Phase = 'ready' | 'suspended' | 'restored' | 'cleared'
 type Props = {
-  online: boolean; checked: boolean; checking: boolean; invalid: boolean
+  online: boolean; checked: boolean; checking: boolean; invalid: boolean; restored?: boolean
   revalidate: () => Promise<boolean>; onSessionLost: (mandatory: boolean) => void
 }
 
-export function LocationMovementLookup({ online, checked, checking, invalid, revalidate, onSessionLost }: Props) {
-  const [phase, setPhase] = useState<Phase>('ready'), [raw, setRaw] = useState(''), [format, setFormat] = useState<'plain' | 'json'>('plain')
+export function LocationMovementLookup({ online, checked, checking, invalid, restored = false, revalidate, onSessionLost }: Props) {
+  const initialPhase: Phase = restored ? 'restored' : 'ready'
+  const [phase, setPhase] = useState<Phase>(initialPhase), [raw, setRaw] = useState(''), [format, setFormat] = useState<'plain' | 'json'>('plain')
   const [selected, setSelected] = useState<{ id: string; generation: number }>(), [error, setError] = useState(false), [working, setWorking] = useState(false), [resumeError, setResumeError] = useState(false)
-  const phaseRef = useRef<Phase>('ready'), generation = useRef(0), selectedGeneration = useRef(0), mounted = useRef(false), pending = useRef(false)
+  const phaseRef = useRef<Phase>(initialPhase), generation = useRef(0), selectedGeneration = useRef(0), mounted = useRef(false), pending = useRef(false)
   const heading = useRef<HTMLHeadingElement>(null), resumeButton = useRef<HTMLButtonElement>(null), focusAfterResume = useRef(false)
 
   useLayoutEffect(() => {

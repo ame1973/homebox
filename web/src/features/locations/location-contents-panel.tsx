@@ -21,6 +21,7 @@ type Phase = 'ready' | 'suspended' | 'restored' | 'cleared'
 type Issue = 'error' | 'changed' | 'offline' | undefined
 type Props = {
   id: string; revision: number; online: boolean; checked: boolean; checking: boolean; invalid: boolean
+  restored?: boolean; initialScope?: Scope; onScopeChange?: (scope: Scope) => void
   revalidate: () => Promise<boolean>; onSessionLost: (mandatory: boolean) => void
 }
 
@@ -66,11 +67,12 @@ function ContentsRows({ data }: { data: LocationContents }) {
   </div>
 }
 
-export function LocationContentsPanel({ id, revision, online, checked, checking, invalid, revalidate, onSessionLost }: Props) {
-  const [phase, setPhase] = useState<Phase>('ready'), [scope, setScope] = useState<Scope>('subtree')
+export function LocationContentsPanel({ id, revision, online, checked, checking, invalid, restored = false, initialScope = 'subtree', onScopeChange, revalidate, onSessionLost }: Props) {
+  const initialPhase: Phase = restored ? 'restored' : 'ready'
+  const [phase, setPhase] = useState<Phase>(initialPhase), [scope, setScope] = useState<Scope>(initialScope)
   const [opened, setOpened] = useState(false), [working, setWorking] = useState(false), [issue, setIssue] = useState<Issue>()
   const [trail, setTrail] = useState<ContentsTrail>([]), [index, setIndex] = useState(0)
-  const phaseRef = useRef<Phase>('ready'), generation = useRef(0), mounted = useRef(false), pending = useRef(false)
+  const phaseRef = useRef<Phase>(initialPhase), generation = useRef(0), mounted = useRef(false), pending = useRef(false)
   const request = useRef<AbortController | null>(null), trailRef = useRef<ContentsTrail>([])
   const heading = useRef<HTMLHeadingElement>(null), resumeButton = useRef<HTMLButtonElement>(null), focusAfterResume = useRef(false)
 
@@ -109,7 +111,7 @@ export function LocationContentsPanel({ id, revision, online, checked, checking,
     pending.current = true; setWorking(true); setIssue(undefined)
     const current = ++generation.current, controller = new AbortController()
     request.current = controller
-    if (reset) { trailRef.current = []; setTrail([]); setIndex(0); setScope(selected); setOpened(true) }
+    if (reset) { trailRef.current = []; setTrail([]); setIndex(0); setScope(selected); onScopeChange?.(selected); setOpened(true) }
     const stale = () => !mounted.current || generation.current !== current || controller.signal.aborted
     try {
       const valid = await revalidate()

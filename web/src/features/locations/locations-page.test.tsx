@@ -14,7 +14,7 @@ import * as qr from '@/lib/qr-label-client'
 import { encodeQRLabel } from '@/lib/qr-label-encode'
 import { makeQRLabelLink } from '@/lib/qr-label-link'
 import { notifyPageSuspended } from '@/lib/session-lifecycle'
-import { locationSessionClear } from './session-messages'
+import { locationRestore, locationSessionClear } from './session-messages'
 
 vi.mock('@/lib/api/client', async (original) => ({ ...await original<typeof import('@/lib/api/client')>(), fetchHealth: vi.fn().mockResolvedValue({ status: 'ok' }) }))
 vi.mock('@/lib/api/auth', async (original) => ({ ...await original<typeof import('@/lib/api/auth')>(), fetchAdmin: vi.fn(), fetchCSRF: vi.fn(), login: vi.fn() }))
@@ -267,9 +267,11 @@ it.each([false, true])('restores focus after continuation only when the user has
   expect(await screen.findByText('1500')).toBeVisible()
   act(() => { window.dispatchEvent(new PageTransitionEvent('pagehide', { persisted: true })) })
   act(() => { window.dispatchEvent(new PageTransitionEvent('pageshow', { persisted: true })) })
+  await user.click(await screen.findByRole('button', { name: messages.scan.restoreContinue }))
+  const button = await screen.findByRole('button', { name: '確認登入並重新讀取' })
+  await waitFor(() => expect(button).toHaveAttribute('aria-disabled', 'false'))
   let release!: (value: auth.Admin) => void
   vi.mocked(auth.fetchAdmin).mockImplementationOnce(() => new Promise((resolve) => { release = resolve }))
-  const button = screen.getByRole('button', { name: '確認登入並重新讀取' })
   await user.click(button)
   await waitFor(() => expect(release).toBeTypeOf('function'))
   expect(button).toHaveFocus()
@@ -320,9 +322,13 @@ it('does not resume a restored summary after session-clear during revalidation',
   expect(await screen.findByText('1500')).toBeVisible()
   act(() => { window.dispatchEvent(new PageTransitionEvent('pagehide', { persisted: true })) })
   act(() => { window.dispatchEvent(new PageTransitionEvent('pageshow', { persisted: true })) })
+  expect(await screen.findByRole('heading', { name: locationRestore.title })).toBeVisible()
+  await userEvent.setup().click(await screen.findByRole('button', { name: messages.scan.restoreContinue }))
+  const resume = await screen.findByRole('button', { name: '確認登入並重新讀取' })
+  await waitFor(() => expect(resume).toHaveAttribute('aria-disabled', 'false'))
   let release!: (value: auth.Admin) => void
   vi.mocked(auth.fetchAdmin).mockImplementationOnce(() => new Promise((resolve) => { release = resolve }))
-  await userEvent.setup().click(screen.getByRole('button', { name: '確認登入並重新讀取' }))
+  await userEvent.setup().click(resume)
   await waitFor(() => expect(release).toBeTypeOf('function'))
   act(() => { notifyPageSuspended() })
   await act(async () => { release(administrator!) })
@@ -339,9 +345,14 @@ it('redacts summary before pagehide and requires fresh session plus explicit con
   expect(screen.queryByText('1500')).not.toBeInTheDocument()
   expect(client.getQueryData(['locations', 'summary', 'room'])).toBeUndefined()
   act(() => { window.dispatchEvent(new PageTransitionEvent('pageshow', { persisted: true })) })
-  expect(screen.getByText('離開前的位置統計已清除。重新確認登入後再讀取。')).toBeVisible()
+  expect(await screen.findByRole('heading', { name: locationRestore.title })).toBeVisible()
   expect(api.fetchLocationSummary).toHaveBeenCalledTimes(1)
-  await userEvent.setup().click(screen.getByRole('button', { name: '確認登入並重新讀取' }))
+  await userEvent.setup().click(await screen.findByRole('button', { name: messages.scan.restoreContinue }))
+  expect(await screen.findByText('離開前的位置統計已清除。重新確認登入後再讀取。')).toBeVisible()
+  expect(api.fetchLocationSummary).toHaveBeenCalledTimes(1)
+  const resume = screen.getByRole('button', { name: '確認登入並重新讀取' })
+  await waitFor(() => expect(resume).toHaveAttribute('aria-disabled', 'false'))
+  await userEvent.setup().click(resume)
   expect(await screen.findByText('1500')).toBeVisible()
   expect(vi.mocked(auth.fetchAdmin).mock.calls.length).toBeGreaterThan(checks)
   expect(api.fetchLocationSummary).toHaveBeenCalledTimes(2)

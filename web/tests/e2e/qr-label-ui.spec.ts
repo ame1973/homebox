@@ -5,6 +5,7 @@ import { join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import type { Page } from '@playwright/test'
 import { build } from 'vite'
+import { locationSessionClear } from '../../src/features/locations/session-messages.ts'
 import { messages } from '../../src/lib/messages.ts'
 import { test as applicationTest, expect } from './auth-fixture.ts'
 import { leaveDocument, permitBFCache, returnFromBFCache } from './bfcache-helpers.ts'
@@ -213,7 +214,8 @@ for (const transport of ['broadcast', 'storage'] as const) test(`removes a delay
     await other.getByRole('button', { name: messages.auth.logout, exact: true }).click()
     await other.getByRole('alertdialog').getByRole('button', { name: messages.auth.logout, exact: true }).click()
     await expect.poll(() => page.evaluate(() => window.__qrUI.signals)).toBeGreaterThan(0)
-    await expect(region.getByText(text.cleared)).toBeVisible()
+    await expect(page.getByText(locationSessionClear.sessionClearedHelp)).toBeVisible()
+    await expect(region).toHaveCount(0)
     expect(await page.evaluate(() => window.__qrUI.hidden)).toBe(false)
     expect(await page.evaluate(() => window.__qrUI.terminated)).toBe(1)
     await page.evaluate(() => { window.__qrUI.deliver?.() })
@@ -243,7 +245,8 @@ for (const transport of ['broadcast', 'storage'] as const) test(`revokes a rende
     await other.getByRole('button', { name: messages.auth.logout, exact: true }).click()
     await other.getByRole('alertdialog').getByRole('button', { name: messages.auth.logout, exact: true }).click()
     await expect.poll(() => page.evaluate(() => window.__qrUI.signals)).toBeGreaterThan(0)
-    await expect(region.getByText(text.cleared)).toBeVisible()
+    await expect(page.getByText(locationSessionClear.sessionClearedHelp)).toBeVisible()
+    await expect(region).toHaveCount(0)
     expect(await page.evaluate(() => window.__qrUI.hidden)).toBe(false)
     expect(await page.evaluate(() => window.__qrUI.revoked)).toContain(objectURL)
     expect(await page.evaluate(() => window.__qrUI.printDocument?.body.childElementCount)).toBe(0)
@@ -272,7 +275,8 @@ test('blocks reentrant print and download activation during a delivered local se
     return { calls, allowed }
   }, text.print)
   expect(result).toEqual({ calls: 0, allowed: false })
-  await expect(region.getByText(text.cleared)).toBeVisible(); await expect(region.getByRole('img')).toHaveCount(0)
+  await expect(page.getByText(locationSessionClear.sessionClearedHelp)).toBeVisible()
+  await expect(region).toHaveCount(0)
 })
 
 test('clears a QR while offline and requires a new explicit generation on reconnect', async ({ page, context, application }) => {
@@ -307,6 +311,7 @@ test('redacts a rendered QR before actual BFCache and requires explicit revalida
   await leaveDocument(page, false); await returnFromBFCache(page, diagnostics)
   expect(await page.evaluate(() => window.__qrUI.redacted)).toBe(true)
   expect(await page.evaluate(() => window.__qrUI.revoked)).toContain(objectURL)
+  await page.getByRole('button', { name: messages.scan.restoreContinue }).click()
   await expect(region.locator('iframe')).toHaveCount(0)
   await expect(region.getByText(text.restore)).toBeVisible(); await expect(region.getByRole('img')).toHaveCount(0)
   expect(await page.evaluate(() => window.__qrUI.started)).toBe(1)
