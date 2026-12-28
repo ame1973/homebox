@@ -10,6 +10,7 @@ import { quoteExactText } from '@/lib/text-literal'
 import { notifyPageSuspended } from '@/lib/session-lifecycle'
 import { LocationContentsPanel } from './location-contents-panel'
 import { stockContentsActions } from './stock-contents-messages'
+import { unitContentsActions } from './unit-contents-messages'
 
 vi.mock('@/lib/api/locations', async (original) => ({ ...await original<typeof import('@/lib/api/locations')>(), fetchLocationContents: vi.fn() }))
 const text = messages.locations
@@ -69,6 +70,31 @@ it('gives each repeated detail action an accessible exact identity', async () =>
   expect(within(region()).getByRole('link', { name: `${text.contentsUnitLink}："unit-2"` })).toHaveAttribute('href', '/units/unit-2')
   expect(within(region()).getByRole('link', { name: `${text.contentsItemLink}："item-3"` })).toHaveAttribute('href', '/items/item-3')
   expect(within(region()).getByRole('link', { name: `${text.contentsLocationLink}："location-1"` })).toHaveAttribute('href', '/locations/location-1')
+})
+
+it('offers an exact Unit move only for addressable, nondisposed records', async () => {
+  const oddLocation = 'child/legacy\0😀&'
+  vi.mocked(api.fetchLocationContents).mockResolvedValue(page({ units: [
+    { ...unit, id: 'unit-a', item_id: 'item-1', location_id: 'room', status: 'stored' },
+    { ...unit, id: 'unit-b', item_id: 'item-1', location_id: oddLocation, status: 'retired' },
+    { ...unit, id: 'unit-disposed', item_id: 'item-1', status: 'disposed' },
+    { ...unit, id: 'unit/unsafe', item_id: 'item-1', status: 'stored' },
+    { ...unit, id: 'literal%2Funit', item_id: 'item-1', status: 'stored' },
+    { ...unit, id: 'owner-unsafe', item_id: 'owner/legacy', status: 'stored' },
+  ] }))
+  const user = userEvent.setup(); mount(); await user.click(open())
+  const label = (id: string, locationID: string) => `${unitContentsActions.move}：${unitContentsActions.unit} ${quoteExactText(id)}；${unitContentsActions.location} ${quoteExactText(locationID)}`
+  for (const [id, locationID] of [['unit-a', 'room'], ['unit-b', oddLocation]] as const) {
+    const link = await within(region()).findByRole('link', { name: label(id, locationID) })
+    const href = link.getAttribute('href')!
+    expect(href).toBe(`/units/${id}/move`)
+    expect(holdingReturnPath(href)).toBe(href)
+  }
+  for (const id of ['unit-disposed', 'unit/unsafe', 'literal%2Funit', 'owner-unsafe']) {
+    expect(within(region()).queryByRole('link', { name: label(id, 'room') })).not.toBeInTheDocument()
+  }
+  expect(within(region()).getByRole('link', { name: `${text.contentsUnitLink}："unit-disposed"` })).toHaveAttribute('href', '/units/unit-disposed')
+  expect(within(region()).getByText(unitContentsActions.help)).toBeVisible()
 })
 
 it('offers uniquely labeled, exact source routes only for addressable positive Stock rows', async () => {

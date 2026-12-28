@@ -15,6 +15,7 @@ import { quoteExactText } from '@/lib/text-literal'
 import { baseQuantity } from '@/features/holdings/display'
 import { appendContentsPage, type ContentsTrail } from './contents-trail'
 import { stockContentsActions } from './stock-contents-messages'
+import { unitContentsActions } from './unit-contents-messages'
 
 const text = messages.locations, pageSize = 20
 type Scope = 'direct' | 'subtree'
@@ -40,6 +41,7 @@ function Field({ label, value }: { label: string; value: string }) {
 function ContentsRows({ data }: { data: LocationContents }) {
   return <div className="min-w-0 space-y-6">
     {data.units.length > 0 && <section aria-labelledby="contents-units" className="min-w-0 space-y-3"><h3 id="contents-units" className="text-lg font-semibold">{text.contentsUnits}</h3>
+      <p className="max-w-prose text-sm leading-relaxed text-muted-foreground">{unitContentsActions.help}</p>
       <ul className="divide-y border-y">{data.units.map((unit) => {
         const canUnit = addressable(unit.id) && addressable(unit.item_id), canItem = addressable(unit.item_id)
         return <li key={unit.id} className="min-w-0 space-y-3 py-4"><h4 className="whitespace-pre-wrap font-semibold [overflow-wrap:anywhere]">{quoteExactText(unit.asset_code)}</h4>
@@ -47,7 +49,8 @@ function ContentsRows({ data }: { data: LocationContents }) {
             <Field label={text.contentsLocationID} value={quoteExactText(unit.location_id!)} /><Field label={messages.holdings.fields.status} value={messages.holdings.statuses[unit.status]} />
             <Field label={text.contentsSerial} value={unit.serial_number === null ? messages.catalog.notProvided : quoteExactText(unit.serial_number)} /><Field label={text.contentsNotes} value={quoteExactText(unit.notes)} /></dl>
           <div className="flex max-w-full flex-wrap gap-2">{canUnit && <Button asChild variant="outline" className={control}><Link to={unitRoute(unit.id)} aria-label={`${text.contentsUnitLink}：${quoteExactText(unit.id)}`}>{text.contentsUnitLink}</Link></Button>}
-            {canItem && <Button asChild variant="outline" className={control}><Link to={catalogRoute(unit.item_id)} aria-label={`${text.contentsItemLink}：${quoteExactText(unit.item_id)}`}>{text.contentsItemLink}</Link></Button>}</div>
+            {canItem && <Button asChild variant="outline" className={control}><Link to={catalogRoute(unit.item_id)} aria-label={`${text.contentsItemLink}：${quoteExactText(unit.item_id)}`}>{text.contentsItemLink}</Link></Button>}
+            {canUnit && unit.status !== 'disposed' && <Button asChild variant="outline" className={control}><Link to={unitRoute(unit.id, 'move')} aria-label={`${unitContentsActions.move}：${unitContentsActions.unit} ${quoteExactText(unit.id)}；${unitContentsActions.location} ${quoteExactText(unit.location_id!)}`}>{unitContentsActions.move}</Link></Button>}</div>
           {(!canUnit || !canItem) && <p className="text-sm leading-relaxed text-muted-foreground">{text.contentsUnaddressable}</p>}</li>
       })}</ul></section>}
     {data.stock.length > 0 && <section aria-labelledby="contents-stock" className="min-w-0 space-y-3"><h3 id="contents-stock" className="text-lg font-semibold">{text.contentsStock}</h3>
