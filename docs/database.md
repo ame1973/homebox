@@ -127,6 +127,22 @@ This certifies that existing integer counts are already expressed in grams and d
 
 Adoption rotates the dataset epoch while preserving the server-instance identity. Projection backfill and HTTP sync are separate implementation gates; adoption alone does not make a legacy offline replica ready.
 
+## Operator-requested database snapshot
+
+Use `db snapshot` for a **local, unencrypted database-only checkpoint** before maintenance, even when no migration is pending. It is not an export, a complete backup or a restore command. It can contain password hashes, sessions, private inventory, and other sensitive data. No media files, external configuration or TLS material are copied.
+
+1. Stop the server and any other writers. Use the database owner's account and a trusted private local data directory, outside any web root. Do not use a source-photo directory, shared mount or filesystem alias. Ensure there is room for twice the logical database size plus a reserve (default 16 MiB). Space checks do not reserve disk space.
+2. Specify the existing, current database and explicitly acknowledge the scope:
+
+   ```sh
+   ./bin/homebox db snapshot --database ./data/homebox.sqlite --confirm DATABASE_ONLY
+   ```
+
+3. Require a zero exit status. Keep the returned `snapshot_path` and its adjacent `.sha256` file together in the new `migration-backups/database-only-*/` directory beside the database. The shared snapshot writer uses a `migration-*.sqlite` filename even though this operation does not run migrations. Keep the JSON result private. It reports `scope: database_only`, `encrypted: false`, `media_files_included: false`, the schema version, SHA-256, and counts of Media and pending object records. Those counts are not a file inventory or evidence that any object is present.
+4. To check it again, use `db verify-snapshot --snapshot PATH` with the exact returned path. **Never serve, migrate or run `db check` against the saved file**: opening it as a live database can change its bytes. A test copy must be separate, disposable and isolated. It still contains the original authentication and dataset state; this is not a safe production cutover.
+
+The command takes the normal exclusive owner lock and checks schema history, integrity and foreign keys. It uses SQLite's Online Backup API (including committed WAL), verifies the self-contained snapshot and checksum marker, and closes the source before reporting success. It refuses linked database files, an adjacent `.sha256` marker on the source, and linked or permissive output directories. Use `--timeout` and `--reserve-bytes` as for migration. Failed or interrupted runs may leave private files; do not rely on those outputs or delete the previous verified copy. The adjacent checksum detects accidental corruption, not malicious replacement of both files. Never move an unencrypted copy off-host.
+
 ## Private migration snapshots
 
 A successful existing-database migration returns `backup_path` and `backup_sha256`. By default the files are placed in `migration-backups/` beside the database:

@@ -32,12 +32,14 @@ Usage:
   homebox db migrate [--database PATH] [--allow-legacy] [--legacy-units FILE]
                      [--backup-dir DIR] [--reserve-bytes BYTES] [--timeout DURATION]
   homebox db check [--database PATH] [--timeout DURATION]
+  homebox db snapshot --database PATH --confirm DATABASE_ONLY [--reserve-bytes BYTES] [--timeout DURATION]
   homebox db verify-snapshot --snapshot PATH [--timeout DURATION]
   homebox auth bootstrap --output PRIVATE_FILE [--database PATH] [--timeout DURATION]
   homebox auth reset-password --output PRIVATE_FILE --confirm RESET_PASSWORD
                               [--database PATH] [--timeout DURATION]
 
 Database commands require exclusive access to a local, private data directory.
+Snapshots are unencrypted, may contain password hashes and exclude media files.
 Serve requires a real frontend build and an already migrated database.
 Authentication, locations, taxonomy, and catalog APIs are implemented; remaining domains are in development.
 HTTP is restricted to direct loopback development; LAN/VPN requires trusted HTTPS.
@@ -75,17 +77,20 @@ func run(ctx context.Context, args []string, stdout, stderr io.Writer) (finalErr
 		return errors.New("unknown command; run 'homebox --help'")
 	}
 	verb := args[1]
-	if verb != "migrate" && verb != "check" && verb != "verify-snapshot" {
+	if verb != "migrate" && verb != "check" && verb != "snapshot" && verb != "verify-snapshot" {
 		return errors.New("unknown database command; run 'homebox --help'")
 	}
 	flags := flag.NewFlagSet("homebox db "+verb, flag.ContinueOnError)
 	flags.SetOutput(stderr)
 	timeout := flags.Duration("timeout", 2*time.Minute, "Maximum operation duration")
-	var database, snapshot, backupDir, mappingsPath string
+	var database, snapshot, backupDir, mappingsPath, confirm string
 	var allowLegacy bool
 	var reserve uint64
 	if verb == "verify-snapshot" {
 		flags.StringVar(&snapshot, "snapshot", "", "Private SQLite snapshot with an adjacent .sha256 marker")
+	} else if verb == "snapshot" {
+		flags.StringVar(&database, "database", "", "Existing local SQLite database file (required)")
+		flags.StringVar(&confirm, "confirm", "", "Type DATABASE_ONLY to create an unencrypted private snapshot without media files")
 	} else {
 		flags.StringVar(&database, "database", "data/homebox.sqlite", "Local SQLite database file")
 	}
@@ -93,6 +98,8 @@ func run(ctx context.Context, args []string, stdout, stderr io.Writer) (finalErr
 		flags.BoolVar(&allowLegacy, "allow-legacy", false, "Adopt an exact reference v0.7/v0.9 database after a verified snapshot")
 		flags.StringVar(&mappingsPath, "legacy-units", "", "JSON map of legacy item IDs to base_unit and scale_factor")
 		flags.StringVar(&backupDir, "backup-dir", "", "Private pre-migration snapshot directory; default is beside the database")
+	}
+	if verb == "migrate" || verb == "snapshot" {
 		flags.Uint64Var(&reserve, "reserve-bytes", 16<<20, "Free-space reserve in addition to twice the logical database size")
 	}
 	if err := flags.Parse(args[2:]); err != nil {
@@ -119,6 +126,21 @@ func run(ctx context.Context, args []string, stdout, stderr io.Writer) (finalErr
 		return json.NewEncoder(stdout).Encode(struct {
 			Verified bool `json:"verified"`
 		}{true})
+	}
+	if verb == "snapshot" {
+		if database == "" || confirm != "DATABASE_ONLY" {
+			return errors.New("--database PATH and --confirm DATABASE_ONLY are required for an unencrypted snapshot without media files")
+		}
+		result, err := store.CreateDatabaseSnapshot(ctx, database, reserve)
+		if err != nil {
+			return err
+		}
+		return json.NewEncoder(stdout).Encode(struct {
+			store.DatabaseSnapshot
+			Scope              string `json:"scope"`
+			Encrypted          bool   `json:"encrypted"`
+			MediaFilesIncluded bool   `json:"media_files_included"`
+		}{DatabaseSnapshot: result, Scope: "database_only", Encrypted: false, MediaFilesIncluded: false})
 	}
 	var mappings map[string]store.UnitMapping
 	if mappingsPath != "" {
