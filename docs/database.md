@@ -209,7 +209,9 @@ For a reproducible **synthetic** write drill on a development host with the Go d
 HOMEBOX_TEST_ARCHIVE_CLI=1 GOPROXY=off GOMAXPROCS=2 go -C server test -mod=readonly -p 1 -parallel 1 -count=1 -timeout=120s -run '^TestVerifyArchiveMediaCLI$' ./internal/store
 ```
 
-This test builds the host CLI, encrypts a disposable inventory with generated media, verifies a local copy, and opens a separate copy of the recovered test database after checking it against the original snapshot digest. It demonstrates that a valid session, reauthentication grant, Stock cursor and private delta cursor stop working across an access reset. It signs in afresh, transfers Stock, moves a Unit, reopens the database, checks the drill audit, signs in again and checks placement and balances. It then verifies a new archive against the original synthetic objects. No HTTP service or real backup is involved.
+This test builds the host CLI, encrypts a disposable inventory with generated images and lets the source fixture expire. It checks that the source snapshot and objects are absent before verifying the local encrypted copy. It checks the recovered database against the original digest, rehearses access reset and confirms rejection of a previously valid session, reauthentication grant, Stock cursor and private delta cursor.
+
+In a new disposable `.gallerygo` tree the test initializes fresh storage ownership for that database, without copying owner markers. It restores only digest-named objects from the verified synthetic archive. Before and after Stock transfer, Unit movement and reopening, it checks authenticated Item, Unit and Location links, the unlinked image and the decoded originals and thumbnails. It checks the drill audit, placement and balances, rejects repackaging with missing objects, then packages and verifies the recovered data alone. This is a test fixture, not a supported extraction or ownership migration command. It does not exercise HTTP image delivery, a real backup or a separate host.
 
 ## Private migration snapshots
 

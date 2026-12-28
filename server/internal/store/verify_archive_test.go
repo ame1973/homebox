@@ -254,7 +254,6 @@ func TestVerifyArchiveMediaCLI(t *testing.T) {
 	if err := build.Run(); err != nil {
 		t.Fatal("CLI build failed", err)
 	}
-	snapshot, objects, _ := snapshotMediaFixture(t)
 	key := filepath.Join(privateTempDir(t), "test.key")
 	var secret [32]byte
 	if _, err := rand.Read(secret[:]); err != nil {
@@ -264,7 +263,7 @@ func TestVerifyArchiveMediaCLI(t *testing.T) {
 		t.Fatal(err)
 	}
 	t.Setenv("GNUPGHOME", privateTempDir(t))
-	run := func(args ...string) map[string]any {
+	run := func(t *testing.T, args ...string) map[string]any {
 		t.Helper()
 		data, err := exec.CommandContext(ctx, binary, args...).Output()
 		var result map[string]any
@@ -273,18 +272,36 @@ func TestVerifyArchiveMediaCLI(t *testing.T) {
 		}
 		return result
 	}
-	archive := run("db", "archive", "--snapshot", snapshot.Path, "--objects", objects, "--key-file", key, "--confirm", "ENCRYPT_PRIVATE_DATA")
-	scratch := archiveScratch(t)
-	ciphertext, err := os.ReadFile(archive["archive_path"].(string))
-	if err != nil {
-		t.Fatal(err)
-	}
 	copyPath := filepath.Join(privateTempDir(t), "returned.tar.gpg")
-	if err := os.WriteFile(copyPath, ciphertext, 0o400); err != nil {
-		t.Fatal(err)
+	var sourceObjects, sourceSnapshot, databaseDigest, archiveDigest string
+	// Let the subtest's temporary directories expire before recovery. Only
+	// the encrypted copy, key and trusted digests survive outside the source.
+	if !t.Run("package", func(t *testing.T) {
+		snapshot, objects, _ := snapshotMediaFixture(t)
+		sourceObjects, sourceSnapshot, databaseDigest = objects, snapshot.Path, snapshot.SHA256
+		archive := run(t, "db", "archive", "--snapshot", snapshot.Path, "--objects", objects, "--key-file", key, "--confirm", "ENCRYPT_PRIVATE_DATA")
+		archiveDigest = archive["archive_sha256"].(string)
+		ciphertext, err := os.ReadFile(archive["archive_path"].(string))
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(copyPath, ciphertext, 0o400); err != nil {
+			t.Fatal(err)
+		}
+		if err := VerifySnapshot(ctx, snapshot.Path); err != nil {
+			t.Fatal(err)
+		}
+	}) {
+		t.FailNow()
 	}
-	args := []string{"db", "verify-archive", "--archive", copyPath, "--sha256", archive["archive_sha256"].(string), "--key-file", key, "--scratch", scratch, "--confirm", "VERIFY_PRIVATE_DATA", "--rehearse-access"}
-	result := run(args...)
+	for _, path := range []string{sourceObjects, sourceSnapshot} {
+		if _, err := os.Lstat(path); !errors.Is(err, os.ErrNotExist) {
+			t.Fatal("source still available during recovery", err)
+		}
+	}
+	scratch := archiveScratch(t)
+	args := []string{"db", "verify-archive", "--archive", copyPath, "--sha256", archiveDigest, "--key-file", key, "--scratch", scratch, "--confirm", "VERIFY_PRIVATE_DATA", "--rehearse-access"}
+	result := run(t, args...)
 	if result["archive_verified"] != true || result["access_reset_rehearsed"] != true || len(result) != 6 || result["original_references"] != float64(2) || result["thumbnail_references"] != float64(2) || result["owner_links"] != float64(3) {
 		t.Fatal("unexpected recovery report")
 	}
@@ -295,16 +312,29 @@ func TestVerifyArchiveMediaCLI(t *testing.T) {
 	}
 	// Exercise a separate, disposable database recovered from the verified
 	// encrypted copy, then verify a new archive after movement and restart.
-	moved := exerciseRecoveredInventory(t, ctx, copyPath, snapshot.SHA256, []byte(hex.EncodeToString(secret[:])))
-	updated := run("db", "archive", "--snapshot", moved.Path, "--objects", objects, "--key-file", key, "--confirm", "ENCRYPT_PRIVATE_DATA")
+	moved, objects := exerciseRecoveredInventory(t, ctx, copyPath, databaseDigest, []byte(hex.EncodeToString(secret[:])))
+	pack := []string{"db", "archive", "--snapshot", moved.Path, "--objects", objects, "--key-file", key, "--confirm", "ENCRYPT_PRIVATE_DATA"}
+	incomplete := append([]string(nil), pack...)
+	incomplete[5] = archiveScratch(t)
+	if out, err := exec.CommandContext(ctx, binary, incomplete...).Output(); err == nil || len(out) != 0 {
+		t.Fatal("published an archive without the recovered objects")
+	}
+	if _, err := os.Lstat(moved.Path + ".tar.gpg"); !errors.Is(err, os.ErrNotExist) {
+		t.Fatal("incomplete recovery left an archive", err)
+	}
+	updated := run(t, pack...)
 	after := append([]string(nil), args...)
 	after[3], after[5] = updated["archive_path"].(string), updated["archive_sha256"].(string)
-	checked := run(after...)
+	checked := run(t, after...)
 	counts = checked["inventory"].(map[string]any)
-	if counts["nonzero_stock_rows"] != float64(2) || counts["zero_stock_rows"] != float64(0) || counts["inventory_events"] != float64(2) || checked["owner_links"] != float64(3) {
-		t.Fatal("recovered movement or links did not survive restart")
+	if counts["nonzero_stock_rows"] != float64(2) || counts["zero_stock_rows"] != float64(0) || counts["inventory_events"] != float64(2) || checked["owner_links"] != float64(3) || checked["original_references"] != float64(2) || checked["thumbnail_references"] != float64(2) {
+		t.Fatal("recovered movement or media did not survive restart")
 	}
 	requireEmptyScratch(t, scratch)
+	ciphertext, err := os.ReadFile(copyPath)
+	if err != nil {
+		t.Fatal(err)
+	}
 	ciphertext[len(ciphertext)/2] ^= 1
 	args[3] = filepath.Join(privateTempDir(t), "damaged.tar.gpg")
 	if err := os.WriteFile(args[3], ciphertext, 0o600); err != nil {
@@ -314,7 +344,7 @@ func TestVerifyArchiveMediaCLI(t *testing.T) {
 		t.Fatal("reported success for a damaged copy")
 	}
 	requireEmptyScratch(t, scratch)
-	if err := VerifySnapshot(t.Context(), snapshot.Path); err != nil {
+	if err := VerifySnapshot(ctx, moved.Path); err != nil {
 		t.Fatal(err)
 	}
 }

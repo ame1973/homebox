@@ -16,7 +16,7 @@ import (
 
 // This drill uses only the CLI test's freshly created and verified synthetic
 // archive. Never open a saved checkpoint or a real backup as a live Store.
-func exerciseRecoveredInventory(t *testing.T, ctx context.Context, archive, expected string, secret []byte) DatabaseSnapshot {
+func exerciseRecoveredInventory(t *testing.T, ctx context.Context, archive, expected string, secret []byte) (DatabaseSnapshot, string) {
 	t.Helper()
 	cmd := exec.CommandContext(ctx, "/usr/bin/gpg", "--no-options", "--batch", "--no-tty", "--no-symkey-cache",
 		"--pinentry-mode", "loopback", "--passphrase-fd", "0", "--max-output", "16777216", "--output", "-", "--decrypt", archive)
@@ -39,6 +39,7 @@ func exerciseRecoveredInventory(t *testing.T, ctx context.Context, archive, expe
 	if err = os.WriteFile(path, data, 0o600); err != nil {
 		t.Fatal(err)
 	}
+	var objects string
 	for _, reopened := range []bool{false, true} {
 		db, err := Open(ctx, Config{Path: path})
 		if err != nil {
@@ -49,8 +50,13 @@ func exerciseRecoveredInventory(t *testing.T, ctx context.Context, archive, expe
 		} else if scalar[int](t, db.db, "SELECT COUNT(*) FROM security_audit WHERE event_type='recovery_access_drill'") != 1 {
 			t.Fatal("access drill audit did not survive restart")
 		}
-		checkRecoveredHoldings(t, ctx, db, reopened)
-		if err := db.Close(); err != nil {
+		storage := testMediaStorage(t, db)
+		if !reopened {
+			objects = filepath.Join(storage.path, "objects")
+			recoverFixtureObjects(t, reader, storage)
+		}
+		checkRecoveredHoldings(t, ctx, db, storage, reopened)
+		if err := errors.Join(storage.Close(), db.Close()); err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -58,10 +64,10 @@ func exerciseRecoveredInventory(t *testing.T, ctx context.Context, archive, expe
 	if err != nil {
 		t.Fatal(err)
 	}
-	return snapshot
+	return snapshot, objects
 }
 
-func checkRecoveredHoldings(t *testing.T, ctx context.Context, db *Store, reopened bool) {
+func checkRecoveredHoldings(t *testing.T, ctx context.Context, db *Store, storage *mediaStorage, reopened bool) {
 	t.Helper()
 	auth, err := db.NewAuth(AuthConfig{})
 	if err != nil {
@@ -89,6 +95,7 @@ func checkRecoveredHoldings(t *testing.T, ctx context.Context, db *Store, reopen
 	if err != nil || unit.LocationID == nil || *unit.LocationID != placement || unit.ItemID == item.ID {
 		t.Fatal("unexpected recovered placement", err)
 	}
+	checkRecoveredMedia(t, ctx, storage, auth, token, item.ID)
 	if reopened {
 		return
 	}
