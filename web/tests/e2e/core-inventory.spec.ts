@@ -55,18 +55,30 @@ async function createPlace(page: Page, kind: 'room' | 'box', name: string) {
   await field(page, locations.kind).selectOption(kind)
   await review(page, locations, locations.confirmCreate)
   await expect(page.getByRole('heading', { level: 1, name, exact: true })).toBeVisible()
+  await expect(page.getByText(locations.summaryDirectUnits, { exact: true })).toBeVisible()
   return currentID(page)
 }
 
 for (const quantity of [false, true]) {
   test(`sets up, places, moves and reopens ${quantity ? 'Stock' : 'a Unit'} after a real server restart`, async ({ page, application }) => {
     test.setTimeout(100_000)
-    let retryAt = 0
+    let retryAt = 0, requests = 0
+    page.on('request', (request) => {
+      if (new URL(request.url()).pathname.startsWith('/api/v1/')) requests++
+    })
     page.on('response', (response) => {
       if (response.status() !== 429 || response.request().method() !== 'GET') return
       const seconds = Number(response.headers()['retry-after'])
       if (Number.isInteger(seconds) && seconds > 0 && seconds <= 60) retryAt = Math.max(retryAt, Date.now() + seconds * 1000)
     })
+    async function refreshAfterLimit() {
+      await expect(page.getByText(new RegExp(`^${auth.seconds}`)).first()).toBeVisible()
+      await new Promise((resolve) => setTimeout(resolve, Math.max(0, retryAt - Date.now())))
+      retryAt = 0
+      await button(page, holdings.refresh).click()
+      await expect(button(page, holdings.refresh)).toBeEnabled()
+      await expect(page.getByText(new RegExp(`^${auth.seconds}`))).toHaveCount(0)
+    }
     const password = await setUpOwner(page, application)
     const writes = watchDomainWrites(page, ['/api/v1/locations', '/api/v1/items', '/api/v1/units', '/api/v1/stock'])
     await link(page, locations.nav).click()
@@ -74,6 +86,7 @@ for (const quantity of [false, true]) {
     const box = await createPlace(page, 'box', '收納箱')
     expect(JSON.parse(writes[1]!.body!).parent_id).toBe(room)
     await link(page, catalog.nav).click()
+    await expect(button(page, catalog.refresh)).toBeEnabled()
     await link(page, catalog.create).click()
     const name = quantity ? '測試咖啡豆' : '測試相機'
     await field(page, catalog.fields.name).fill(name)
@@ -104,12 +117,13 @@ for (const quantity of [false, true]) {
     // Rapid setup through movement can exhaust the real one-minute read
     // window. Respect Retry-After and explicitly refresh, never retry a write.
     await expect(button(page, holdings.refresh)).toBeEnabled()
+    // Count emitted requests, including credential actions and the connectivity
+    // probe. The outgoing pages previously started 66 before the move.
+    expect(requests).toBeLessThanOrEqual(58)
     if (retryAt) {
       await expect(button(page, holdings.review)).toBeDisabled()
-      await expect(page.getByText(new RegExp(`^${auth.seconds}`)).first()).toBeVisible()
-      await new Promise((resolve) => setTimeout(resolve, Math.max(0, retryAt - Date.now())))
+      await refreshAfterLimit()
       expect(writes).toHaveLength(4)
-      await button(page, holdings.refresh).click()
       await expect(button(page, holdings.review)).toBeEnabled()
       await expect(page.getByRole('combobox', { name: holdings.fields.target_location_id, exact: true })).toHaveValue(room)
       if (quantity) await expect(field(page, holdings.fields.quantity_base)).toHaveValue('500')
@@ -118,6 +132,12 @@ for (const quantity of [false, true]) {
     expect(writes[4]?.proof).toBe(quantity ? '"2"' : '"1"')
     expect(writes).toHaveLength(5)
 
+    // The move can now commit before the read limit is reached. Verify the
+    // destination independently, including when its final read is throttled.
+    await expect(button(page, holdings.refresh)).toBeEnabled()
+    if (retryAt) await refreshAfterLimit()
+    await expect(page.getByText(quantity ? '500 "g"' : '"書房"', { exact: true })).toBeVisible()
+    expect(writes).toHaveLength(5)
     await link(page, messages.app.account).click()
     await button(page, auth.logout).click()
     await page.getByRole('alertdialog').getByRole('button', { name: auth.logout, exact: true }).click()

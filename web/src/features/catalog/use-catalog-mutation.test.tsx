@@ -1,5 +1,5 @@
 import type { ReactNode } from 'react'
-import { QueryClientProvider } from '@tanstack/react-query'
+import { QueryClientProvider, useQuery } from '@tanstack/react-query'
 import { act, renderHook } from '@testing-library/react'
 import { beforeEach, expect, it, vi } from 'vitest'
 import { fetchCSRF } from '@/lib/api/auth'
@@ -23,9 +23,10 @@ function fixture() {
   const client = createQueryClient()
   const onConfirmed = vi.fn()
   const onSessionLost = vi.fn()
-  const hook = renderHook(() => useCatalogMutation(onConfirmed, onSessionLost), { wrapper: ({ children }: { children: ReactNode }) => <QueryClientProvider client={client}>{children}</QueryClientProvider> })
+  const wrapper = ({ children }: { children: ReactNode }) => <QueryClientProvider client={client}>{children}</QueryClientProvider>
+  const hook = renderHook(() => useCatalogMutation(onConfirmed, onSessionLost), { wrapper })
   for (const key of keys) client.setQueryData(key, { ...item, revision: 9, name: 'Newer current source' })
-  return { ...hook, client, onConfirmed, onSessionLost, dispose: () => { hook.unmount(); client.clear() } }
+  return { ...hook, wrapper, client, onConfirmed, onSessionLost, dispose: () => { hook.unmount(); client.clear() } }
 }
 
 it('reviews without writing and confirms once, invalidating all dependent read scopes without installing an old reply', async () => {
@@ -55,12 +56,38 @@ it('reviews without writing and confirms once, invalidating all dependent read s
   work.dispose()
 })
 
+it('cancels pre-write reads and leaves the fresh fetch to the destination on success', async () => {
+  const work = fixture()
+  const queryKey = keys[1]
+  const read = vi.fn((_context: { signal: AbortSignal }) => new Promise<typeof item>(() => {}))
+  const source = renderHook(() => useQuery({ queryKey, queryFn: read, refetchOnMount: 'always' }), { wrapper: work.wrapper })
+  expect(read).toHaveBeenCalledTimes(1)
+  const signal = read.mock.calls[0]![0].signal
+  expect(signal.aborted).toBe(false)
+  act(() => { work.result.current.review(proposal) })
+  await act(async () => { await work.result.current.confirm() })
+  expect(signal.aborted).toBe(true)
+  expect(read).toHaveBeenCalledTimes(1)
+  expect(work.client.getQueryState(queryKey)).toMatchObject({ isInvalidated: true, fetchStatus: 'idle' })
+  source.unmount()
+  const fresh = vi.fn(async () => ({ ...item, revision: 10 }))
+  const destination = renderHook(() => useQuery({ queryKey, queryFn: fresh }), { wrapper: work.wrapper })
+  expect(fresh).toHaveBeenCalledTimes(1)
+  destination.unmount()
+  work.dispose()
+})
+
 it.each(['NETWORK_ERROR', 'INVALID_RESPONSE', 'ITEM_HAS_HISTORY'] as const)('rechecks classification/item reads after sent %s while retaining the reviewed command', async (code) => {
   const work = fixture()
+  const read = vi.fn(async () => item)
+  const active = renderHook(() => useQuery({ queryKey: ['catalog', 'current'], queryFn: read, initialData: item }), { wrapper: work.wrapper })
+  expect(read).not.toHaveBeenCalled()
   vi.mocked(sendCatalogCommand).mockRejectedValueOnce(new ApiError(code, { status: code === 'ITEM_HAS_HISTORY' ? 409 : 200 }))
   act(() => { work.result.current.review(proposal) })
   const original = work.result.current.command
   await act(async () => { await work.result.current.confirm() })
+  expect(read).toHaveBeenCalledTimes(1)
+  active.unmount()
   expect(work.result.current.phase).toBe(code === 'ITEM_HAS_HISTORY' ? 'rejected' : 'uncertain')
   expect(work.result.current.command).toBe(original)
   for (const key of keys) expect(work.client.getQueryState(key)?.isInvalidated).toBe(true)

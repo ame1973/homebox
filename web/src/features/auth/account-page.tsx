@@ -36,7 +36,7 @@ export default function AccountPage({ mode }: { mode: 'login' | 'setup' | 'accou
   const [logoutOpen, setLogoutOpen] = useState(false)
   const [transitioning, setTransitioning] = useState(false)
   const query = useQuery({
-    queryKey: authQueryKey, enabled: online, staleTime: 0, refetchOnMount: 'always',
+    queryKey: authQueryKey, enabled: online && !transitioning, staleTime: 0, refetchOnMount: 'always',
     queryFn: async ({ signal }) => {
       try { return await api.fetchAdmin(signal) }
       catch (error) { if (error instanceof api.ApiError && error.status === 401) return null; throw error }

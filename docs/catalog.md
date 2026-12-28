@@ -10,7 +10,7 @@ From `/items`, select an Item name to open its details, or use the adjacent Unit
 
 From an active Item's details, including immediately after creation, choose **新增個體** for an individual Item or **入庫** for a quantity Item. The shortcut opens the matching [holdings form](holdings.md) only after a successful online read. Opening it does not create a placement or carry forward a location, quantity, proof or request key. The form reads current data and requires a separate review and confirmation. Archived Items retain their holdings link without this shortcut.
 
-If rapid setup and navigation reach the server's request limit, wait for the indicated interval and explicitly refresh the holdings page. Check the current location, draft and balance before reviewing. A rate limit does not authorize replaying any earlier write whose result is unknown.
+After a confirmed Location, Item or holdings change, the destination reloads current data instead of refreshing the page being left. A confirmation is not a current balance or placement. If rapid setup and navigation reach the server's request limit, even after a confirmed move, wait for the indicated interval and explicitly refresh the holdings page. Check the current location, draft and balance before reviewing. A rate limit does not authorize replaying any earlier write whose result is unknown.
 
 On a delivered session-clear signal, the Item list, detail and editor discard private data, drafts, reviews and volatile request keys and clear the query cache. The list offers sign-in back to `/items` without forwarding the search. Cross-tab delivery is best effort. This does not erase prior URLs from browser history.
 

@@ -9,6 +9,7 @@ export function useReviewedMutation<Input, Command extends ReviewedCommand, Resu
   freeze: (input: Input) => Command, send: (command: Command, csrf: string, signal: AbortSignal) => Promise<Result>,
   queryKeys: readonly (readonly unknown[])[] | ((command: Command) => readonly (readonly unknown[])[]),
   onConfirmed: (command: Command, result: Result) => void, onSessionLost: (mandatory: boolean) => void, purgeOnSessionClear = false,
+  refreshOnSuccess: 'active' | 'destination' = 'active',
 ) {
   const client = useQueryClient()
   const [command, setCommand] = useState<Command>()
@@ -105,7 +106,14 @@ export function useReviewedMutation<Input, Command extends ReviewedCommand, Resu
       setConfirmed(true)
       // A frozen reply may predate another write. Invalidate reads only; never
       // install an acknowledgement as authoritative current state.
-      for (const queryKey of readRoots) void client.invalidateQueries({ queryKey })
+      for (const queryKey of readRoots) {
+        if (refreshOnSuccess === 'destination') {
+          // A keyed destination reads on mount. Don't start a second read here
+          // or let it share a request that started before the write completed.
+          void client.cancelQueries({ queryKey })
+          void client.invalidateQueries({ queryKey, refetchType: 'none' })
+        } else void client.invalidateQueries({ queryKey })
+      }
       callbacks.current.onConfirmed(original, result)
     } catch (cause) {
       if (!mounted.current || active.current !== controller) return
