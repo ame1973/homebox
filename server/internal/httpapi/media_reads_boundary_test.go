@@ -20,7 +20,7 @@ import (
 
 func TestMediaHTTPReadAdmissionMethodsPathsAndPrivacy(t *testing.T) {
 	f := newMediaHTTPFixture(t)
-	paths := []string{"/api/v1/media/photo", "/api/v1/media/photo/view", "/api/v1/media/photo/links", "/api/v1/media/links?owner_type=item&owner_id=" + url.QueryEscape(f.owner.ID)}
+	paths := []string{"/api/v1/media/photo", "/api/v1/media/photo/content", "/api/v1/media/photo/view", "/api/v1/media/photo/links", "/api/v1/media/links?owner_type=item&owner_id=" + url.QueryEscape(f.owner.ID)}
 	for _, path := range paths {
 		expectError(t, respond(f.handler, domainRequest(http.MethodGet, path, "", nil, "", "", "")), 401, "AUTHENTICATION_REQUIRED")
 		r := domainRequest(http.MethodGet, path, "", f.cookie, f.csrf, "", "")
@@ -75,7 +75,7 @@ func TestMediaHTTPReadRequiresCompletedSession(t *testing.T) {
 	setupAccount(t, auth, false)
 	cookie, csrf := testCredentials(t, auth, initialPassword)
 	handler := authHandler(t, auth)
-	for _, path := range []string{"/api/v1/media/photo", "/api/v1/media/photo/view", "/api/v1/media/photo/links", "/api/v1/media/links?owner_type=item&owner_id=owner"} {
+	for _, path := range []string{"/api/v1/media/photo", "/api/v1/media/photo/content", "/api/v1/media/photo/view", "/api/v1/media/photo/links", "/api/v1/media/links?owner_type=item&owner_id=owner"} {
 		expectError(t, respond(handler, domainRequest(http.MethodGet, path, "", cookie, csrf, "", "")), 403, "PASSWORD_CHANGE_REQUIRED")
 	}
 }

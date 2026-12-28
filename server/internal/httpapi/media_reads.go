@@ -35,6 +35,8 @@ func mediaReadRoute(path string) (route, id string) {
 		switch parts[1] {
 		case "view":
 			return "resource", parts[0]
+		case "content":
+			return "content", parts[0]
 		case "links":
 			return "membership", parts[0]
 		}
@@ -89,7 +91,7 @@ func (a *authAPI) serveMediaReads(w http.ResponseWriter, r *http.Request, reques
 	if !queryLink && (r.Method == http.MethodPatch || r.Method == http.MethodDelete) {
 		id = linkID
 	}
-	isList := r.Method == http.MethodGet && route != "resource" && route != "identity-resource"
+	isList := r.Method == http.MethodGet && route != "resource" && route != "identity-resource" && route != "content"
 	if r.URL.RawPath != "" || strings.ContainsAny(id, "\\\x00") || id == "." || id == ".." || id != "" && !boundedString(id, 1, 128) ||
 		!isList && !queryLink && !queryMedia && (r.URL.RawQuery != "" || r.URL.ForceQuery) {
 		writeError(w, http.StatusBadRequest, "INVALID_MEDIA_URL", "Use an exact Media path and only documented parameters.", requestID)
@@ -152,6 +154,8 @@ func (a *authAPI) serveMediaReads(w http.ResponseWriter, r *http.Request, reques
 		return true
 	}
 	switch route {
+	case "content":
+		a.serveOriginal(w, r, requestID, token, id)
 	case "global":
 		digest, cursor, limit, ok := mediaGlobalPageQuery(w, r, requestID)
 		if !ok {

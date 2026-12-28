@@ -12,6 +12,10 @@ var pngSignature = []byte("\x89PNG\r\n\x1a\n")
 // DecodeConfig to inspect metadata after the first frame header. It requires
 // one complete image and rejects appended files after its EOI marker.
 func inspectJPEG(raw []byte) (int, error) {
+	return inspectJPEGFrame(raw, false)
+}
+
+func inspectJPEGFrame(raw []byte, stored bool) (int, error) {
 	if len(raw) < 4 || raw[0] != 0xff || raw[1] != 0xd8 {
 		return 0, ErrInvalid
 	}
@@ -71,6 +75,10 @@ func inspectJPEG(raw []byte) (int, error) {
 		if length < 2 || length > len(raw)-pos {
 			return 0, ErrInvalid
 		}
+		// The sanitizer emits baseline JPEG with no application or comment segments.
+		if stored && marker != 0xc0 && marker != 0xc4 && marker != 0xdb && marker != 0xda {
+			return 0, ErrInvalid
+		}
 		segment := raw[pos+2 : pos+length]
 		pos += length
 		if marker == 0xe1 && bytes.HasPrefix(segment, []byte("Exif\x00\x00")) {
@@ -94,6 +102,10 @@ func inspectJPEG(raw []byte) (int, error) {
 // inspectPNG verifies all chunk boundaries and checksums, rejects APNG even
 // after IDAT, and reads orientation before the source metadata is discarded.
 func inspectPNG(raw []byte) (int, error) {
+	return inspectPNGFrame(raw, false)
+}
+
+func inspectPNGFrame(raw []byte, stored bool) (int, error) {
 	if !bytes.HasPrefix(raw, pngSignature) {
 		return 0, ErrInvalid
 	}
@@ -114,6 +126,10 @@ func inspectPNG(raw []byte) (int, error) {
 			}
 		}
 		if name[2] < 'A' || name[2] > 'Z' || crc32.ChecksumIEEE(raw[pos+4:end]) != binary.BigEndian.Uint32(raw[end:end+4]) {
+			return 0, ErrInvalid
+		}
+		// Palette transparency is the only ancillary chunk the encoder needs.
+		if stored && name[0] >= 'a' && string(name) != "tRNS" {
 			return 0, ErrInvalid
 		}
 		switch string(name) {

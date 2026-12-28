@@ -83,6 +83,13 @@ func checkRecoveredMedia(t *testing.T, ctx context.Context, storage *mediaStorag
 		if media.ThumbSHA256 != nil || media.ThumbURL != nil {
 			t.Fatal("unexpected public thumbnail fields")
 		}
+		if _, raw, err := library.ReadOriginal(ctx, "", media.ID); !errors.Is(err, ErrAuthentication) || raw != nil {
+			t.Fatal("anonymous original access", err)
+		}
+		current, raw, err := library.ReadOriginal(ctx, token, media.ID)
+		if err != nil || current != media || int64(len(raw)) != media.Bytes {
+			t.Fatal("recovered original did not pass authenticated read", err)
+		}
 		thumb := retained.thumbnail
 		decodeFixtureObject(t, ctx, storage.objects, media.SHA256, media.MIMEType, media.Bytes, media.Width, media.Height)
 		decodeFixtureObject(t, ctx, storage.objects, thumb.SHA256, "image/jpeg", thumb.Bytes, thumb.Width, thumb.Height)

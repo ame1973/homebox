@@ -1385,7 +1385,7 @@ export interface paths {
         };
         /**
          * GET /media/{id}/content
-         * @description Stream only authenticated, verified and sanitized source bytes using their actual image MIME, no-store and nosniff. Check the actual private object's integrity before serving it; an unverified legacy record is not proof of a safe image or GPS removal and must not stream. Never expose a filesystem path, caller filename, unvalidated type, API response through the service worker or unsanitized GPS metadata. A missing/unsafe object is not a fabricated empty image. The ETag is the independent Media membership revision. No body, encoding or query.
+         * @description Stream only authenticated, verified and sanitized source bytes using their actual image MIME, no-store and nosniff. Check the actual private object's integrity before serving it; an unverified legacy record is not proof of a safe image or GPS removal and must not stream. Never expose a filesystem path, caller filename, unvalidated type, API response through the service worker or unsanitized GPS metadata. A missing/unsafe object is not a fabricated empty image. The ETag is the independent Media membership revision. No body, encoding or query. The current reader accepts sanitized JPEG and PNG up to 32 MiB (WebP inputs are stored as PNG); unverified records return 404 and unavailable, unsupported or unsafe stored content returns 503. No partial responses.
          */
         readonly get: operations["get_media_id_content"];
         readonly put?: never;
