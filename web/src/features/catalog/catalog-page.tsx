@@ -14,7 +14,7 @@ import { catalogListRoute, catalogNavigationState, catalogOwnedCreateRoute, cata
 import { messages } from '@/lib/messages'
 import { advanceBarcodeHandoff, clearBarcodeHandoff, useBarcodeHandoff } from '@/lib/scan-handoff'
 import { quoteExactText } from '@/lib/text-literal'
-import { itemHoldingsRoute } from '@/lib/holding-navigation'
+import { itemHoldingsRoute, stockRoute, unitCreateRoute } from '@/lib/holding-navigation'
 import { itemPurchasesRoute } from '@/lib/purchase-navigation'
 import { mediaOwnerRoute } from '@/lib/media-navigation'
 import { useOnline } from '@/lib/use-online'
@@ -188,7 +188,14 @@ function CatalogPageContent({ mode }: { mode: Mode }) {
                   <dl className="grid min-w-0 gap-5 sm:grid-cols-2">{Object.entries(text.fields).map(([key, label]) => <div key={key} className="min-w-0 space-y-2"><dt className="text-sm font-medium text-muted-foreground">{label}</dt><dd className="whitespace-pre-wrap text-base [overflow-wrap:anywhere]">{key === 'category_id' && subject.category_id && tree.byID.has(subject.category_id) ? `「${tree.byID.get(subject.category_id)!.name}」 (${subject.category_id})` : catalogDisplay(key, subject[key as keyof typeof text.fields])}</dd></div>)}</dl>
                   <p className="text-sm text-muted-foreground [overflow-wrap:anywhere]">{text.identifier}：{subject.id}<br />{text.version}：{subject.revision}</p>
                   <nav aria-label={messages.owned.navigation} className="flex flex-wrap gap-2">{catalogOwnedKinds.map((kind) => <Button key={kind} asChild variant="outline" className={control}><Link to={catalogOwnedRoute(subject.id, kind)} state={navigationState}>{messages.owned.collections[kind]}</Link></Button>)}</nav>
-                  <Button asChild variant="outline" className={control}><Link to={itemHoldingsRoute(subject.id)} state={navigationState}>{subject.tracking_mode === 'individual' ? messages.holdings.units : messages.holdings.stock}</Link></Button>
+                  <div className="flex flex-wrap gap-2">
+                    <Button asChild variant="outline" className={control}><Link to={itemHoldingsRoute(subject.id)} state={navigationState}>{subject.tracking_mode === 'individual' ? messages.holdings.units : messages.holdings.stock}</Link></Button>
+                    {canWrite && subject.status === 'active' && addressable(subject.id) && !operation.command && <Button asChild className={control}>
+                      <Link to={subject.tracking_mode === 'individual' ? unitCreateRoute(subject.id) : stockRoute(subject.id, 'receive')} state={navigationState}>
+                        {subject.tracking_mode === 'individual' ? messages.holdings.createUnit : messages.holdings.actions.receive}
+                      </Link>
+                    </Button>}
+                  </div>
                   <Button asChild variant="outline" className={control}><Link to={itemPurchasesRoute(subject.id)} state={navigationState}>{messages.purchases.itemPurchases}</Link></Button>
                   <Button asChild variant="outline" className={control}><Link to={mediaOwnerRoute({ kind: 'item', id: subject.id })} state={navigationState}>{messages.media.nav}</Link></Button>
                   <CatalogActions item={subject} operation={operation} online={online} canWrite={canWrite} />

@@ -84,6 +84,27 @@ it('reads actual bounded metadata pages and offers real routes without fake coun
   expect(locations.fetchLocationsPage).toHaveBeenCalledWith({ limit: 100 }, expect.any(AbortSignal))
   expect(auth.fetchCSRF).not.toHaveBeenCalled()
 })
+
+it.each(['individual', 'quantity'] as const)('offers only the matching reviewed placement for an active %s Item', async (tracking_mode) => {
+  items.set(item.id, { ...item, tracking_mode })
+  mount('/items/item')
+  const unit = tracking_mode === 'individual'
+  const label = unit ? messages.holdings.createUnit : messages.holdings.actions.receive
+  const other = unit ? messages.holdings.actions.receive : messages.holdings.createUnit
+  expect(await screen.findByRole('link', { name: label })).toHaveAttribute('href', unit ? '/items/item/units/new' : '/items/item/stock/receive')
+  expect(screen.queryByRole('link', { name: other })).not.toBeInTheDocument()
+  expect(auth.fetchCSRF).not.toHaveBeenCalled()
+  act(() => { Object.defineProperty(navigator, 'onLine', { configurable: true, value: false }); window.dispatchEvent(new Event('offline')) })
+  expect(screen.queryByRole('link', { name: label })).not.toBeInTheDocument()
+})
+
+it('does not promote new placement for archived Items but preserves access to their holdings', async () => {
+  items.set(item.id, { ...item, status: 'archived' })
+  mount('/items/item')
+  expect(await screen.findByRole('link', { name: messages.holdings.units })).toHaveAttribute('href', '/items/item/holdings')
+  expect(screen.queryByRole('link', { name: messages.holdings.createUnit })).not.toBeInTheDocument()
+})
+
 it('retains a scanned barcode only as an unsent draft until Item creation succeeds', async () => {
   const barcode = { rawValue: '\0é\r\n001', symbology: 'OTHER' as const }, token = startBarcodeHandoff(barcode)
   const work = mount('/items/new', { scanToken: token })

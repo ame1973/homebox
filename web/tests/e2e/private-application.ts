@@ -2,7 +2,7 @@ import type { ChildProcess } from 'node:child_process'
 import { rmSync } from 'node:fs'
 
 type PriorFailure = Readonly<{ error: unknown }>
-async function stopPrivateServer(child: ChildProcess | undefined): Promise<void> {
+export async function stopPrivateServer(child: ChildProcess | undefined): Promise<void> {
   if (!child?.pid) return
   if (child.exitCode !== null || child.signalCode !== null) {
     if (child.exitCode !== 0) throw new Error('Private auth server shutdown failed')
