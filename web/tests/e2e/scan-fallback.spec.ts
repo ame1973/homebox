@@ -6,7 +6,7 @@ import type { Page } from '@playwright/test'
 import { messages } from '../../src/lib/messages.ts'
 import { test as applicationTest, expect } from './auth-fixture.ts'
 import { leaveDocument, permitBFCache, returnFromBFCache } from './bfcache-helpers.ts'
-import { noOverflow, provision, watchDomainWrites } from './domain-helpers.ts'
+import { noOverflow, provision, watchDomainWrites, writeContext } from './domain-helpers.ts'
 
 // These GS1 bit patterns are independent of ZXing's reader. Chromium receives
 // one uncompressed synthetic frame through its real fake-camera device.
@@ -115,6 +115,71 @@ for (const mode of ['none', 'partial'] as const) test(`uses real worker pixels f
   expect(lookups[0]?.searchParams.get('value')).toBe('0042100005264')
   expect(lookups[0]?.searchParams.get('symbology')).toBe('EAN_13')
   expect(writes).toEqual([])
+})
+
+for (const quantity of [false, true]) test(`resolves a shared camera UPC to current ${quantity ? 'stock balances' : 'Unit placement'} after a move`, async ({ page, application }) => {
+  await installProbe(page, 'none')
+  await provision(page, application)
+  const code = '042100005264', holdings = messages.holdings
+  async function post(path: string, data: object, proof?: number) {
+    const response = await page.request.post(`/api/v1/${path}`, { data, headers: await writeContext(page, application.url, proof) })
+    expect(response.status(), path).toBe(200)
+    return response.json() as Promise<{ id: string; revision: number }>
+  }
+  async function currentItemRevision(id: string) {
+    const response = await page.request.get(`/api/v1/items/${id}`)
+    expect(response.status()).toBe(200)
+    return (await response.json()).revision as number
+  }
+  const source = await post('locations', { name: '收納箱', code: 'BOX' })
+  const target = await post('locations', { name: '書房', code: 'ROOM' })
+  const device = await post('items', { name: '測試相機' })
+  const beans = await post('items', { name: '測試咖啡豆', tracking_mode: 'quantity', unit_code: 'kg', base_unit: 'g', scale_factor: 1000 })
+  for (const item of [device, beans]) await post(`items/${item.id}/barcodes`, { symbology: 'UPC_A', raw_value: code }, item.revision)
+  const unit = await post(`items/${device.id}/units`, { location_id: source.id }, await currentItemRevision(device.id))
+  await post('stock/receive', { item_id: beans.id, target_location_id: source.id, quantity_base: 1500 }, await currentItemRevision(beans.id))
+
+  const writes = watchDomainWrites(page, ['/api/v1/items', '/api/v1/units', '/api/v1/locations', '/api/v1/stock', '/api/v1/barcodes'])
+  const lookups: URL[] = []
+  page.on('request', (request) => { const url = new URL(request.url()); if (url.pathname === '/api/v1/search/barcodes') lookups.push(url) })
+  await page.goto('/scan')
+  await page.getByRole('button', { name: text.cameraStart }).click()
+  const choices = page.getByRole('list', { name: text.nativeResults })
+  await expect(choices).toContainText('"0042100005264"', { timeout: 15_000 })
+  await expect(page.getByText(text.nativeAmbiguous)).toBeVisible()
+  await choices.getByRole('listitem').filter({ hasText: JSON.stringify(code) }).getByRole('button', { name: text.nativeUse }).click()
+  await expect(page.getByRole('textbox', { name: text.input })).toHaveValue(JSON.stringify(code))
+  await expect(page.getByRole('combobox', { name: text.symbology })).toHaveValue('UPC_A')
+  await expect.poll(() => page.evaluate(() => window.__fallbackProbe.tracks[0]?.readyState)).toBe('ended')
+  expect(lookups).toEqual([])
+  await page.getByRole('button', { name: text.search }).click()
+  const results = page.getByRole('list', { name: text.results })
+  await expect(results.getByRole('listitem')).toHaveCount(2)
+  for (const id of [device.id, beans.id]) await expect(results.locator(`a[href="/items/${id}/holdings"]`)).toBeVisible()
+  expect(lookups).toHaveLength(1)
+  expect(lookups[0]?.searchParams.get('value')).toBe(code)
+  expect(lookups[0]?.searchParams.get('symbology')).toBe('UPC_A')
+
+  // A separate authenticated API action changes the selected Item after the
+  // camera lookup. The browser itself must only navigate and reread.
+  if (quantity) await post('stock/transfer', { item_id: beans.id, source_location_id: source.id, target_location_id: target.id, quantity_base: 500 }, await currentItemRevision(beans.id))
+  else await post(`units/${unit.id}/move`, { target_location_id: target.id }, unit.revision)
+  const selected = quantity ? beans : device
+  const name = quantity ? '測試咖啡豆' : '測試相機'
+  await results.getByRole('link', { name: `${holdings.nav}：${JSON.stringify(name)} ${JSON.stringify(selected.id)}`, exact: true }).click()
+  await expect(page).toHaveURL(new RegExp(`/items/${selected.id}/holdings$`))
+  if (quantity) {
+    for (const [place, balance] of [['書房', '500'], ['收納箱', '1,000']] as const) {
+      const row = page.getByRole('listitem').filter({ has: page.getByRole('heading', { name: JSON.stringify(place), exact: true }) })
+      await expect(row.getByText(`${balance} "g"`, { exact: true })).toBeVisible()
+    }
+  } else {
+    const row = page.getByRole('listitem').filter({ has: page.locator(`a[href="/units/${unit.id}"]`) })
+    await expect(row.getByText(`${holdings.fields.location_id}："書房"`, { exact: true })).toBeVisible()
+  }
+  expect(lookups).toHaveLength(1)
+  expect(writes).toEqual([])
+  await noOverflow(page)
 })
 
 test('terminates a held real worker frame when video playback pauses', async ({ page, application }) => {
