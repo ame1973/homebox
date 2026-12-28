@@ -34,6 +34,7 @@ Usage:
   homebox db check [--database PATH] [--timeout DURATION]
   homebox db snapshot --database PATH --confirm DATABASE_ONLY [--reserve-bytes BYTES] [--timeout DURATION]
   homebox db verify-snapshot --snapshot PATH [--timeout DURATION]
+  homebox db verify-media --snapshot PATH --objects DIR [--timeout DURATION]
   homebox auth bootstrap --output PRIVATE_FILE [--database PATH] [--timeout DURATION]
   homebox auth reset-password --output PRIVATE_FILE --confirm RESET_PASSWORD
                               [--database PATH] [--timeout DURATION]
@@ -77,17 +78,20 @@ func run(ctx context.Context, args []string, stdout, stderr io.Writer) (finalErr
 		return errors.New("unknown command; run 'homebox --help'")
 	}
 	verb := args[1]
-	if verb != "migrate" && verb != "check" && verb != "snapshot" && verb != "verify-snapshot" {
+	if verb != "migrate" && verb != "check" && verb != "snapshot" && verb != "verify-snapshot" && verb != "verify-media" {
 		return errors.New("unknown database command; run 'homebox --help'")
 	}
 	flags := flag.NewFlagSet("homebox db "+verb, flag.ContinueOnError)
 	flags.SetOutput(stderr)
 	timeout := flags.Duration("timeout", 2*time.Minute, "Maximum operation duration")
-	var database, snapshot, backupDir, mappingsPath, confirm string
+	var database, snapshot, objects, backupDir, mappingsPath, confirm string
 	var allowLegacy bool
 	var reserve uint64
-	if verb == "verify-snapshot" {
+	if verb == "verify-snapshot" || verb == "verify-media" {
 		flags.StringVar(&snapshot, "snapshot", "", "Private SQLite snapshot with an adjacent .sha256 marker")
+		if verb == "verify-media" {
+			flags.StringVar(&objects, "objects", "", "Existing private directory of content-addressed media objects")
+		}
 	} else if verb == "snapshot" {
 		flags.StringVar(&database, "database", "", "Existing local SQLite database file (required)")
 		flags.StringVar(&confirm, "confirm", "", "Type DATABASE_ONLY to create an unencrypted private snapshot without media files")
@@ -116,6 +120,22 @@ func run(ctx context.Context, args []string, stdout, stderr io.Writer) (finalErr
 	}
 	ctx, cancel := context.WithTimeout(ctx, *timeout)
 	defer cancel()
+	if verb == "verify-media" {
+		if snapshot == "" || objects == "" {
+			return errors.New("--snapshot PATH and --objects DIR are required")
+		}
+		report, err := store.VerifySnapshotMedia(ctx, snapshot, objects)
+		if err != nil {
+			// Do not print filesystem paths, object keys or database values.
+			for _, safe := range []error{context.Canceled, context.DeadlineExceeded, store.ErrSnapshotMediaPending, store.ErrSnapshotMediaClaim, store.ErrMigrationRequired, store.ErrNewerSchema, store.ErrSchemaChanged} {
+				if errors.Is(err, safe) {
+					return safe
+				}
+			}
+			return errors.New("snapshot media verification failed; check the snapshot, private directory and referenced objects")
+		}
+		return json.NewEncoder(stdout).Encode(report)
+	}
 	if verb == "verify-snapshot" {
 		if snapshot == "" {
 			return errors.New("--snapshot is required")

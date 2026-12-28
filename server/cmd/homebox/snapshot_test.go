@@ -9,6 +9,61 @@ import (
 	"testing"
 )
 
+func TestVerifyMediaRequiresSnapshotAndPrivateObjectDirectory(t *testing.T) {
+	directory := privateDirectory(t)
+	path := filepath.Join(directory, "current.sqlite")
+	if _, err := invoke(t, "db", "migrate", "--database", path); err != nil {
+		t.Fatal(err)
+	}
+	result, err := invoke(t, "db", "snapshot", "--database", path, "--confirm", "DATABASE_ONLY")
+	if err != nil {
+		t.Fatal(err)
+	}
+	snapshot := result["snapshot_path"].(string)
+	objects := privateDirectory(t)
+	args := []string{"db", "verify-media", "--snapshot", snapshot, "--objects", objects}
+	counts, err := invoke(t, args...)
+	if err != nil || len(counts) != 3 || counts["original_references"] != float64(0) || counts["thumbnail_references"] != float64(0) || counts["owner_links"] != float64(0) {
+		t.Fatal("empty snapshot report", counts, err)
+	}
+	alias := filepath.Join(directory, "alias")
+	if err = os.Symlink(objects, alias); err != nil {
+		t.Fatal(err)
+	}
+	missing := filepath.Join(directory, "missing")
+	for _, invalid := range [][]string{
+		args[:4], {"db", "verify-media", "--objects", objects},
+		{"db", "verify-media", "--snapshot", path, "--objects", objects},
+		{"db", "verify-media", "--snapshot", snapshot, "--objects", missing},
+		{"db", "verify-media", "--snapshot", snapshot, "--objects", alias},
+		append(args, "--allow-legacy"), append(args, "--timeout", "0"),
+	} {
+		var stdout, stderr bytes.Buffer
+		err := run(t.Context(), invalid, &stdout, &stderr)
+		if err == nil || stdout.Len() != 0 || bytes.Contains([]byte(err.Error()+stderr.String()), []byte(directory)) {
+			t.Fatal("invalid request exposed private data or reported success")
+		}
+	}
+	if _, err = os.Lstat(missing); !errors.Is(err, os.ErrNotExist) {
+		t.Fatal("created missing object directory", err)
+	}
+	if err = os.Chmod(objects, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if _, err = invoke(t, args...); err == nil {
+		t.Fatal("accepted permissive object directory")
+	}
+	if err = os.Chmod(objects, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err = os.WriteFile(snapshot+".sha256", []byte("invalid"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if _, err = invoke(t, args...); err == nil {
+		t.Fatal("accepted invalid snapshot marker")
+	}
+}
+
 func TestDatabaseOnlySnapshotCommand(t *testing.T) {
 	directory := privateDirectory(t)
 	path := filepath.Join(directory, "current.sqlite")

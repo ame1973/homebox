@@ -143,6 +143,20 @@ Use `db snapshot` for a **local, unencrypted database-only checkpoint** before m
 
 The command takes the normal exclusive owner lock and checks schema history, integrity and foreign keys. It uses SQLite's Online Backup API (including committed WAL), verifies the self-contained snapshot and checksum marker, and closes the source before reporting success. It refuses linked database files, an adjacent `.sha256` marker on the source, and linked or permissive output directories. Use `--timeout` and `--reserve-bytes` as for migration. Failed or interrupted runs may leave private files; do not rely on those outputs or delete the previous verified copy. The adjacent checksum detects accidental corruption, not malicious replacement of both files. Never move an unencrypted copy off-host.
 
+## Verify snapshot media references
+
+With all writers stopped, use a **trusted, closed, current-schema snapshot** with its original checksum marker and a separate, stable private directory of content-addressed objects. Use the actual snapshot path and the existing object directory, not a NAS photo source, staging directory or public folder. Both inputs must remain under operator control throughout the check.
+
+```sh
+./bin/homebox db verify-media --snapshot "$SNAPSHOT" --objects "$OBJECTS" --timeout 10m
+```
+
+The command first verifies the database snapshot, including integrity, foreign keys and migration history. It checks retained Media and owner links against their counters and current projections, then hashes every referenced original and recorded thumbnail, including those of unlinked Media. It derives only `sha256-<lowercase digest>` names, never follows a legacy storage key, and rejects missing, nonregular, linked, permissive, wrong-length or mismatched objects. Use private directories (`0700`) and single-link regular object files (`0400` or `0600`), without symlinked path components. It does not create directories, run recovery, generate derivatives, change verification status or delete files.
+
+Require a zero exit status. The JSON counts `original_references`, `thumbnail_references` and `owner_links` are references, **not** unique file counts. Zero references do not prove an empty directory. On failure no partial totals are printed. Stop if a pending upload journal, unverified historical claim, unsupported schema, invalid link or file mismatch prevents verification. Investigate using the trusted source; do not remove journal records, substitute files, or edit a saved snapshot to make it pass.
+
+This checks the supplied files against the supplied snapshot, not storage ownership, unreferenced extras, image decoding, the authenticity of the checksum marker, or protection against concurrent modification. It does not package or encrypt anything, reset sessions, or prove an off-host backup or successful restore.
+
 ## Private migration snapshots
 
 A successful existing-database migration returns `backup_path` and `backup_sha256`. By default the files are placed in `migration-backups/` beside the database:
