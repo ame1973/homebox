@@ -260,10 +260,14 @@ For the separate **browser recovery drill**, use a Linux development host with t
 
 ```sh
 npm run build
-HOMEBOX_TEST_ARCHIVE_CLI=1 GOPROXY=off GOMAXPROCS=2 npm run test:e2e -- tests/e2e/recovery-drill.spec.ts --workers=1 --project=phone --project=desktop --reporter=list
+HOMEBOX_TEST_ARCHIVE_CLI=1 GOPROXY=off GOMAXPROCS=2 npm run test:e2e -- tests/e2e/recovery-drill.spec.ts tests/e2e/photo-preview.spec.ts --grep 'prepared drill|encrypted photo recovery' --workers=1 --project=phone --project=desktop --reporter=list
 ```
 
-Without the opt-in the browser test is skipped. It creates its own temporary database, credentials, GnuPG home and key. Real HTTP requests seed inventory with **no photos**. After stopping the source, it runs `db snapshot`, `db archive`, `db prepare-drill` and `db check`, then starts the writable copy on the same loopback origin. It requires the old session to fail, a new epoch on fresh login and the same server identity. In the browser it reviews and confirms a Unit move and Stock transfer, logs out, restarts the drill service and signs in again to check both balances and placement without extra writes. It rechecks the read-only checkpoint separately. This is local synthetic evidence only, not an off-host transfer or production recovery.
+Without the opt-in the recovery tests are skipped. Each uses its own temporary database, credentials, GnuPG home and key. After stopping the source, the fixture runs `db snapshot`, `db archive`, `db prepare-drill` and `db check`, then starts the writable copy on the same loopback origin. Both cases recheck the read-only checkpoint separately with `db verify-media`.
+
+The inventory-only case requires the old session to fail, a new epoch on fresh login and the same server identity. In the browser it reviews and confirms a Unit move and Stock transfer, logs out, restarts the drill service and signs in again to check both balances and placement without extra writes.
+
+The photo case starts with one synthetic PNG in a disposable `.gallerygo` workspace and attaches it through authenticated HTTP to an Item, a Unit and a Location. It copies the ciphertext locally and moves the stopped fixture out of its original path before preparing the drill. The old session must fail for both content and link discovery. After fresh login and again after service restart, the browser checks all three link IDs, compares the digest of each full image response with the pre-backup original and decodes the displayed image. The checkpoint must still report one original, three links and no thumbnails. This exercises neither upload nor off-host transfer, real key custody or production recovery.
 
 ## Private migration snapshots
 

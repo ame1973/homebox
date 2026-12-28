@@ -75,7 +75,7 @@ export const test = base.extend<{ application: Application; applicationDatabaseF
         if (database !== original || process.env.HOMEBOX_TEST_ARCHIVE_CLI !== '1') throw new Error('Recovery fixture not available')
         const { prepareBrowserDrill } = await import('./recovery-drill.ts')
         await stopPrivateServer(child)
-        const drill = prepareBrowserDrill(homeboxBinary, directory)
+        const drill = prepareBrowserDrill(homeboxBinary, directory, applicationDatabaseFixture?.privateMedia === true)
         database = drill.database
         await relaunch()
         return drill.verifyCheckpoint

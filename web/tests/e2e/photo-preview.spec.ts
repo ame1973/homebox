@@ -2,6 +2,7 @@ import { createHash } from 'node:crypto'
 import { mkdirSync, statSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { DatabaseSync } from 'node:sqlite'
+import type { Page } from '@playwright/test'
 import AxeBuilder from '@axe-core/playwright'
 import { messages } from '../../src/lib/messages.ts'
 import { test, expect } from './auth-fixture.ts'
@@ -63,14 +64,79 @@ test('restores a redacted list without replaying the original read', async ({ pa
   expect(reads).toBe(1)
 })
 
+function fixtureWriter(page: Page, origin: string) {
+  return async (path: string, data: object, proof?: number) => {
+    const response = await page.request.post(`/api/v1/${path}`, { data, headers: await writeContext(page, origin, proof) })
+    expect(response.status()).toBe(200)
+    return await response.json() as { id: string; revision: number }
+  }
+}
+
+test.describe('encrypted photo recovery', () => {
+  test.skip(process.env.HOMEBOX_TEST_ARCHIVE_CLI !== '1', 'Opt in to the local encrypted recovery drill')
+  test('requires fresh access and preserves one shared original across all owners and restart', async ({ page, application }) => {
+    test.setTimeout(90_000)
+    const password = await provision(page, application)
+    const create = fixtureWriter(page, application.url)
+    const room = await create('locations', { name: '書房', code: 'ROOM' })
+    const camera = await create('items', { name: '相機' })
+    const unit = await create(`items/${camera.id}/units`, { location_id: room.id }, camera.revision)
+    const owners = [['item', 'items', camera.id], ['unit', 'units', unit.id], ['location', 'locations', room.id]] as const
+    const links = []
+    for (const [kind, collection, id] of owners) {
+      const owner = await page.request.get(`/api/v1/${collection}/${id}`)
+      expect(owner.status()).toBe(200)
+      const media = await page.request.get('/api/v1/media/photo')
+      expect(media.status()).toBe(200)
+      const field = kind === 'unit' ? 'item_unit_id' : `${kind}_id`
+      const link = await create('media/photo/links', { [field]: id, owner_revision: (await owner.json()).revision, description: caption }, (await media.json()).revision)
+      links.push({ kind, id, linkID: link.id })
+    }
+    const content = '/api/v1/media/photo/content'
+    const source = await page.request.get(content)
+    expect(source.status()).toBe(200)
+    const expected = hash(await source.body())
+    const verifyCheckpoint = await application.restartFromArchive()
+    // Keep the former cookie on the same origin. It must authorize neither
+    // the private image nor discovery of its restored owner links.
+    expect((await page.request.get(content)).status()).toBe(401)
+    expect((await page.request.get('/api/v1/media/photo/links')).status()).toBe(401)
+    const writes = watchDomainWrites(page, ['/api/v1/media', '/api/v1/items', '/api/v1/locations', '/api/v1/units'])
+    await page.goto('/login')
+    await page.getByLabel(new RegExp(`^${messages.auth.username}`)).fill('owner')
+    await page.getByLabel(new RegExp(`^${messages.auth.password}`)).fill(password)
+    await page.getByRole('button', { name: messages.auth.login, exact: true }).click()
+    await expect(page.getByRole('button', { name: messages.auth.logout, exact: true })).toBeVisible()
+    for (const restart of [false, true]) {
+      if (restart) {
+        await page.goto('about:blank')
+        await application.restart()
+      }
+      for (const { kind, id, linkID } of links) {
+        await page.goto(`/photos?owner_type=${kind}&owner_id=${id}`)
+        const open = page.getByRole('button', { name: `${text.preview} ${JSON.stringify(linkID)}`, exact: true })
+        await expect(open).toBeEnabled()
+        await expect(page.locator('img')).toHaveCount(0)
+        const response = page.waitForResponse((reply) => new URL(reply.url()).pathname === content)
+        await open.click()
+        const original = await response
+        expect(original.status()).toBe(200)
+        expect(original.headers()['cache-control']).toBe('no-store')
+        expect(hash(await original.body()) === expected).toBe(true)
+        const image = page.getByRole('img', { name: caption })
+        await expect(image).toBeVisible()
+        expect(await image.evaluate(async (img: HTMLImageElement) => { await img.decode(); return [img.naturalWidth, img.naturalHeight] })).toEqual([64, 48])
+      }
+      verifyCheckpoint()
+      expect(writes).toEqual([])
+    }
+  })
+})
+
 for (const kind of ['item', 'unit', 'location'] as const) {
   test(`opens a private ${kind} photo explicitly after restart and clears on logout`, async ({ page, application, context }) => {
     await provision(page, application)
-    async function create(path: string, data: object, proof?: number) {
-      const response = await page.request.post(`/api/v1/${path}`, { data, headers: await writeContext(page, application.url, proof) })
-      expect(response.status()).toBe(200)
-      return await response.json() as { id: string; revision: number }
-    }
+    const create = fixtureWriter(page, application.url)
     let owner = kind === 'location' ? await create('locations', { name: '測試房間', code: 'ROOM' }) : await create('items', { name: '測試物品' })
     if (kind === 'unit') owner = await create(`items/${owner.id}/units`, { location_id: null }, owner.revision)
     const field = kind === 'unit' ? 'item_unit_id' : `${kind}_id`
