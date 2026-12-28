@@ -9,7 +9,7 @@ import { AppErrorBoundary } from '@/components/app-error-boundary'
 import { messages } from '@/lib/messages'
 import { clearBarcodeHandoff, retainBarcodeHandoff } from '@/lib/scan-handoff'
 import { notifyPageSuspended, subscribeSessionCleared } from '@/lib/session-lifecycle'
-import { RestoreGate } from '@/features/auth/restore-gate'
+import { RestoreGate, type RestoreKind } from '@/features/auth/restore-gate'
 import { ConnectivityIndicator } from '@/features/system/connectivity-indicator'
 import { ShellIndicator } from '@/features/system/shell-indicator'
 
@@ -48,6 +48,27 @@ function isLocationPath(path: string) {
   return /^\/(?:locations(?:\/[^/]+(?:\/(?:edit|view))?)?|l\/[^/]+)\/*$/i.test(path)
 }
 
+function suspensionKind(path: string, scanMarker: boolean): RestoreKind | undefined {
+  // Match encoded static segments as well as case and trailing slash variants.
+  // Keep encoded slashes inside a single identity segment.
+  try { path = decodeURI(path) } catch { /* Match the original path on malformed input. */ }
+  if (isHoldingPath(path)) return 'holding'
+  if (isLocationPath(path)) return 'location'
+  if (/^\/items\/new\/*$/i.test(path)) return scanMarker ? 'scan' : 'item'
+  if (/^\/items(?:\/[^/]+(?:\/(?:edit|view))?)?\/*$/i.test(path)) return 'catalog'
+  switch (path) {
+    case '/scan': return 'scan'
+    case '/photos/capture': return 'capture'
+    case '/settings/media-recovery': return 'recovery'
+    case '/settings/sync-status': return 'sync'
+    case '/settings/version': return 'version'
+    case '/settings/storage': return 'storage'
+    case '/settings/ai-jobs': return 'jobs'
+    case '/ai/reviews': return 'reviews'
+    default: return scanMarker ? 'scan' : undefined
+  }
+}
+
 type ContentsScope = 'direct' | 'subtree'
 
 export default function App() {
@@ -62,7 +83,7 @@ export default function App() {
   const [locationState, setLocationState] = useState<{ key: string; scope: ContentsScope; resumed: boolean }>(() => ({ key: location.key, scope: 'subtree', resumed: false }))
   if (locationState.key !== location.key) setLocationState({ key: location.key, scope: 'subtree', resumed: false })
   const [restoration, setRestoration] = useState<'active' | 'suspended' | 'checking'>('active')
-  const [restoreKind, setRestoreKind] = useState<'scan' | 'item' | 'holding' | 'location' | 'capture' | 'recovery' | 'sync' | 'version' | 'storage' | 'jobs' | 'reviews'>('scan')
+  const [restoreKind, setRestoreKind] = useState<RestoreKind>('scan')
   const [restoreGeneration, setRestoreGeneration] = useState(0)
   useEffect(() => {
     if (restoration === 'active' && (previousPath.current !== location.pathname || restoreFocus.current)) {
@@ -86,15 +107,15 @@ export default function App() {
     const pagehide = () => {
       const marker: unknown = location.state?.scanToken
       const scanMarker = typeof marker === 'string' && marker.length === 36
-      const guarded = restoreGuard.current, holding = isHoldingPath(location.pathname), locationScreen = isLocationPath(location.pathname)
-      if (!guarded && !holding && !locationScreen && location.pathname !== '/scan' && location.pathname !== '/items/new' && location.pathname !== '/photos/capture' && location.pathname !== '/settings/media-recovery' && location.pathname !== '/settings/sync-status' && location.pathname !== '/settings/version' && location.pathname !== '/settings/storage' && location.pathname !== '/settings/ai-jobs' && location.pathname !== '/ai/reviews' && !scanMarker) return
+      const guarded = restoreGuard.current, kind = suspensionKind(location.pathname, scanMarker)
+      if (!guarded && !kind) return
       restoreGuard.current = true
       // Wipe only this page's volatile state; suspension is not a logout in
       // another tab. Commit the redacted screen before the browser freezes it.
       notifyPageSuspended()
       flushSync(() => {
         clearBarcodeHandoff()
-        if (!guarded) setRestoreKind(holding ? 'holding' : locationScreen ? 'location' : location.pathname === '/photos/capture' ? 'capture' : location.pathname === '/settings/media-recovery' ? 'recovery' : location.pathname === '/settings/sync-status' ? 'sync' : location.pathname === '/settings/version' ? 'version' : location.pathname === '/settings/storage' ? 'storage' : location.pathname === '/settings/ai-jobs' ? 'jobs' : location.pathname === '/ai/reviews' ? 'reviews' : location.pathname === '/items/new' && !scanMarker ? 'item' : 'scan')
+        if (!guarded && kind) setRestoreKind(kind)
         setRestoration('suspended')
       })
       void client.cancelQueries()
@@ -108,7 +129,7 @@ export default function App() {
   useEffect(() => {
     retainBarcodeHandoff(location.state?.scanToken, location.pathname + location.search + location.hash)
   }, [location.pathname, location.search, location.hash, location.state])
-  if (restoration !== 'active') return <RestoreGate kind={restoreKind} restored={restoration === 'checking'} generation={restoreGeneration} returnPath={location.pathname + location.search} onLeave={() => {
+  if (restoration !== 'active') return <RestoreGate kind={restoreKind} restored={restoration === 'checking'} generation={restoreGeneration} returnPath={restoreKind === 'catalog' ? location.pathname : location.pathname + location.search} onLeave={() => {
     if (restoreKind === 'location') setLocationState((current) => current.key === location.key ? { ...current, resumed: true } : { key: location.key, scope: 'subtree', resumed: true })
     restoreGuard.current = false; restoreFocus.current = true; setRestoration('active')
   }} />
