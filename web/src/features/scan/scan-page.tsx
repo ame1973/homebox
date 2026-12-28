@@ -19,6 +19,7 @@ import { itemHoldingsRoute } from '@/lib/holding-navigation'
 import { messages } from '@/lib/messages'
 import { barcodeJSONInputMax, startBarcodeHandoff } from '@/lib/scan-handoff'
 import { type ScannedCode } from '@/lib/scan-native'
+import { parseHomeboxQR } from '@/lib/scan-qr'
 import { subscribeSessionCleared } from '@/lib/session-lifecycle'
 import { quoteExactText } from '@/lib/text-literal'
 import { useOnline } from '@/lib/use-online'
@@ -133,6 +134,8 @@ export default function ScanPage() {
     const token = startBarcodeHandoff({ rawValue: scope.value, ...(scope.symbology ? { symbology: scope.symbology } : {}) })
     navigate('/items/new', { state: { scanToken: token } })
   }
+  const manualQR = enabled && !page.isFetching && symbology === 'QR_CODE' && raw !== ''
+  const destination = manualQR ? parseHomeboxQR(inputValue(raw, format), window.location.origin) : undefined
   const waiting = online && !blocked && (transitioning || denied || auth.isPending || auth.isFetching || !auth.isFetchedAfterMount && !auth.isError)
 
   return <div className="min-w-0 space-y-7 py-8 md:py-10">
@@ -148,6 +151,13 @@ export default function ScanPage() {
                 <div className="space-y-2"><label htmlFor="scan-format" className="block text-base font-medium">{text.inputFormat}</label><NativeSelect id="scan-format" value={format} onChange={(event) => { setFormat(event.target.value === 'json' ? 'json' : 'plain'); clearResults() }} className="w-full [&_select]:min-h-12 [&_select]:text-base"><NativeSelectOption value="plain">{text.plain}</NativeSelectOption><NativeSelectOption value="json">{text.json}</NativeSelectOption></NativeSelect><p className="text-sm leading-relaxed text-muted-foreground">{format === 'json' ? text.jsonHelp : text.inputHelp}</p></div>
                 <div className="min-w-0 space-y-2"><label htmlFor="scan-value" className="block text-base font-medium">{text.input}</label><Textarea ref={inputRef} id="scan-value" value={raw} onChange={(event) => { setRaw(event.target.value); clearResults() }} rows={2} maxLength={format === 'json' ? barcodeJSONInputMax : 1024} autoComplete="off" spellCheck={false} aria-invalid={error} aria-describedby={error ? 'scan-value-error' : undefined} className="min-h-20 text-base md:text-base" />{error && <p id="scan-value-error" role="alert" className="text-sm text-destructive">{text.invalid}</p>}</div>
                 <div className="space-y-2"><label htmlFor="scan-symbology" className="block text-base font-medium">{text.symbology}</label><NativeSelect id="scan-symbology" value={symbology} onChange={(event) => { setSymbology(event.target.value); clearResults() }} className="w-full [&_select]:min-h-12 [&_select]:text-base"><NativeSelectOption value="">{text.allFormats}</NativeSelectOption>{Object.entries(messages.owned.symbologies).map(([value, label]) => <NativeSelectOption key={value} value={value}>{label}</NativeSelectOption>)}</NativeSelect></div>
+                <p className="text-sm leading-relaxed text-muted-foreground">若要開啟位置或個體，請貼上標籤的完整網址，並選擇 QR Code。查詢條碼只會搜尋商品。</p>
+                {manualQR && (destination
+                  ? <div className="min-w-0 space-y-2 rounded-lg border p-4">
+                    <p id="scan-qr-id" className="whitespace-pre-wrap text-sm [overflow-wrap:anywhere]">{quoteExactText(destination.id)}</p>
+                    <Button asChild variant="outline" className={control}><Link to={destination.path} aria-describedby="scan-qr-id">{destination.kind === 'location' ? text.nativeOpenLocation : text.nativeOpenUnit}</Link></Button>
+                  </div>
+                  : <p className="text-sm leading-relaxed">{text.nativeUntrustedQR}</p>)}
                 <Button type="submit" disabled={!enabled || page.isFetching} className={`${control} w-full gap-2 sm:w-auto`}><Search aria-hidden="true" />{text.search}</Button>
               </form>
               {scope && enabled && <section aria-labelledby="barcode-results" className="min-w-0 max-w-3xl space-y-5" aria-busy={page.isFetching}>

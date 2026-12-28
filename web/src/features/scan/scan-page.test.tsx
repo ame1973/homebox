@@ -145,6 +145,57 @@ it('shows actual shared Item choices, including archived and path-unaddressable 
   expect(screen.getByText(text.cameraUnavailable)).toBeVisible()
 })
 
+it('offers a manual label only for explicit QR input and keeps product lookup separate', async () => {
+  const { router } = mount(), user = userEvent.setup()
+  const input = await ready(), selector = screen.getByRole('combobox', { name: text.symbology })
+  const url = `${window.location.origin}/l/new`
+  fireEvent.change(input, { target: { value: url } })
+  const label = () => screen.queryByRole('link', { name: text.nativeOpenLocation })
+  expect(label()).toBeNull()
+  await user.selectOptions(selector, 'QR_CODE')
+  expect(label()).toHaveAttribute('href', '/locations/new/view')
+  expect(router.state.location.pathname).toBe('/scan')
+  expect(model.readBarcodeChoices).not.toHaveBeenCalled()
+  await user.click(screen.getByRole('button', { name: text.search }))
+  await screen.findByRole('heading', { name: text.empty })
+  expect(model.readBarcodeChoices).toHaveBeenCalledExactlyOnceWith({ value: url, symbology: 'QR_CODE' }, expect.any(AbortSignal))
+  await user.selectOptions(selector, 'OTHER')
+  expect(label()).toBeNull()
+})
+
+it('rejects unsafe manual QR text, keeps exact JSON identities and clears links on session loss', async () => {
+  mount()
+  const input = await ready(), user = userEvent.setup()
+  await user.selectOptions(screen.getByRole('combobox', { name: text.symbology }), 'QR_CODE')
+  await user.selectOptions(screen.getByRole('combobox', { name: text.inputFormat }), 'json')
+  const url = `${window.location.origin}/u/device%2B1`
+  const label = () => screen.queryByRole('link', { name: text.nativeOpenUnit })
+  for (const value of ['https://outside.example/u/private', `${url}?next=1`, `${url}#section`, `${url}%252F`, `${url}\n`, 'x'.repeat(513)]) {
+    fireEvent.change(input, { target: { value: JSON.stringify(value) } })
+    expect(label()).toBeNull()
+    expect(screen.getByText(text.nativeUntrustedQR)).toBeVisible()
+  }
+  fireEvent.change(input, { target: { value: JSON.stringify(url) } })
+  expect(label()).toHaveAttribute('href', '/units/device%2B1')
+  expect(screen.getByText('"device+1"')).toBeVisible()
+  Object.defineProperty(navigator, 'onLine', { configurable: true, value: false })
+  act(() => { window.dispatchEvent(new Event('offline')) })
+  expect(label()).toBeNull()
+  Object.defineProperty(navigator, 'onLine', { configurable: true, value: true })
+  act(() => { window.dispatchEvent(new Event('online')) })
+  const resumed = await ready()
+  expect(resumed).toHaveValue(JSON.stringify(url))
+  expect(label()).toBeVisible()
+  fireEvent.change(resumed, { target: { value: JSON.stringify(url).slice(0, -1) } })
+  expect(label()).toBeNull()
+  fireEvent.change(resumed, { target: { value: JSON.stringify(url) } })
+  expect(label()).toBeVisible()
+  act(() => { notifySessionCleared() })
+  expect(label()).toBeNull()
+  expect(screen.queryByText('"device+1"')).toBeNull()
+  expect(model.readBarcodeChoices).not.toHaveBeenCalled()
+})
+
 it('preserves JSON-escaped controls and shows empty results without inventing inventory', async () => {
   mount()
   const input = await ready(), user = userEvent.setup()

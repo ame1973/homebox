@@ -130,6 +130,61 @@ for (const kind of ['location', 'unit'] as const) test(`renders an exact ${kind}
   await expect(page.getByRole('heading', { level: 1, name: kind === 'location' ? 'QR 測試房間' : messages.holdings.unitDetail })).toBeVisible()
 })
 
+for (const kind of ['location', 'unit'] as const) test(`opens current ${kind} holdings from a manually entered generated QR`, async ({ page, application, decoder }) => {
+  await provision(page, application)
+  const room = await location(page, application.url)
+  const source = kind === 'location' ? room : await unit(page, application.url)
+  const path = `/${kind === 'location' ? 'locations' : 'units'}/${source.id}`
+  await page.goto(path)
+  const create = panel(page).getByRole('button', { name: text.create })
+  await expect(create).toHaveAttribute('aria-disabled', 'false')
+  await create.click()
+  const decoded = await decodeVisible(page, decoder, kind === 'location' ? text.locationImage : text.unitImage)
+  expect(decoded).toEqual([{ format: 'QR_CODE', rawValue: `${application.url}/${kind === 'location' ? 'l' : 'u'}/${source.id}` }])
+  // Change placement after generation. The label identifies the source, not its contents.
+  if (kind === 'location') {
+    const item = await post(page, application.url, '/api/v1/items', { name: '咖啡豆', tracking_mode: 'quantity', unit_code: 'kg', base_unit: 'g', scale_factor: 1000 })
+    await post(page, application.url, '/api/v1/stock/receive', { item_id: item.id, target_location_id: room.id, quantity_base: 1500 }, item.revision)
+  } else {
+    await post(page, application.url, `/api/v1/units/${source.id}/move`, { target_location_id: room.id }, source.revision)
+  }
+  const writes = watchDomainWrites(page, ['/api/v1/locations', '/api/v1/items', '/api/v1/units', '/api/v1/stock'])
+  const reads: string[] = []
+  page.on('request', (request) => {
+    const route = new URL(request.url()).pathname
+    if (route === '/api/v1/search/barcodes' || route === `/api/v1${path}`) reads.push(route)
+  })
+  await page.goto('/scan')
+  const scan = messages.scan
+  await page.getByRole('combobox', { name: scan.symbology }).selectOption('QR_CODE')
+  const input = page.getByRole('textbox', { name: scan.input })
+  await input.fill('https://outside.example/u/private')
+  await expect(page.getByText(scan.nativeUntrustedQR, { exact: true })).toBeVisible()
+  await expect(page.locator('form a')).toHaveCount(0)
+  await input.fill(decoded[0].rawValue)
+  const open = page.getByRole('link', { name: kind === 'location' ? scan.nativeOpenLocation : scan.nativeOpenUnit, exact: true })
+  await expect(open).toHaveAttribute('href', path)
+  await expect(page).toHaveURL(`${application.url}/scan`)
+  await noOverflow(page)
+  expect((await new AxeBuilder({ page }).withTags(['wcag2a', 'wcag2aa', 'wcag21aa', 'wcag22aa']).analyze()).violations).toEqual([])
+  expect(reads).toEqual([])
+  await open.click()
+  await expect(page).toHaveURL(application.url + path)
+  if (kind === 'location') {
+    const region = page.getByRole('region', { name: messages.locations.contentsTitle, exact: true })
+    const contents = region.getByRole('button', { name: messages.locations.contentsOpen })
+    await expect(contents).toHaveAttribute('aria-disabled', 'false')
+    await contents.click()
+    await expect(region.getByText('1,500 "g"', { exact: true })).toBeVisible()
+  } else {
+    await expect(page.getByText('"QR 測試房間"', { exact: true })).toBeVisible()
+  }
+  expect(reads).toContain(`/api/v1${path}`)
+  expect(reads).not.toContain('/api/v1/search/barcodes')
+  expect(writes).toEqual([])
+  await noOverflow(page)
+})
+
 for (const kind of ['location', 'unit'] as const) test(`downloads and isolates the ${kind} QR print document`, async ({ page, application, decoder }) => {
   await install(page); await provision(page, application)
   const source = kind === 'location'
