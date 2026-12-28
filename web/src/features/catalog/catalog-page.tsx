@@ -9,12 +9,11 @@ import { MutationNotice, mutationControl as control } from '@/components/mutatio
 import { fetchAdmin } from '@/lib/api/auth'
 import { fetchItem, fetchItemsPage, type Item } from '@/lib/api/catalog'
 import { ApiError } from '@/lib/api/client'
-import { pathIDSchema } from '@/lib/api/domain'
-import { catalogListRoute, catalogNavigationState, catalogOwnedCreateRoute, catalogOwnedKinds, catalogOwnedRoute, catalogQuery, catalogReturnPath, catalogRoute } from '@/lib/catalog-navigation'
+import { addressableItem, catalogListRoute, catalogNavigationState, catalogOwnedCreateRoute, catalogOwnedKinds, catalogOwnedRoute, catalogQuery, catalogReturnPath, catalogRoute } from '@/lib/catalog-navigation'
 import { messages } from '@/lib/messages'
 import { advanceBarcodeHandoff, clearBarcodeHandoff, useBarcodeHandoff } from '@/lib/scan-handoff'
 import { quoteExactText } from '@/lib/text-literal'
-import { itemHoldingsRoute, stockRoute, unitCreateRoute } from '@/lib/holding-navigation'
+import { itemHoldingsRoute } from '@/lib/holding-navigation'
 import { itemPurchasesRoute } from '@/lib/purchase-navigation'
 import { mediaOwnerRoute } from '@/lib/media-navigation'
 import { useOnline } from '@/lib/use-online'
@@ -25,6 +24,7 @@ import { CatalogActions } from './actions'
 import { CatalogError } from './catalog-error'
 import { CatalogEditor } from './editor'
 import { CatalogFilters } from './filters'
+import { PlacementLink } from './placement-link'
 import { CatalogReviewDialog } from './review-dialog'
 import { catalogDisplay } from './display'
 import { useCatalogMutation } from './use-catalog-mutation'
@@ -33,9 +33,6 @@ import type { CatalogCommand, CatalogResult } from './commands'
 
 const text = messages.catalog
 type Mode = 'list' | 'detail' | 'create' | 'edit'
-function addressable(id: string) {
-  return pathIDSchema.safeParse(id).success && !id.includes('%2F')
-}
 
 function CatalogResultRow({ item, navigationState }: { item: Item; navigationState: ReturnType<typeof catalogNavigationState> }) {
   const nameID = useId()
@@ -45,7 +42,7 @@ function CatalogResultRow({ item, navigationState }: { item: Item; navigationSta
     <span className="mt-2 block text-base text-muted-foreground [overflow-wrap:anywhere]">{catalogDisplay('tracking_mode', item.tracking_mode)}；{catalogDisplay('status', item.status)}<br />{text.identifier}：{item.id}</span>
   </>
   return <li className="flex min-w-0 flex-col items-start gap-3 p-5 [content-visibility:auto] [contain-intrinsic-size:auto_10rem] sm:flex-row sm:items-center">
-    {addressable(item.id) ? <>
+    {addressableItem(item.id) ? <>
       <Link to={catalogRoute(item.id)} state={navigationState} className="block min-h-12 min-w-0 self-stretch rounded-sm py-2 focus-visible:outline-2 focus-visible:outline-ring sm:flex-1">{summary}</Link>
       <Button asChild variant="outline" className={control}>
         <Link to={itemHoldingsRoute(item.id)} state={navigationState} aria-label={`${label}：${quoteExactText(item.id)}`} aria-describedby={nameID}>{label}</Link>
@@ -103,7 +100,7 @@ function CatalogPageContent({ mode }: { mode: Mode }) {
   }, [client, navigate, returnTo, scanHandoffRequested])
   function confirmed(command: CatalogCommand, result: CatalogResult) {
     if (command.kind === 'create' && 'id' in result && scanHandoffRequested) {
-      const canOpen = addressable(result.id)
+      const canOpen = addressableItem(result.id)
       if (canOpen) {
         const target = catalogOwnedCreateRoute(result.id, 'barcodes')
         if (advanceBarcodeHandoff(scanToken, target)) {
@@ -190,11 +187,7 @@ function CatalogPageContent({ mode }: { mode: Mode }) {
                   <nav aria-label={messages.owned.navigation} className="flex flex-wrap gap-2">{catalogOwnedKinds.map((kind) => <Button key={kind} asChild variant="outline" className={control}><Link to={catalogOwnedRoute(subject.id, kind)} state={navigationState}>{messages.owned.collections[kind]}</Link></Button>)}</nav>
                   <div className="flex flex-wrap gap-2">
                     <Button asChild variant="outline" className={control}><Link to={itemHoldingsRoute(subject.id)} state={navigationState}>{subject.tracking_mode === 'individual' ? messages.holdings.units : messages.holdings.stock}</Link></Button>
-                    {canWrite && subject.status === 'active' && addressable(subject.id) && !operation.command && <Button asChild className={control}>
-                      <Link to={subject.tracking_mode === 'individual' ? unitCreateRoute(subject.id) : stockRoute(subject.id, 'receive')} state={navigationState}>
-                        {subject.tracking_mode === 'individual' ? messages.holdings.createUnit : messages.holdings.actions.receive}
-                      </Link>
-                    </Button>}
+                    {canWrite && !operation.command && <PlacementLink item={subject} navigationState={navigationState} />}
                   </div>
                   <Button asChild variant="outline" className={control}><Link to={itemPurchasesRoute(subject.id)} state={navigationState}>{messages.purchases.itemPurchases}</Link></Button>
                   <Button asChild variant="outline" className={control}><Link to={mediaOwnerRoute({ kind: 'item', id: subject.id })} state={navigationState}>{messages.media.nav}</Link></Button>

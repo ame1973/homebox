@@ -493,6 +493,37 @@ it.each([['BARCODE_CONFLICT', text.barcodeConflict], ['ALIAS_CONFLICT', text.ali
   expect(within(screen.getByRole('alertdialog')).getByRole('button', { name: text.confirmSave })).toBeDisabled()
   expect(api.patchAlias).toHaveBeenCalledTimes(1)
 })
+it.each(['individual', 'quantity'] as const)('offers only current %s placement from the barcode list', async (tracking_mode) => {
+  items.set(item.id, { ...item, tracking_mode })
+  const work = mount('/items/item/barcodes')
+  const unit = tracking_mode === 'individual'
+  const name = unit ? messages.holdings.createUnit : messages.holdings.actions.receive
+  const other = unit ? messages.holdings.actions.receive : messages.holdings.createUnit
+  expect(await screen.findByRole('link', { name })).toHaveAttribute('href', unit ? '/items/item/units/new' : '/items/item/stock/receive')
+  expect(screen.queryByRole('link', { name: other })).not.toBeInTheDocument()
+  vi.mocked(api.fetchItemBarcodesPage).mockRejectedValueOnce(new ApiError('NETWORK_ERROR'))
+  await refresh(work)
+  expect(await screen.findByText(messages.locations.network)).toBeVisible()
+  expect(screen.queryByRole('link', { name })).not.toBeInTheDocument()
+  await refresh(work)
+  expect(await screen.findByRole('link', { name })).toBeVisible()
+  Object.defineProperty(navigator, 'onLine', { configurable: true, value: false })
+  fireEvent(window, new Event('offline'))
+  expect(await screen.findByText(text.offline)).toBeVisible()
+  expect(screen.queryByRole('link', { name })).not.toBeInTheDocument()
+  expect(auth.fetchCSRF).not.toHaveBeenCalled()
+})
+
+it.each(['archived', 'empty', 'aliases', 'editor'])('does not offer barcode placement for %s', async (scenario) => {
+  if (scenario === 'archived') items.set(item.id, { ...item, status: 'archived' })
+  if (scenario === 'empty') barcodes.clear()
+  mount(`/items/item/${scenario === 'aliases' ? 'aliases' : scenario === 'editor' ? 'barcodes/new' : 'barcodes'}`)
+  if (scenario === 'editor') await ready()
+  else await screen.findByRole('link', { name: scenario === 'aliases' ? text.create.aliases : text.create.barcodes })
+  expect(screen.queryByRole('link', { name: messages.holdings.createUnit })).not.toBeInTheDocument()
+  expect(screen.queryByRole('link', { name: messages.holdings.actions.receive })).not.toBeInTheDocument()
+})
+
 it('preserves volatile input offline and never sends on reconnect or a cached read failure', async () => {
   const work = mount('/items/item/aliases/new')
   await ready()

@@ -16,6 +16,7 @@ import { useOnline } from '@/lib/use-online'
 import { clearSessionQueries } from '@/features/auth/use-auth-action'
 import { CatalogError } from './catalog-error'
 import { OwnedList } from './owned-list'
+import { PlacementLink } from './placement-link'
 import { readOwnedMetadata, type OwnedMetadata } from './owned-model'
 import { OwnedReviewDialog } from './owned-review-dialog'
 import { OwnedRowEditor } from './owned-row-editor'
@@ -120,7 +121,13 @@ function OwnedPageContent({ kind, mode }: OwnedPageProps) {
               <nav aria-label={text.navigation} className="flex max-w-full flex-wrap gap-2">{catalogOwnedKinds.map((collection) => <Button key={collection} asChild variant="outline" className={`${control} aria-[current=page]:border-primary aria-[current=page]:bg-muted`}><NavLink to={catalogOwnedRoute(metadata.item.id, collection)} state={navigationState}>{text.collections[collection]}</NavLink></Button>)}</nav>
               {(missingOwner || missingRow) && <Alert role="alert" className="p-4"><AlertTitle>{missingOwner ? messages.catalog.missing : text.missing}</AlertTitle><AlertDescription className="text-base">{text.missingHelp}</AlertDescription></Alert>}
               {metadata.kind === 'tags' ? <Card className="max-w-3xl [--card-spacing:--spacing(6)]"><CardContent className="pt-6"><OwnedTagsEditor data={metadata} operation={operation} online={online} canWrite={canWrite} /></CardContent></Card>
-                : mode === 'list' ? <section className="max-w-3xl space-y-5">{canWrite ? <Button asChild className={`${control} gap-2`}><Link to={catalogOwnedCreateRoute(id, metadata.kind)} state={navigationState}><Plus aria-hidden="true" />{text.create[metadata.kind]}</Link></Button> : <Button disabled className={control}>{text.create[metadata.kind]}</Button>}<OwnedList itemID={id} kind={metadata.kind} records={metadata.rows} navigationState={navigationState} /></section>
+                : mode === 'list' ? <section className="max-w-3xl space-y-5">
+                  <div className="flex flex-wrap gap-2">
+                    {canWrite ? <Button asChild className={`${control} gap-2`}><Link to={catalogOwnedCreateRoute(id, metadata.kind)} state={navigationState}><Plus aria-hidden="true" />{text.create[metadata.kind]}</Link></Button> : <Button disabled className={control}>{text.create[metadata.kind]}</Button>}
+                    {metadata.kind === 'barcodes' && metadata.rows.length > 0 && canWrite && auth.isFetchedAfterMount && !operation.command && <PlacementLink item={metadata.item} navigationState={navigationState} />}
+                  </div>
+                  <OwnedList itemID={id} kind={metadata.kind} records={metadata.rows} navigationState={navigationState} />
+                </section>
                   : missingRow && !subject ? <p>{text.missingHelp}</p> : <Card className="max-w-3xl [--card-spacing:--spacing(6)]"><CardContent className="pt-6"><OwnedRowEditor key={scanDraft ? 'scan-handoff' : 'manual'} kind={metadata.kind} owner={metadata.item} subject={subject} operation={operation} online={online} canWrite={canWrite} barcodePrefill={scanDraft} onDiscardBarcodePrefill={() => { setDiscardedBarcode(true); if (typeof scanToken === 'string') clearBarcodeHandoff(scanToken) }} /></CardContent></Card>}
               {data.dataUpdatedAt > 0 && <p className="text-sm text-muted-foreground">{text.readAt}：{new Intl.DateTimeFormat('zh-TW', { dateStyle: 'short', timeStyle: 'short' }).format(data.dataUpdatedAt)}</p>}
             </>}

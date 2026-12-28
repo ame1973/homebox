@@ -6,6 +6,10 @@ export const catalogOwnedKinds = [...catalogRowKinds, 'tags'] as const
 export type CatalogRowKind = typeof catalogRowKinds[number]
 export type CatalogOwnedKind = typeof catalogOwnedKinds[number]
 
+export function addressableItem(id: string) {
+  return pathIDSchema.safeParse(id).success && !id.includes('%2F')
+}
+
 export function catalogOwnedRoute(itemID: string, kind: CatalogOwnedKind): string {
   return `/items/${encodeURIComponent(input(pathIDSchema, itemID))}/${kind}`
 }
