@@ -4,6 +4,7 @@ import (
 	"archive/tar"
 	"bytes"
 	"crypto/rand"
+	"crypto/sha256"
 	"encoding/hex"
 	"errors"
 	"io"
@@ -93,6 +94,36 @@ func TestArchiveEncryptedRoundTrip(t *testing.T) {
 	ciphertext, err := os.ReadFile(output)
 	if err != nil || bytes.Contains(ciphertext, []byte("SQLite format 3")) || bytes.Contains(ciphertext, key) {
 		t.Fatal("unexpected cleartext", err)
+	}
+	sum := sha256.Sum256(ciphertext)
+	digest := hex.EncodeToString(sum[:])
+	if result["archive_sha256"] != digest {
+		t.Fatal("incorrect ciphertext checksum")
+	}
+	scratch := filepath.Join(privateDirectory(t), ".gallerygo")
+	if err = os.Mkdir(scratch, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	verify := []string{"db", "verify-archive", "--archive", output, "--sha256", digest, "--key-file", keyFile, "--scratch", scratch, "--confirm", "VERIFY_PRIVATE_DATA"}
+	if _, err = invoke(t, verify[:10]...); err == nil {
+		t.Fatal("accepted missing verification confirmation")
+	}
+	verified, err := invoke(t, verify...)
+	if err != nil || verified["archive_verified"] != true || verified["original_references"] != float64(0) || len(verified) != 4 {
+		t.Fatal("empty-media verification failed", err)
+	}
+	wrong := filepath.Join(privateDirectory(t), "wrong.key")
+	if err = os.WriteFile(wrong, []byte(hex.EncodeToString(randBytes(t))), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	verify[7] = wrong
+	var out, diagnostic bytes.Buffer
+	err = run(t.Context(), verify, &out, &diagnostic)
+	if err == nil || out.Len() != 0 || diagnostic.Len() != 0 || bytes.Contains([]byte(err.Error()), []byte(wrong)) {
+		t.Fatal("wrong key returned a report or private diagnostic")
+	}
+	if files, err := os.ReadDir(scratch); err != nil || len(files) != 0 {
+		t.Fatal("verification left private files", err)
 	}
 	decrypt := func(secret, data []byte) ([]byte, error) {
 		cmd, closeKey, err := archiveGPG(t.Context(), secret, true)

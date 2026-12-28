@@ -170,13 +170,30 @@ Run this **on a trusted Linux host**, not in the minimal server container. Use t
      --key-file "$KEY_FILE" --confirm ENCRYPT_PRIVATE_DATA --timeout 10m
    ```
 
-4. Require a zero exit status and `stream_round_trip: true`. The returned `archive_path` is the snapshot name plus `.tar.gpg`. The command never replaces an existing output. A late filesystem or reporting error can leave a file even on failure; preserve previous verified copies and investigate rather than relying on that file. The input database snapshot remains sensitive and **unencrypted**. Do not transfer that input or the key with the encrypted file.
+4. Require a zero exit status and `stream_round_trip: true`. The returned `archive_path` is the snapshot name plus `.tar.gpg`. Record `archive_sha256` (the ciphertext checksum) in a trusted record **independent of the archive storage** before transferring anything. The command never replaces an existing output. A late filesystem or reporting error can leave a file even on failure; preserve previous verified copies and investigate rather than relying on that file. The input database snapshot remains sensitive and **unencrypted**. Do not transfer that input or the key with the encrypted file.
 
 The command runs the snapshot/media checks and streams a tar directly into GnuPG symmetric encryption. The key travels on a dedicated descriptor, not in the tar or subprocess arguments. Before publishing the private ciphertext, it decrypts it into a SHA-256 calculation and compares the entire stream with the one supplied to the encryptor. No separate plaintext tar is written. This detects a failed local readback, not future corruption or replacement of an off-host copy.
 
 Format 1 contains `db/homebox.sqlite`, its regenerated `db/homebox.sqlite.sha256`, distinct `objects/sha256-<digest>` files for every recorded original and thumbnail, and `manifest.json`. The manifest identifies the packaging version/build, schema, server instance, dataset epoch and UTC packaging time, with sizes and SHA-256 values for the database and objects. It is not a directory dump. Unreferenced files, staging and storage-owner markers, external settings, TLS material and key files are excluded. Manage deployment configuration and secrets separately.
 
-Do not directly extract a received archive into a live data directory or reuse restored sessions. An isolated restore drill must independently validate the encrypted input, member names, sizes, manifest, schema and references before use. This command neither performs that drill nor transfers a copy off-host, rebinds storage, rotates the dataset epoch or revokes sessions.
+Do not directly extract a received archive into a live data directory or reuse restored sessions. This command neither transfers a copy off-host nor performs a restore.
+
+## Verify a returned encrypted recovery set
+
+Use a trusted host and the matching binary. Copy the encrypted file to a private local directory as an owner-only, single-link `0400` or `0600` file. Set `ARCHIVE` to that copy and `EXPECTED_SHA256` to the **original, separately protected** `archive_sha256`. Never compute the expected value from a received file or trust a checksum delivered alongside it. If there is no trusted record, do not run this procedure on an unknown archive. Use the separate original `KEY_FILE` as above.
+
+Prepare a disposable, private, encrypted local workspace, outside any served tree, repository, running database or real photo source. Set `SCRATCH` to a newly created, empty, owner-only `0700` directory named `.gallerygo` inside that workspace. No symlinks, other users or concurrent writers. Do **not** use a live `.gallerygo` directory. Allow at least four times the ciphertext size plus 16 MiB, additional filesystem overhead and enough free inodes. Scratch requires `O_TMPFILE` and local locking.
+
+```sh
+./bin/homebox db verify-archive --archive "$ARCHIVE" --sha256 "$EXPECTED_SHA256" \
+  --key-file "$KEY_FILE" --scratch "$SCRATCH" --confirm VERIFY_PRIVATE_DATA --timeout 10m
+```
+
+The command hashes an anonymous copy before decryption. Only after GnuPG succeeds does it stage the SQLite database, marker and objects as private files. It checks integrity, foreign keys, migration history, media references and hashes. It reconstructs the canonical format 1 stream from these files and compares its digest with the entire decrypted stream, including the manifest, names, order and end marker. Repacked archives are not supported. Verification limits: 64 GiB ciphertext, plaintext no larger than the ciphertext (uncompressed format), 65,536 distinct media objects and 16 MiB manifest. Do not rely on larger sets without a separately tested recovery path.
+
+Require exit status zero and `archive_verified: true`; check `original_references`, `thumbnail_references` and `owner_links` against the expected inventory. Temporary files **contain private data** and are removed on normal completion, not securely erased. An interruption, replacement or cleanup failure may leave sensitive files. Keep the workspace private and inspect it before disposal. Never start a server against scratch.
+
+This is a verification drill, not a usable restored installation. It does not test an external transfer, rebind media ownership, change the dataset epoch, invalidate old sessions, exercise recovered inventory commands or perform a production cutover.
 
 ## Private migration snapshots
 

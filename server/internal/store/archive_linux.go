@@ -84,13 +84,18 @@ type archiveManifest struct {
 // StreamRecoverySet writes sensitive plaintext only to the caller's encryption
 // pipe. The caller must discard the entire result on any error, even after EOF.
 func StreamRecoverySet(ctx context.Context, snapshot, objects, version, build string, dst io.Writer) error {
-	_, err := withSnapshotMedia(ctx, snapshot, objects, func(tx *sql.Tx, dir *os.File, path string, schema int) error {
+	_, err := streamRecoverySetAt(ctx, snapshot, objects, version, build, stamp(time.Now().UTC()), dst)
+	return err
+}
+
+func streamRecoverySetAt(ctx context.Context, snapshot, objects, version, build, created string, dst io.Writer) (SnapshotMediaReport, error) {
+	return withSnapshotMedia(ctx, snapshot, objects, func(tx *sql.Tx, dir *os.File, path string, schema int) error {
 		state, err := loadMediaRecoverySyncState(ctx, tx)
 		if err != nil {
 			return err
 		}
 		manifest := archiveManifest{Format: 1, AppVersion: version, BuildID: build, Schema: schema,
-			CreatedAt: stamp(time.Now().UTC()), Instance: state.Instance, Epoch: state.Epoch}
+			CreatedAt: created, Instance: state.Instance, Epoch: state.Epoch}
 		out := tar.NewWriter(dst)
 		file, err := os.OpenFile(path, os.O_RDONLY|unix.O_NOFOLLOW|unix.O_NONBLOCK, 0)
 		if err != nil {
@@ -148,7 +153,6 @@ func StreamRecoverySet(ctx context.Context, snapshot, objects, version, build st
 		}
 		return out.Close()
 	})
-	return err
 }
 
 func archiveBytes(out *tar.Writer, name string, contents []byte) error {
@@ -174,16 +178,8 @@ func archiveFile(ctx context.Context, out *tar.Writer, file *os.File, name strin
 		return archiveEntry{}, err
 	}
 	hash := sha256.New()
-	writer := io.MultiWriter(out, hash)
-	for left := before.Size; left > 0; {
-		if err := ctx.Err(); err != nil {
-			return archiveEntry{}, err
-		}
-		n, err := io.CopyN(writer, file, min(left, 1<<20))
-		if err != nil {
-			return archiveEntry{}, err
-		}
-		left -= n
+	if err := copyArchiveBytes(ctx, io.MultiWriter(out, hash), file, before.Size); err != nil {
+		return archiveEntry{}, err
 	}
 	if err := unix.Fstat(int(file.Fd()), &after); err != nil || before.Ctim != after.Ctim || before.Size != after.Size {
 		return archiveEntry{}, ErrUnsafePath

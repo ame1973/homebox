@@ -48,8 +48,9 @@ func archiveCommand(ctx context.Context, args []string, stdout, stderr io.Writer
 		return errors.New("invalid archive key file; use a separate private directory and a 64-digit random hex key")
 	}
 	defer clear(key)
+	ciphertext := sha256.New()
 	err = store.PublishRecoveryArchive(ctx, path, func(file *os.File) error {
-		return encryptArchive(ctx, path, *objects, key, file)
+		return encryptArchive(ctx, path, *objects, key, file, ciphertext)
 	})
 	if err != nil {
 		if ctx.Err() != nil {
@@ -59,8 +60,9 @@ func archiveCommand(ctx context.Context, args []string, stdout, stderr io.Writer
 	}
 	return json.NewEncoder(stdout).Encode(struct {
 		Path      string `json:"archive_path"`
+		SHA256    string `json:"archive_sha256"`
 		RoundTrip bool   `json:"stream_round_trip"`
-	}{path + ".tar.gpg", true})
+	}{path + ".tar.gpg", hex.EncodeToString(ciphertext.Sum(nil)), true})
 }
 
 func readArchiveKey(name, snapshotDir, objects string) ([]byte, error) {
@@ -126,7 +128,7 @@ func archiveGPG(ctx context.Context, key []byte, decrypt bool) (*exec.Cmd, func(
 	return cmd, reader.Close, nil
 }
 
-func encryptArchive(ctx context.Context, snapshot, objects string, key []byte, file *os.File) error {
+func encryptArchive(ctx context.Context, snapshot, objects string, key []byte, file *os.File, ciphertext io.Writer) error {
 	enc, closeKey, err := archiveGPG(ctx, key, false)
 	if err != nil {
 		return err
@@ -156,9 +158,14 @@ func encryptArchive(ctx context.Context, snapshot, objects string, key []byte, f
 		return err
 	}
 	defer closeKey()
+	info, err := file.Stat()
+	if err != nil {
+		return err
+	}
 	actual := sha256.New()
-	dec.Stdin, dec.Stdout = file, actual
-	if err = dec.Run(); err != nil || !bytes.Equal(actual.Sum(nil), plain.Sum(nil)) {
+	input := &io.LimitedReader{R: file, N: info.Size()}
+	dec.Stdin, dec.Stdout = io.TeeReader(input, ciphertext), actual
+	if err = dec.Run(); err != nil || input.N != 0 || !bytes.Equal(actual.Sum(nil), plain.Sum(nil)) {
 		return errors.New("encrypted stream readback failed")
 	}
 	return ctx.Err()
