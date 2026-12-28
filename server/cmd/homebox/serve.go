@@ -72,6 +72,11 @@ func serve(ctx context.Context, args []string, stdout, stderr io.Writer) (finalE
 		if err != nil {
 			return err
 		}
+		if *origin != "" {
+			if err := checkServerCertificate(pair, *origin, time.Now()); err != nil {
+				return err
+			}
+		}
 		certificates = []tls.Certificate{pair}
 	}
 	listener, err := net.Listen("tcp", *address)
@@ -91,11 +96,14 @@ func serve(ctx context.Context, args []string, stdout, stderr io.Writer) (finalE
 		if !local.IsLoopback() {
 			return errors.New("non-loopback serving requires an explicit --public-origin")
 		}
-		scheme := "http"
 		if len(certificates) != 0 {
-			scheme = "https"
+			*origin = "https://" + listener.Addr().String()
+			if err := checkServerCertificate(certificates[0], *origin, time.Now()); err != nil {
+				return err
+			}
+		} else {
+			*origin = "http://" + listener.Addr().String()
 		}
-		*origin = scheme + "://" + listener.Addr().String()
 	}
 	if len(certificates) != 0 && !strings.HasPrefix(*origin, "https://") || len(proxies) != 0 && !strings.HasPrefix(*origin, "https://") {
 		return errors.New("TLS and trusted-proxy deployments require an HTTPS public origin")

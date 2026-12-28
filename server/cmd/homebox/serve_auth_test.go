@@ -62,6 +62,11 @@ func testCertificateFiles(t *testing.T, directory string) (certificate, key stri
 	source := httptest.NewTLSServer(http.NotFoundHandler())
 	pair := source.TLS.Certificates[0]
 	source.Close()
+	return writeTestCertificateFiles(t, directory, pair)
+}
+
+func writeTestCertificateFiles(t *testing.T, directory string, pair tls.Certificate) (certificate, key string, roots *x509.CertPool) {
+	t.Helper()
 	keyDER, err := x509.MarshalPKCS8PrivateKey(pair.PrivateKey)
 	if err != nil {
 		t.Fatal(err)

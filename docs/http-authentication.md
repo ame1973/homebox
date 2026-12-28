@@ -34,6 +34,10 @@ Supply a certificate chain and private key, both in PEM format. The certificate 
 
 The listener supports TLS 1.2 or later. Both TLS flags are required together. For a non-loopback listener, an explicit `--public-origin` is mandatory; plaintext without an explicitly trusted proxy is refused. An HTTPS origin without either TLS certificates or explicit proxy trust is also refused. The origin is an absolute `https://host[:port]` with no credentials, path/trailing slash, query, or fragment. Use ASCII/punycode DNS names.
 
+At startup, `serve` checks the first certificate in the chain against the server clock and the host in `--public-origin` (not its port or the bind address). Use a matching DNS subject alternative name (SAN) for a hostname or an IP SAN for an IP address. A Common Name alone is insufficient. Without an explicit origin, the certificate must cover the actual loopback listener IP. An expired, not-yet-valid or mismatched leaf stops startup before opening the database or serving requests.
+
+This check does not validate the trust chain or monitor expiry while running. Verify trust from the intended clients, monitor expiration and restart after renewal. For proxy-only TLS, the proxy operator is responsible for these checks.
+
 Keep private keys outside `web/dist` and Git. Direct HTTPS requires a single-link private key owned by the serving UID with exactly `0400` or `0600` permissions. The certificate chain and key must each be a nonempty regular PEM file no larger than 1 MiB. A stable renewal symlink outside the frontend can point to a compliant private target outside the frontend. Finish rotating both files before restarting; startup never changes their ownership or permissions. Certificate issuance, renewal, trusted internal DNS, firewall restrictions, and actual NAS deployment are operator responsibilities and remain separate acceptance gates. Do not disable browser/certificate verification to claim trusted HTTPS. A VPN alone does not provide the secure context needed by camera/PWA APIs.
 
 ## HTTPS reverse proxy

@@ -2,10 +2,13 @@ package main
 
 import (
 	"crypto/tls"
+	"crypto/x509"
 	"errors"
 	"io"
+	"net/url"
 	"os"
 	"path/filepath"
+	"time"
 
 	"golang.org/x/sys/unix"
 )
@@ -32,6 +35,36 @@ func loadServerCertificate(certPath, keyPath string) (tls.Certificate, error) {
 		return tls.Certificate{}, errors.New("invalid TLS certificate chain or mismatched private key")
 	}
 	return pair, nil
+}
+
+// Check the configured browser identity, not the bind address or request headers.
+// Clients and the HTTPS health check must still verify the chain against their roots.
+func checkServerCertificate(pair tls.Certificate, origin string, now time.Time) error {
+	u, err := url.Parse(origin)
+	if err != nil || u.Scheme != "https" || u.Hostname() == "" {
+		return errors.New("direct TLS requires an HTTPS public origin")
+	}
+	leaf := pair.Leaf
+	if leaf == nil {
+		if len(pair.Certificate) == 0 {
+			return errTLSCert
+		}
+		// Older TLS compatibility settings may omit the cached leaf.
+		leaf, err = x509.ParseCertificate(pair.Certificate[0])
+		if err != nil {
+			return errTLSCert
+		}
+	}
+	if now.Before(leaf.NotBefore) {
+		return errors.New("TLS certificate is not yet valid")
+	}
+	if now.After(leaf.NotAfter) {
+		return errors.New("TLS certificate has expired")
+	}
+	if leaf.VerifyHostname(u.Hostname()) != nil {
+		return errors.New("TLS certificate does not cover the public origin hostname or IP address")
+	}
+	return nil
 }
 
 // Keep renewal aliases usable, but parse only bytes from the descriptor we

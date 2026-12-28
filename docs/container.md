@@ -29,7 +29,7 @@ export HOMEBOX_PUBLIC_ORIGIN="https://127.0.0.1:8443"
 docker compose config -q
 ```
 
-Use a certificate trusted by the intended browser and covering the origin host. A self-signed fixture in an automated test is not trusted-HTTPS deployment evidence. Review `homebox:local` before building: building this tag can replace an existing local tag. Do not publish the image or deploy it to a NAS from this candidate.
+`serve` refuses to start if the leaf in `fullchain.pem` is outside its validity period or its subject alternative names do not cover the host in `HOMEBOX_PUBLIC_ORIGIN`. Check the host clock and provision the correct DNS or IP certificate before restarting. The startup check does not establish CA trust; verify the certificate in the intended browser as well. A self-signed fixture in an automated test is not trusted-HTTPS deployment evidence. Review `homebox:local` before building: building this tag can replace an existing local tag. Do not publish the image or deploy it to a NAS from this candidate.
 
 ## Explicit initialization and startup
 
