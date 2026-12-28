@@ -30,7 +30,13 @@ var (
 // VerifySnapshotMedia checks a trusted, quiescent snapshot against a separate
 // private object directory. Never initialize storage, start recovery or open
 // the database as a live Store (which would enable WAL).
-func VerifySnapshotMedia(ctx context.Context, snapshot, objects string) (report SnapshotMediaReport, finalErr error) {
+func VerifySnapshotMedia(ctx context.Context, snapshot, objects string) (SnapshotMediaReport, error) {
+	return withSnapshotMedia(ctx, snapshot, objects, nil)
+}
+
+// A consumer runs under the same read transaction and directory binding as
+// verification. Its output remains provisional until this function succeeds.
+func withSnapshotMedia(ctx context.Context, snapshot, objects string, consume func(*sql.Tx, *os.File, string, int) error) (report SnapshotMediaReport, finalErr error) {
 	if err := ctx.Err(); err != nil {
 		return report, err
 	}
@@ -99,6 +105,11 @@ func VerifySnapshotMedia(ctx context.Context, snapshot, objects string) (report 
 	report, err = checkSnapshotMedia(ctx, tx, dir)
 	if err != nil {
 		return report, err
+	}
+	if consume != nil {
+		if err = consume(tx, dir, path, version); err != nil {
+			return report, err
+		}
 	}
 	if err = requireMediaDirectoryBinding(objects, dir); err != nil {
 		return report, err

@@ -35,6 +35,8 @@ Usage:
   homebox db snapshot --database PATH --confirm DATABASE_ONLY [--reserve-bytes BYTES] [--timeout DURATION]
   homebox db verify-snapshot --snapshot PATH [--timeout DURATION]
   homebox db verify-media --snapshot PATH --objects DIR [--timeout DURATION]
+  homebox db archive --snapshot PATH --objects DIR --key-file PRIVATE_FILE
+                     --confirm ENCRYPT_PRIVATE_DATA [--timeout DURATION]
   homebox auth bootstrap --output PRIVATE_FILE [--database PATH] [--timeout DURATION]
   homebox auth reset-password --output PRIVATE_FILE --confirm RESET_PASSWORD
                               [--database PATH] [--timeout DURATION]
@@ -78,6 +80,9 @@ func run(ctx context.Context, args []string, stdout, stderr io.Writer) (finalErr
 		return errors.New("unknown command; run 'homebox --help'")
 	}
 	verb := args[1]
+	if verb == "archive" {
+		return archiveCommand(ctx, args[2:], stdout, stderr)
+	}
 	if verb != "migrate" && verb != "check" && verb != "snapshot" && verb != "verify-snapshot" && verb != "verify-media" {
 		return errors.New("unknown database command; run 'homebox --help'")
 	}

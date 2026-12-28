@@ -45,6 +45,7 @@
 **/test-results/**
 **/testdata/**
 **/*.sqlite*
+**/*.tar.gpg
 **/*.db
 **/*.db-*
 **/*.pem

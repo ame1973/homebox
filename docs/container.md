@@ -50,6 +50,8 @@ The runtime image has no shell or Node runtime. Stop the service before any offl
 
 ## Upgrade and recovery limitations
 
+For [local encrypted recovery sets](database.md#create-a-local-encrypted-recovery-set), run the matching host binary with GnuPG against private offline inputs. The minimal runtime image does not include GnuPG. Do not mount a recovery key into the serving container.
+
 This candidate does not provide a verified, consistent database-and-media backup or restore. Before relying on real data or upgrading, establish an encrypted off-host backup and a tested isolated restoration procedure that covers every authoritative data type. A database-only pre-migration snapshot is **not** a complete backup. Retain the prior image and only roll back a container when the existing database schema is compatible; otherwise a verified matching database-and-media restore is required. No such upgrade or restore is claimed here.
 
 ## Repeating the local smoke test

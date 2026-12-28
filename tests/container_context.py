@@ -27,6 +27,7 @@ def main():
         "web/node_modules/package/index.js", "web/dist/index.html", "web/test-results/result.txt",
         "server/internal/.env", "server/internal/private.key", "server/internal/private.pem",
         "server/internal/private.sqlite", "server/internal/testdata/photo.png", "server/cmd/id_rsa",
+        "server/internal/backup.tar.gpg", "web/src/checkpoint.sqlite.tar.gpg",
     }
     with tempfile.TemporaryDirectory(prefix="homebox-context-check-") as directory:
         root = Path(directory)

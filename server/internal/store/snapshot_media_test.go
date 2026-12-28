@@ -9,7 +9,8 @@ import (
 	"testing"
 )
 
-func TestSnapshotMediaChecksSharedAndUnlinkedFiles(t *testing.T) {
+func snapshotMediaFixture(t *testing.T) (DatabaseSnapshot, string, retainedMedia) {
+	t.Helper()
 	ctx := t.Context()
 	fixture, _ := inventoryFixture(t)
 	// Keep all synthetic image output inside the disposable source tree.
@@ -71,6 +72,13 @@ func TestSnapshotMediaChecksSharedAndUnlinkedFiles(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	return snapshot, objects, unowned
+}
+
+func TestSnapshotMediaChecksSharedAndUnlinkedFiles(t *testing.T) {
+	ctx := t.Context()
+	snapshot, objects, unowned := snapshotMediaFixture(t)
+	var err error
 	want := SnapshotMediaReport{Originals: 2, Thumbnails: 2, Links: 3}
 	check := func(valid bool) {
 		t.Helper()

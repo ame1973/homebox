@@ -26,6 +26,8 @@
 /backups/
 /secrets/
 *.sqlite
+*.sqlite.sha256
+*.tar.gpg
 *.sqlite3
 *.sqlite-*
 *.sqlite3-*

@@ -157,6 +157,27 @@ Require a zero exit status. The JSON counts `original_references`, `thumbnail_re
 
 This checks the supplied files against the supplied snapshot, not storage ownership, unreferenced extras, image decoding, the authenticity of the checksum marker, or protection against concurrent modification. It does not package or encrypt anything, reset sessions, or prove an off-host backup or successful restore.
 
+## Create a local encrypted recovery set
+
+Run this **on a trusted Linux host**, not in the minimal server container. Use the matching HomeBox binary, a maintained `/usr/bin/gpg` (tested with GnuPG 2.4.8), and a local filesystem supporting anonymous `O_TMPFILE` and no-replace linking. No network destination is configured. This is a local packaging step, not a production restore procedure.
+
+1. Stop all writers and keep them stopped from snapshot creation through packaging. Create a fresh [database checkpoint](#operator-requested-database-snapshot) and identify its matching [private objects directory](#verify-snapshot-media-references). With no Media records, use a dedicated empty `0700` directory. Never point the command at NAS originals. Do not use an untrusted snapshot or treat the marker as proof of its origin.
+2. Provision a **separate random key** using a trusted secret generator: exactly 32 cryptographically random bytes encoded as 64 hex digits, optionally followed by one LF. Preserve the exact case: GnuPG uses the hex text as its passphrase. Store it as an owner-only, single-link regular file (`0400` or `0600`) in a separate `0700` directory. Keep it outside source, snapshot, object, public, backup and Git trees. Keep an independent protected copy of the key; losing it loses access. The CLI validates format and permissions, not entropy. Never supply the secret itself on the command line.
+3. Allow room beside the snapshot for the database, distinct referenced objects, tar headers, manifest and encryption overhead. Set `SNAPSHOT`, `OBJECTS` and `KEY_FILE` to **paths only**. Acknowledge that the set includes sensitive authentication data and private media:
+
+   ```sh
+   ./bin/homebox db archive --snapshot "$SNAPSHOT" --objects "$OBJECTS" \
+     --key-file "$KEY_FILE" --confirm ENCRYPT_PRIVATE_DATA --timeout 10m
+   ```
+
+4. Require a zero exit status and `stream_round_trip: true`. The returned `archive_path` is the snapshot name plus `.tar.gpg`. The command never replaces an existing output. A late filesystem or reporting error can leave a file even on failure; preserve previous verified copies and investigate rather than relying on that file. The input database snapshot remains sensitive and **unencrypted**. Do not transfer that input or the key with the encrypted file.
+
+The command runs the snapshot/media checks and streams a tar directly into GnuPG symmetric encryption. The key travels on a dedicated descriptor, not in the tar or subprocess arguments. Before publishing the private ciphertext, it decrypts it into a SHA-256 calculation and compares the entire stream with the one supplied to the encryptor. No separate plaintext tar is written. This detects a failed local readback, not future corruption or replacement of an off-host copy.
+
+Format 1 contains `db/homebox.sqlite`, its regenerated `db/homebox.sqlite.sha256`, distinct `objects/sha256-<digest>` files for every recorded original and thumbnail, and `manifest.json`. The manifest identifies the packaging version/build, schema, server instance, dataset epoch and UTC packaging time, with sizes and SHA-256 values for the database and objects. It is not a directory dump. Unreferenced files, staging and storage-owner markers, external settings, TLS material and key files are excluded. Manage deployment configuration and secrets separately.
+
+Do not directly extract a received archive into a live data directory or reuse restored sessions. An isolated restore drill must independently validate the encrypted input, member names, sizes, manifest, schema and references before use. This command neither performs that drill nor transfers a copy off-host, rebinds storage, rotates the dataset epoch or revokes sessions.
+
 ## Private migration snapshots
 
 A successful existing-database migration returns `backup_path` and `backup_sha256`. By default the files are placed in `migration-backups/` beside the database:
