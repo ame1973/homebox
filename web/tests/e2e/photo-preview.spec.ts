@@ -177,14 +177,39 @@ test('rechecks a committed photo edit after BFCache without replaying the held w
   } finally { release() }
 })
 
+const barcode = '036000291452'
+const route = (id: string) => `/photos?owner_type=item&owner_id=${id}`
+
+async function sharedPhotoChoices(page: Page, create: ReturnType<typeof fixtureWriter>) {
+  const name = '同款相機', scan = messages.scan
+  const owner = await create('items', { name }), empty = await create('items', { name })
+  const rows: { itemID: string; barcodeID: string }[] = []
+  for (const item of [owner, empty]) {
+    const row = await create(`items/${item.id}/barcodes`, { symbology: 'UPC_A', raw_value: barcode }, item.revision)
+    rows.push({ itemID: item.id, barcodeID: row.id })
+  }
+  const photos = (id: string) => page.getByRole('link', { name: `${text.nav}：${JSON.stringify(name)} ${JSON.stringify(id)}`, exact: true })
+  async function lookup() {
+    await page.goto('/scan')
+    await page.getByRole('combobox', { name: scan.symbology }).selectOption('UPC_A')
+    await page.getByRole('textbox', { name: scan.input }).fill(barcode)
+    await page.getByRole('button', { name: scan.search }).click()
+    const matches = page.getByRole('list', { name: scan.results }).getByRole('listitem')
+    await expect(matches).toHaveCount(rows.length)
+    for (const { itemID, barcodeID } of rows) {
+      const row = matches.filter({ has: photos(itemID) })
+      await expect(row).toContainText(`${scan.barcodeID}：${JSON.stringify(barcodeID)}`)
+      await expect(photos(itemID)).toHaveAttribute('href', route(itemID))
+    }
+    await noOverflow(page)
+  }
+  return { owner, empty, photos, lookup }
+}
+
 test('opens only the selected shared barcode Item photos across restart and rejects an expired preview', async ({ page, application }) => {
   await provision(page, application)
   const create = fixtureWriter(page, application.url)
-  const name = '同款相機', barcode = '036000291452', scan = messages.scan
-  const owner = await create('items', { name }), empty = await create('items', { name })
-  for (const item of [owner, empty]) {
-    await create(`items/${item.id}/barcodes`, { symbology: 'UPC_A', raw_value: barcode }, item.revision)
-  }
+  const { owner, empty, photos, lookup } = await sharedPhotoChoices(page, create)
   const writes = watchDomainWrites(page, ['/api/v1/items', '/api/v1/media', '/api/v1/barcodes'])
   const mediaReads: string[] = []
   const content = '/api/v1/media/photo/content'
@@ -192,16 +217,9 @@ test('opens only the selected shared barcode Item photos across restart and reje
     const path = new URL(request.url()).pathname
     if (path.startsWith('/api/v1/media/')) mediaReads.push(path)
   })
-  const route = (id: string) => `/photos?owner_type=item&owner_id=${id}`
-  const photos = (id: string) => page.getByRole('link', { name: `${text.nav}：${JSON.stringify(name)} ${JSON.stringify(id)}`, exact: true })
   async function search() {
     const before = mediaReads.length
-    await page.goto('/scan')
-    await page.getByRole('combobox', { name: scan.symbology }).selectOption('UPC_A')
-    await page.getByRole('textbox', { name: scan.input }).fill(barcode)
-    await page.getByRole('button', { name: scan.search }).click()
-    for (const item of [owner, empty]) await expect(photos(item.id)).toHaveAttribute('href', route(item.id))
-    await noOverflow(page)
+    await lookup()
     expect(mediaReads).toHaveLength(before)
   }
   await search()
@@ -256,8 +274,10 @@ test.describe('encrypted photo recovery', () => {
     const password = await provision(page, application)
     const create = fixtureWriter(page, application.url)
     const room = await create('locations', { name: '書房', code: 'ROOM' })
-    const camera = await create('items', { name: '相機' })
-    const unit = await create(`items/${camera.id}/units`, { location_id: room.id }, camera.revision)
+    const { owner: camera, empty, photos, lookup } = await sharedPhotoChoices(page, create)
+    const current = await page.request.get(`/api/v1/items/${camera.id}`)
+    expect(current.status()).toBe(200)
+    const unit = await create(`items/${camera.id}/units`, { location_id: room.id }, (await current.json()).revision)
     const owners = [['item', 'items', camera.id], ['unit', 'units', unit.id], ['location', 'locations', room.id]] as const
     const links = []
     for (const [kind, collection, id] of owners) {
@@ -273,12 +293,15 @@ test.describe('encrypted photo recovery', () => {
     const source = await page.request.get(content)
     expect(source.status()).toBe(200)
     const expected = hash(await source.body())
+    await lookup()
+    await page.goto('about:blank')
     const verifyCheckpoint = await application.restartFromArchive()
-    // Keep the former cookie on the same origin. It must authorize neither
-    // the private image nor discovery of its restored owner links.
+    // The same origin retains the old browser session, but it must no longer
+    // authorize barcode discovery, private links or original bytes.
+    expect((await page.request.get(`/api/v1/search/barcodes?symbology=UPC_A&value=${barcode}`)).status()).toBe(401)
     expect((await page.request.get(content)).status()).toBe(401)
     expect((await page.request.get('/api/v1/media/photo/links')).status()).toBe(401)
-    const writes = watchDomainWrites(page, ['/api/v1/media', '/api/v1/items', '/api/v1/locations', '/api/v1/units'])
+    const writes = watchDomainWrites(page, ['/api/v1/media', '/api/v1/items', '/api/v1/locations', '/api/v1/units', '/api/v1/barcodes'])
     await page.goto('/login')
     await page.getByLabel(new RegExp(`^${messages.auth.username}`)).fill('owner')
     await page.getByLabel(new RegExp(`^${messages.auth.password}`)).fill(password)
@@ -290,7 +313,17 @@ test.describe('encrypted photo recovery', () => {
         await application.restart()
       }
       for (const { kind, id, linkID } of links) {
-        await page.goto(`/photos?owner_type=${kind}&owner_id=${id}`)
+        if (kind === 'item') {
+          await lookup()
+          await photos(empty.id).click()
+          await expect(page.getByRole('heading', { name: text.empty })).toBeVisible()
+          await expect(page.locator('body')).not.toContainText(caption)
+          await lookup()
+          await photos(id).click()
+          await expect(page).toHaveURL(route(id))
+        } else {
+          await page.goto(`/photos?owner_type=${kind}&owner_id=${id}`)
+        }
         const open = page.getByRole('button', { name: `${text.preview} ${JSON.stringify(linkID)}`, exact: true })
         await expect(open).toBeEnabled()
         await expect(page.locator('img')).toHaveCount(0)
