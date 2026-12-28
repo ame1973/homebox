@@ -1,0 +1,116 @@
+import { createHash } from 'node:crypto'
+import { mkdirSync, statSync, writeFileSync } from 'node:fs'
+import { join } from 'node:path'
+import { DatabaseSync } from 'node:sqlite'
+import AxeBuilder from '@axe-core/playwright'
+import { messages } from '../../src/lib/messages.ts'
+import { test, expect } from './auth-fixture.ts'
+import { leaveDocument, permitBFCache, returnFromBFCache } from './bfcache-helpers.ts'
+import { noOverflow, provision, watchDomainWrites, writeContext } from './domain-helpers.ts'
+
+const text = messages.media
+const caption = '合成雙色測試圖'
+const hash = (data: string | Buffer) => createHash('sha256').update(data).digest('hex')
+
+// Offline fixture only: one 64x48 two-color PNG without metadata. The real
+// reader checks the digest, database-bound markers and image, not an HTTP mock.
+function prepare(database: string) {
+  const png = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAEAAAAAwCAIAAAAuKetIAAAAS0lEQVR4nO3PMQ0AMAgAMHxMFyomY/LmAiVY4OFrUgONk3fVq78qBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBASmGmnmQw96+knMAAAAAElFTkSuQmCC', 'base64')
+  const digest = hash(png), now = '2026-12-28T00:00:00Z'
+  const db = new DatabaseSync(database)
+  try {
+    const instance = db.prepare('SELECT server_instance_id FROM sync_state WHERE singleton=1').get()?.server_instance_id
+    const stat = statSync(database, { bigint: true })
+    const root = `${database}.media`, objects = join(root, 'objects')
+    for (const [role, dir] of [['root', root], ['objects', objects]] as const) {
+      mkdirSync(dir, { mode: 0o700 })
+      writeFileSync(join(dir, '.homebox-owner'), `homebox-media-v2\n${instance}\n${stat.dev}:${stat.ino}\n${hash(database)}\n${role}\n`, { flag: 'wx', mode: 0o400 })
+    }
+    writeFileSync(join(objects, `sha256-${digest}`), png, { flag: 'wx', mode: 0o400 })
+    db.exec('PRAGMA foreign_keys=ON; BEGIN IMMEDIATE')
+    db.prepare("INSERT INTO media(id,storage_key,sha256,mime_type,width,height,bytes,created_at,verification) VALUES('photo',?,?,'image/png',64,48,?,?,'verified')").run(`sha256-${digest}`, digest, png.length, now)
+    db.exec("INSERT INTO projection_revisions(entity_type,entity_id,revision) VALUES('media','photo',1)")
+    db.prepare("INSERT INTO current_projections(entity_type,entity_id,entity_revision,payload_json,updated_at) VALUES('media','photo',1,?,?)").run(JSON.stringify({ id: 'photo', sha256: digest, thumb_url: null, width: 64, height: 48, thumb_sha256: null, mime_type: 'image/png', bytes: png.length, perceptual_hash: null }), now)
+    db.exec('COMMIT')
+  } finally { db.close() }
+}
+
+test.use({ launchOptions: { channel: 'chromium', ignoreDefaultArgs: ['--disable-back-forward-cache'] }, trace: 'off', screenshot: 'off', video: 'off', applicationDatabaseFixture: { prepare, privateMedia: true } })
+
+test('restores a redacted list without replaying the original read', async ({ page, application }) => {
+  await provision(page, application)
+  const item = await page.request.post('/api/v1/items', { headers: await writeContext(page, application.url), data: { name: '測試物品' } })
+  expect(item.status()).toBe(200)
+  const { id, revision } = await item.json()
+  const link = await page.request.post('/api/v1/media/photo/links', { headers: await writeContext(page, application.url, 1), data: { item_id: id, owner_revision: revision, description: caption } })
+  expect(link.status()).toBe(200)
+  const diagnostics = await permitBFCache(page, application.url)
+  // Never change the original response: the client requires no-store.
+  let reads = 0
+  await page.route('**/media/photo/content', async (route) => { reads++; await route.continue() })
+  await page.goto(`/photos?owner_type=item&owner_id=${id}`)
+  const open = page.getByRole('button', { name: new RegExp(`^${text.preview} `) })
+  await open.click()
+  await expect(page.getByRole('img', { name: caption })).toBeVisible()
+  await leaveDocument(page, false)
+  await returnFromBFCache(page, diagnostics)
+  await expect(page.getByRole('heading', { name: text.restoreTitle })).toBeVisible()
+  await expect(page.locator('body')).not.toContainText(caption)
+  await expect(page.locator('img')).toHaveCount(0)
+  await page.getByRole('button', { name: messages.scan.restoreContinue }).click()
+  await expect(open).toBeEnabled()
+  await expect(page.locator('img')).toHaveCount(0)
+  expect(reads).toBe(1)
+})
+
+for (const kind of ['item', 'unit', 'location'] as const) {
+  test(`opens a private ${kind} photo explicitly after restart and clears on logout`, async ({ page, application, context }) => {
+    await provision(page, application)
+    async function create(path: string, data: object, proof?: number) {
+      const response = await page.request.post(`/api/v1/${path}`, { data, headers: await writeContext(page, application.url, proof) })
+      expect(response.status()).toBe(200)
+      return await response.json() as { id: string; revision: number }
+    }
+    let owner = kind === 'location' ? await create('locations', { name: '測試房間', code: 'ROOM' }) : await create('items', { name: '測試物品' })
+    if (kind === 'unit') owner = await create(`items/${owner.id}/units`, { location_id: null }, owner.revision)
+    const field = kind === 'unit' ? 'item_unit_id' : `${kind}_id`
+    await create('media/photo/links', { [field]: owner.id, owner_revision: owner.revision, description: caption }, 1)
+    const route = `/photos?owner_type=${kind}&owner_id=${owner.id}`
+    const writes = watchDomainWrites(page, ['/api/v1/media', '/api/v1/items', '/api/v1/locations', '/api/v1/units'])
+    const open = page.getByRole('button', { name: new RegExp(`^${text.preview} `) })
+    const image = page.getByRole('img', { name: caption })
+    let reads = 0
+    page.on('request', (request) => { if (new URL(request.url()).pathname.endsWith('/content')) reads++ })
+    for (const count of [0, 1]) {
+      await page.goto(route)
+      await expect(open).toBeEnabled()
+      expect(reads).toBe(count)
+      await expect(image).toHaveCount(0)
+      await open.click()
+      await expect(image).toBeVisible()
+      await expect(image).toHaveAttribute('src', /^blob:/)
+      expect(await image.evaluate(async (img: HTMLImageElement) => { await img.decode(); return [img.naturalWidth, img.naturalHeight] })).toEqual([64, 48])
+      await noOverflow(page)
+      expect(reads).toBe(count + 1)
+      if (!count) {
+        await page.getByRole('button', { name: new RegExp(`^${text.closePreview} `) }).click()
+        await expect(image).toHaveCount(0)
+        await page.goto('about:blank')
+        await application.restart()
+      }
+    }
+    if (kind === 'item') expect((await new AxeBuilder({ page }).withTags(['wcag2a', 'wcag2aa', 'wcag21aa', 'wcag22aa']).analyze()).violations).toEqual([])
+    const other = await context.newPage()
+    try {
+      await other.goto('/settings/account')
+      await other.getByRole('button', { name: messages.auth.logout, exact: true }).click()
+      await other.getByRole('alertdialog').getByRole('button', { name: messages.auth.logout, exact: true }).click()
+      await expect(other.getByText(messages.auth.logoutDone)).toBeVisible()
+      await expect(page.getByText(text.sessionClearedHelp)).toBeVisible()
+      await expect(page.locator('body')).not.toContainText(caption)
+      await expect(page.locator('img')).toHaveCount(0)
+    } finally { await other.close() }
+    expect(reads).toBe(2)
+    expect(writes).toEqual([])
+  })
+}

@@ -2349,7 +2349,7 @@ test('opens and unlinks actual Unit and Location photos from their existing deta
 test('returns through login with only the exact Media owner scope and safe catalog navigation', async ({ page, application }) => {
   const password = await provision(page, application)
   await page.goto('/items?status=active')
-  await page.getByRole('link', { name: new RegExp(sibling) }).click()
+  await page.getByRole('link', { name: new RegExp(`^${sibling} `) }).click()
   await page.getByRole('link', { name: messages.media.nav, exact: true }).click()
   await expect(page.getByText(`${messages.media.total}2`)).toBeVisible()
   await page.context().clearCookies()
@@ -2368,7 +2368,7 @@ test('returns through login with only the exact Media owner scope and safe catal
 test('returns through login to the attachment owner without carrying the selected Media or draft', async ({ page, application }) => {
   const password = await provision(page, application)
   await page.goto('/items?status=active')
-  await page.getByRole('link', { name: new RegExp(empty) }).click()
+  await page.getByRole('link', { name: new RegExp(`^${empty} `) }).click()
   await page.getByRole('link', { name: messages.media.nav, exact: true }).click()
   await page.getByRole('link', { name: messages.media.attach, exact: true }).click()
   await lookupExistingMedia(page, 'links')
@@ -2392,7 +2392,7 @@ test('returns through login to the attachment owner without carrying the selecte
 test('returns through login to the exact selected Media link without carrying a draft', async ({ page, application }) => {
   const password = await provision(page, application)
   await page.goto('/items?status=active')
-  await page.getByRole('link', { name: new RegExp(sibling) }).click()
+  await page.getByRole('link', { name: new RegExp(`^${sibling} `) }).click()
   await page.getByRole('link', { name: messages.media.nav, exact: true }).click()
   await page.getByRole('link', { name: `${messages.media.edit} ${JSON.stringify('sibling')}` }).click()
   await expect(page.getByRole('textbox', { name: messages.media.order })).toHaveValue('-3')

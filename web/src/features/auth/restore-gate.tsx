@@ -12,7 +12,7 @@ import { locationRestore } from '@/features/locations/session-messages'
 const text = messages.scan
 const control = 'min-h-12 h-auto max-w-full whitespace-normal py-3 text-base leading-normal'
 
-export type RestoreKind = 'scan' | 'item' | 'catalog' | 'holding' | 'location' | 'capture' | 'recovery' | 'sync' | 'version' | 'storage' | 'jobs' | 'reviews'
+export type RestoreKind = 'scan' | 'item' | 'catalog' | 'holding' | 'location' | 'media' | 'capture' | 'recovery' | 'sync' | 'version' | 'storage' | 'jobs' | 'reviews'
 
 export function RestoreGate({ kind = 'scan', restored, generation, returnPath, onLeave }: {
   kind?: RestoreKind; restored: boolean; generation: number; returnPath: string; onLeave: () => void
@@ -37,8 +37,8 @@ export function RestoreGate({ kind = 'scan', restored, generation, returnPath, o
   const expired = auth.data?.kind === 'expired'
   const returnTo = auth.data?.returnTo ?? '/items'
   const scan = kind === 'scan'
-  const title = scan ? text.restoreTitle : kind === 'catalog' ? catalogRestore.title : kind === 'holding' ? holdingRestore.title : kind === 'location' ? locationRestore.title : kind === 'capture' ? messages.capture.restoreTitle : kind === 'recovery' ? messages.mediaRecovery.restoreTitle : kind === 'sync' ? messages.syncStatus.restoreTitle : kind === 'version' ? messages.versionStatus.restoreTitle : kind === 'storage' ? messages.serverStorage.restoreTitle : kind === 'jobs' ? messages.aiJobs.restoreTitle : kind === 'reviews' ? messages.aiReviews.restoreTitle : messages.catalog.restorePageTitle
-  const help = scan ? text.restoreHelp : kind === 'catalog' ? catalogRestore.help : kind === 'holding' ? holdingRestore.help : kind === 'location' ? locationRestore.help : kind === 'capture' ? messages.capture.restoreHelp : kind === 'recovery' ? messages.mediaRecovery.restoreHelp : kind === 'sync' ? messages.syncStatus.restoreHelp : kind === 'version' ? messages.versionStatus.restoreHelp : kind === 'storage' ? messages.serverStorage.restoreHelp : kind === 'jobs' ? messages.aiJobs.restoreHelp : kind === 'reviews' ? messages.aiReviews.restoreHelp : messages.catalog.restorePageHelp
+  const title = scan ? text.restoreTitle : kind === 'catalog' ? catalogRestore.title : kind === 'holding' ? holdingRestore.title : kind === 'location' ? locationRestore.title : kind === 'media' ? messages.media.restoreTitle : kind === 'capture' ? messages.capture.restoreTitle : kind === 'recovery' ? messages.mediaRecovery.restoreTitle : kind === 'sync' ? messages.syncStatus.restoreTitle : kind === 'version' ? messages.versionStatus.restoreTitle : kind === 'storage' ? messages.serverStorage.restoreTitle : kind === 'jobs' ? messages.aiJobs.restoreTitle : kind === 'reviews' ? messages.aiReviews.restoreTitle : messages.catalog.restorePageTitle
+  const help = scan ? text.restoreHelp : kind === 'catalog' ? catalogRestore.help : kind === 'holding' ? holdingRestore.help : kind === 'location' ? locationRestore.help : kind === 'media' ? messages.media.restoreHelp : kind === 'capture' ? messages.capture.restoreHelp : kind === 'recovery' ? messages.mediaRecovery.restoreHelp : kind === 'sync' ? messages.syncStatus.restoreHelp : kind === 'version' ? messages.versionStatus.restoreHelp : kind === 'storage' ? messages.serverStorage.restoreHelp : kind === 'jobs' ? messages.aiJobs.restoreHelp : kind === 'reviews' ? messages.aiReviews.restoreHelp : messages.catalog.restorePageHelp
   const scanNotice = scan ? { notice: 'scanHandoffLost' } : {}
   return <main id="main" className="safe-page mx-auto min-h-dvh max-w-3xl space-y-6 py-8">
     <div className="flex justify-end"><ThemeMenu /></div>

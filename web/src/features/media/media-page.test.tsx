@@ -6,6 +6,8 @@ import userEvent from '@testing-library/user-event'
 import { afterEach, beforeAll, beforeEach, expect, it, vi } from 'vitest'
 import App from '@/App'
 import * as auth from '@/lib/api/auth'
+import { fetchMediaContent } from '@/lib/api/media-content'
+import { notifySessionCleared } from '@/lib/session-lifecycle'
 import { ApiError } from '@/lib/api/client'
 import { mediaOwnerRoute } from '@/lib/media-navigation'
 import { messages } from '@/lib/messages'
@@ -16,6 +18,7 @@ import { readOwnerMedia, type OwnerMedia } from './model'
 vi.mock('@/lib/api/auth', async (original) => ({ ...await original<typeof import('@/lib/api/auth')>(), fetchAdmin: vi.fn(), fetchCSRF: vi.fn() }))
 vi.mock('./commands', async (original) => ({ ...await original<typeof import('./commands')>(), sendMediaCommand: vi.fn() }))
 vi.mock('./model', async (original) => ({ ...await original<typeof import('./model')>(), readOwnerMedia: vi.fn() }))
+vi.mock('@/lib/api/media-content', async (original) => ({ ...await original<typeof import('@/lib/api/media-content')>(), fetchMediaContent: vi.fn() }))
 const text = messages.media
 const item = { id: 'owner/\0😀', revision: 4, name: 'Fixture owner', brand: null, model: '', category_id: null, description: '', notes: '', tracking_mode: 'individual', unit_code: 'pcs', base_unit: 'pcs', scale_factor: 1, status: 'active' } as const
 const image = { id: 'photo', revision: 7, sha256: 'a'.repeat(64), mime_type: 'image/heic', verification: 'unverified', width: 10, height: 20, bytes: 30, thumb_url: null, thumb_sha256: null } as const
@@ -81,6 +84,76 @@ it('never displays a thumbnail even when source metadata claims a verified image
   expect(screen.getByText(text.verified, { exact: true })).toBeVisible()
   expect(screen.queryByRole('img')).not.toBeInTheDocument()
   expect(document.querySelector('img')).toBeNull()
+})
+
+function previewFixture() {
+  const media = { ...image, verification: 'verified', mime_type: 'image/png' } as const
+  current = { ...initial, links: [{ ...link, media }, { ...other, media }] }
+  const create = vi.fn(() => 'blob:private'), revoke = vi.fn()
+  for (const [name, value] of [['createObjectURL', create], ['revokeObjectURL', revoke]] as const) {
+    const previous = Object.getOwnPropertyDescriptor(URL, name)
+    Object.defineProperty(URL, name, { configurable: true, value })
+    disposers.push(() => { if (previous) Object.defineProperty(URL, name, previous); else Reflect.deleteProperty(URL, name) })
+  }
+  vi.mocked(fetchMediaContent).mockReset().mockResolvedValue(new Blob(['fixture']))
+  const work = mount()
+  const user = userEvent.setup()
+  return { ...work, create, revoke, open: async (id = 'first') => user.click(await screen.findByRole('button', { name: `${text.preview} ${JSON.stringify(id)}` })) }
+}
+
+it('opens only the requested photo and releases each URL on replacement or session loss', async () => {
+  const { open, revoke } = previewFixture()
+  await ready()
+  expect(fetchMediaContent).not.toHaveBeenCalled()
+  await open()
+  expect(await screen.findByRole('img')).toHaveAttribute('src', 'blob:private')
+  await open('second')
+  expect(screen.getAllByRole('img')).toHaveLength(1)
+  expect(revoke).toHaveBeenCalledTimes(1)
+  act(() => notifySessionCleared())
+  expect(await screen.findByText(text.sessionClearedHelp)).toBeVisible()
+  expect(screen.queryByText(item.name)).toBeNull()
+  expect(screen.queryByRole('img')).toBeNull()
+  expect(revoke).toHaveBeenCalledTimes(2)
+  expect(sendMediaCommand).not.toHaveBeenCalled()
+})
+
+it.each(['hidden', 'offline', 'logout', 'refresh', 'navigate', 'suspend'])('discards a late original after %s', async (event) => {
+  const { open, create, router } = previewFixture()
+  let finish!: (blob: Blob) => void
+  vi.mocked(fetchMediaContent).mockImplementationOnce(() => new Promise((resolve) => { finish = resolve }))
+  await open()
+  expect(await screen.findByText(text.loadingPreview)).toBeVisible()
+  const signal = vi.mocked(fetchMediaContent).mock.calls[0]![1]
+  if (event === 'refresh') await userEvent.setup().click(screen.getByRole('button', { name: text.refresh }))
+  else if (event === 'navigate') await act(async () => { await router.navigate('/login') })
+  else act(() => {
+    if (event === 'hidden') {
+      vi.spyOn(document, 'visibilityState', 'get').mockReturnValue('hidden')
+      document.dispatchEvent(new Event('visibilitychange'))
+    } else if (event === 'offline') {
+      Object.defineProperty(navigator, 'onLine', { configurable: true, value: false })
+      window.dispatchEvent(new Event('offline'))
+    } else if (event === 'logout') notifySessionCleared()
+    else window.dispatchEvent(new Event('pagehide'))
+  })
+  await waitFor(() => expect(signal.aborted).toBe(true))
+  await act(async () => finish(new Blob(['late'])))
+  expect(create).not.toHaveBeenCalled()
+  expect(screen.queryByRole('img')).toBeNull()
+  expect(fetchMediaContent).toHaveBeenCalledTimes(1)
+})
+
+it('withholds an invalid read and requires explicit retry after a fresh list', async () => {
+  const { open, create } = previewFixture()
+  vi.mocked(fetchMediaContent).mockRejectedValueOnce(new ApiError('INVALID_RESPONSE'))
+  await open()
+  expect(await screen.findByText(text.previewFailed)).toBeVisible()
+  expect(create).not.toHaveBeenCalled()
+  await userEvent.setup().click(screen.getByRole('button', { name: text.refresh }))
+  expect(fetchMediaContent).toHaveBeenCalledTimes(1)
+  await open()
+  expect(await screen.findByRole('img')).toBeVisible()
 })
 
 it('reviews and unlinks one selected original link only after explicit confirmation', async () => {

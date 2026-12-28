@@ -3,13 +3,17 @@ import { ApiError, apiClient, requestData } from './client'
 import { input, pathIDSchema } from './domain'
 import { mediaSchema, type Media } from './media'
 
+export function supportsMediaContent(media: Media) {
+  return pathIDSchema.safeParse(media.id).success && media.verification === 'verified' && ['image/jpeg', 'image/png'].includes(media.mime_type) &&
+    media.bytes <= 32 * 1024 * 1024 && media.width <= 16384 && media.height <= 16384 && media.width * media.height <= 64_000_000
+}
+
 // Bind the bounded response to an already reviewed metadata record. Do not
 // create a persistent URL or put private bytes in the query cache.
 export async function fetchMediaContent(source: Media, signal: AbortSignal): Promise<Blob> {
   const media = input(mediaSchema, source)
-  const id = input(pathIDSchema, media.id)
-  if (media.verification !== 'verified' || !['image/jpeg', 'image/png'].includes(media.mime_type) || media.bytes > 32 * 1024 * 1024 ||
-      media.width > 16384 || media.height > 16384 || media.width * media.height > 64_000_000) throw new ApiError('VALIDATION_ERROR')
+  if (!supportsMediaContent(media)) throw new ApiError('VALIDATION_ERROR')
+  const id = media.id
   return requestData(signal, async (current) => {
     const result = await apiClient.GET('/media/{id}/content', { params: { path: { id } }, parseAs: 'stream', signal: current })
     const { data, response } = result

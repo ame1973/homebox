@@ -1,6 +1,6 @@
 import { test as base } from '@playwright/test'
 import { execFileSync, spawn } from 'node:child_process'
-import { mkdtempSync, readFileSync, rmSync } from 'node:fs'
+import { mkdirSync, mkdtempSync, readFileSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { fileURLToPath } from 'node:url'
@@ -11,7 +11,7 @@ export type Application = { url: string; restart: () => Promise<void>; restartFr
 
 // Private per-test stores avoid sharing a setup token/account/rate window across
 // viewports or bypassing the production limiter with a test-only HTTP endpoint.
-export const test = base.extend<{ application: Application; applicationDatabaseFixture: { prepare: (database: string) => void } | undefined }, { homeboxBinary: string; applicationWebDirectory: string }>({
+export const test = base.extend<{ application: Application; applicationDatabaseFixture: { prepare: (database: string) => void; privateMedia?: boolean } | undefined }, { homeboxBinary: string; applicationWebDirectory: string }>({
   applicationDatabaseFixture: [undefined, { option: true }],
   applicationWebDirectory: [fileURLToPath(new URL('../../dist', import.meta.url)), { scope: 'worker' }],
   homeboxBinary: [async ({ browserName }, provideFixture) => {
@@ -24,12 +24,14 @@ export const test = base.extend<{ application: Application; applicationDatabaseF
   }, { scope: 'worker' }],
   application: async ({ homeboxBinary, applicationWebDirectory, applicationDatabaseFixture }, provideFixture) => {
     const directory = mkdtempSync(join(tmpdir(), 'homebox-auth-browser-'))
-    const original = join(directory, 'homebox.sqlite')
+    const source = applicationDatabaseFixture?.privateMedia ? join(directory, '.gallerygo') : directory
+    const original = join(source, 'homebox.sqlite')
     let database = original
     const tokenFile = join(directory, 'bootstrap.token')
     let child: ReturnType<typeof spawn> | undefined
     let failure: { error: unknown } | undefined
     try {
+      if (source !== directory) mkdirSync(source, { mode: 0o700 })
       execFileSync(homeboxBinary, ['db', 'migrate', '--database', database], { stdio: 'pipe' })
       if (applicationDatabaseFixture) {
         // Offline legacy data setup only: no server is running, and the callback

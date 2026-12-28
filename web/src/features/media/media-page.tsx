@@ -1,7 +1,10 @@
 import { useCallback, useEffect, useMemo, useState } from 'react'
 import { Link, useLocation, useNavigate } from 'react-router'
 import { useQuery, useQueryClient } from '@tanstack/react-query'
-import { ImageOff, LoaderCircle, RefreshCw, WifiOff } from 'lucide-react'
+import { LoaderCircle, LockKeyhole, RefreshCw, WifiOff } from 'lucide-react'
+import { SessionClearBoundary } from '@/features/catalog/session-clear-boundary'
+import { supportsMediaContent } from '@/lib/api/media-content'
+import { usePhotoPreview } from './use-photo-preview'
 import { Alert, AlertDescription, AlertTitle } from '@/components/ui/alert'
 import { Button } from '@/components/ui/button'
 import { DraftLeaveGuard } from '@/components/draft-leave-guard'
@@ -40,7 +43,12 @@ function ownerName(source: OwnerMedia) {
   return source.owner.kind === 'unit' ? source.owner.value.asset_code : source.owner.value.name
 }
 
-export default function MediaPage({ mode }: { mode: 'list' | 'edit' | 'attach' }) {
+type MediaMode = 'list' | 'edit' | 'attach'
+export default function MediaPage({ mode }: { mode: MediaMode }) {
+  return <SessionClearBoundary resolveReturnPath={mediaReturnPath} labels={text}><MediaPageContent mode={mode} /></SessionClearBoundary>
+}
+
+function MediaPageContent({ mode }: { mode: MediaMode }) {
   const route = useLocation(), navigate = useNavigate(), client = useQueryClient(), online = useOnline()
   const editing = mode === 'edit' ? mediaEditScope(route.search) : undefined
   const scope = mode === 'edit' ? editing && { kind: editing.kind, id: editing.id } : mediaOwnerScope(route.search)
@@ -92,6 +100,8 @@ export default function MediaPage({ mode }: { mode: 'list' | 'edit' | 'attach' }
     navigate(mandatory ? '/settings/account' : '/login', { replace: true, state: { ...(mandatory ? {} : { notice: 'expired' }), returnTo: returnTo ?? '/items', ...navigationState } })
   }, [online, transitioning, denied, mandatory, allowNavigation, client, navigate, returnTo, navigationState])
   async function readCurrent() {
+    // A fast, unchanged refresh may never render an intermediate fetching state.
+    photo.close()
     return Promise.all([auth.refetch(), ...(authorized && validPath ? [data.refetch(), ...(mode === 'attach' && selectedMediaID ? [membership.refetch()] : [])] : [])])
   }
   function lookupMedia(id: string) {
@@ -106,6 +116,8 @@ export default function MediaPage({ mode }: { mode: 'list' | 'edit' | 'attach' }
   const canLookup = permitted && validPath && !auth.isFetching && !data.isFetching && !data.isError && !!current
   const canWrite = permitted && validPath && !reading && !readError && !!current
   const command = operation.command
+  const canPreview = mode === 'list' && canLookup && auth.isFetchedAfterMount && !command
+  const photo = usePhotoPreview(canPreview ? current ?? undefined : undefined, pickerSessionLost)
   const reviewCommand = command && command.kind !== 'attach' ? command : undefined
   const reviewed = reviewCommand?.source.links.find((link) => link.id === reviewCommand.linkID)
   const selected = current?.links.find((link) => link.id === reviewCommand?.linkID)
@@ -145,14 +157,24 @@ export default function MediaPage({ mode }: { mode: 'list' | 'edit' | 'attach' }
                 {links.length === 0 ? <div className="space-y-2 border-y py-6"><h3 className="text-lg font-semibold">{text.empty}</h3><p className="text-base text-muted-foreground">{text.emptyHelp}</p></div>
                   : <ul aria-label={text.list} className="divide-y border-y">{links.map((link) => {
                     const editable = !!scope && canWrite && operation.phase !== 'pending' && operation.phase !== 'uncertain'
+                    const preview = photo.preview?.link === link ? photo.preview : undefined
+                    const toggle = preview ? text.closePreview : text.preview
                     return <li key={link.id} className="min-w-0 space-y-4 py-5 [content-visibility:auto] [contain-intrinsic-size:auto_18rem]"><div className="flex min-w-0 flex-wrap items-start justify-between gap-3"><div className="min-w-0 space-y-2"><p className="text-base font-medium">{link.media.verification === 'verified' ? text.verified : text.unverified}</p>{link.is_cover && <p className="inline-block rounded-md bg-muted px-2 py-1 text-sm font-medium">{text.cover}</p>}</div>
                       <div className="flex flex-wrap gap-2">{editable && scope ? <Button asChild variant="outline" className={control}><Link to={mediaEditRoute({ ...scope, linkID: link.id })} state={navigationState} aria-label={`${text.edit} ${JSON.stringify(link.id)}`}>{text.edit}</Link></Button> : <Button type="button" variant="outline" disabled aria-label={`${text.edit} ${JSON.stringify(link.id)}`} className={control}>{text.edit}</Button>}
                         <Button type="button" variant="outline" aria-label={`${text.remove} ${JSON.stringify(link.id)}`} disabled={!canWrite || operation.phase === 'pending' || operation.phase === 'uncertain'} className={control} onClick={() => unlink(link.id)}>{text.remove}</Button></div></div>
+                      {supportsMediaContent(link.media) ? <div className="min-w-0 space-y-3">
+                        <Button type="button" className={control} variant={preview ? 'outline' : 'default'} disabled={!canPreview} aria-expanded={!!preview} aria-label={`${toggle} ${JSON.stringify(link.id)}`} onClick={() => { if (preview) photo.close(); else void photo.open(link) }}>{toggle}</Button>
+                        {preview && (preview.failed ? <p role="alert" className="text-base text-destructive">{text.previewFailed}</p>
+                          : preview.url ? <figure className="min-w-0 overflow-hidden rounded-lg bg-muted">
+                            <img className="mx-auto max-h-[60dvh] max-w-full object-contain" src={preview.url} alt={link.description.trim() || text.previewAlt} draggable={false} onError={() => photo.failed(preview.url!)} />
+                            <figcaption className="px-3 py-2 text-sm text-muted-foreground tabular-nums">{link.media.width} × {link.media.height} px</figcaption>
+                          </figure> : <p role="status">{text.loadingPreview}</p>)}
+                      </div> : link.media.verification === 'verified' && <p className="text-sm text-muted-foreground">{text.previewUnavailable}</p>}
                       <dl className="grid min-w-0 gap-3 sm:grid-cols-2">{[[text.order, String(link.sort_order)], [text.description, JSON.stringify(link.description)], [text.linkID, JSON.stringify(link.id)], [text.mediaID, JSON.stringify(link.media_id)], [text.linkVersion, String(link.revision)], [text.mediaVersion, String(link.media.revision)]]
                         .map(([label, value]) => <div key={label} className="min-w-0 space-y-1"><dt className="text-sm text-muted-foreground">{label}</dt><dd className="whitespace-pre-wrap text-base [overflow-wrap:anywhere]">{value}</dd></div>)}</dl></li>
                   })}</ul>}
               </section>
-              <aside className="min-w-0 space-y-3 border-l-4 border-primary pl-4" aria-labelledby="media-storage-title"><ImageOff aria-hidden="true" className="size-6 text-primary" /><h2 id="media-storage-title" className="text-lg font-semibold">{text.storageTitle}</h2><p className="text-base leading-relaxed text-muted-foreground">{text.storageUnavailable}</p><p className="text-sm leading-relaxed text-muted-foreground">{text.verificationHelp}</p></aside>
+              <aside className="min-w-0 space-y-3 border-l-4 border-primary pl-4" aria-labelledby="media-storage-title"><LockKeyhole aria-hidden="true" className="size-6 text-primary" /><h2 id="media-storage-title" className="text-lg font-semibold">{text.storageTitle}</h2><p className="text-base leading-relaxed text-muted-foreground">{text.storageUnavailable}</p><p className="text-sm leading-relaxed text-muted-foreground">{text.verificationHelp}</p></aside>
             </div>}
             {data.dataUpdatedAt > 0 && <p className="text-sm text-muted-foreground">{text.readAt}：{new Intl.DateTimeFormat('zh-TW', { dateStyle: 'short', timeStyle: 'short' }).format(data.dataUpdatedAt)}</p>}
           </>}
