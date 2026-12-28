@@ -310,6 +310,22 @@ func TestVerifyArchiveMediaCLI(t *testing.T) {
 	if len(counts) != 11 || counts["live_locations"] != float64(3) || counts["items"] != float64(2) || counts["units"] != float64(1) || counts["nonzero_stock_rows"] != float64(1) || counts["zero_stock_rows"] != float64(1) {
 		t.Fatal("unexpected initial inventory report")
 	}
+	workspace := archiveScratch(t)
+	stage := []string{"db", "stage-archive", "--archive", copyPath, "--sha256", archiveDigest, "--key-file", key, "--scratch", workspace, "--confirm", "STAGE_UNENCRYPTED_COPY"}
+	staged := run(t, stage...)
+	if staged["archive_verified"] != true || staged["unencrypted_copy_staged"] != true || len(staged) != 6 || staged["owner_links"] != float64(3) {
+		t.Fatal("unexpected stage report")
+	}
+	base := filepath.Join(workspace, "recovered")
+	checkpoint := filepath.Join(base, "homebox.sqlite")
+	if out, err := exec.CommandContext(ctx, binary, stage...).Output(); err == nil || len(out) != 0 {
+		t.Fatal("staged twice into an occupied directory")
+	}
+	media := run(t, "db", "verify-media", "--snapshot", checkpoint, "--objects", filepath.Join(base, "objects"))
+	if media["original_references"] != float64(2) || media["thumbnail_references"] != float64(2) || media["owner_links"] != float64(3) {
+		t.Fatal("unexpected staged objects")
+	}
+	checkStagedAccess(t, checkpoint)
 	// Exercise a separate, disposable database recovered from the verified
 	// encrypted copy, then verify a new archive after movement and restart.
 	moved, objects := exerciseRecoveredInventory(t, ctx, copyPath, databaseDigest, []byte(hex.EncodeToString(secret[:])))
@@ -342,6 +358,11 @@ func TestVerifyArchiveMediaCLI(t *testing.T) {
 	}
 	if out, err := exec.CommandContext(ctx, binary, args...).Output(); err == nil || len(out) != 0 {
 		t.Fatal("reported success for a damaged copy")
+	}
+	requireEmptyScratch(t, scratch)
+	stage[3], stage[9] = args[3], scratch
+	if out, err := exec.CommandContext(ctx, binary, stage...).Output(); err == nil || len(out) != 0 {
+		t.Fatal("staged damaged ciphertext")
 	}
 	requireEmptyScratch(t, scratch)
 	if err := VerifySnapshot(ctx, moved.Path); err != nil {

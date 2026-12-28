@@ -16,8 +16,7 @@ const maxAccessDrillDatabase = 64 << 20
 
 // Only called after complete canonical verification. Read the first member
 // again from the same anonymous plaintext, never a caller-selected DB path.
-func rehearseArchiveAccess(ctx context.Context, plain io.Reader, inventory RecoveryInventory) (finalErr error) {
-	reader := tar.NewReader(plain)
+func resetArchiveCopy(ctx context.Context, reader *tar.Reader, inventory RecoveryInventory, persist func([]byte) error) (finalErr error) {
 	header, err := reader.Next()
 	if err != nil || header.Name != "db/homebox.sqlite" || header.Typeflag != tar.TypeReg || header.Size <= 0 || header.Size > maxAccessDrillDatabase {
 		return errInvalidArchive
@@ -51,7 +50,24 @@ func rehearseArchiveAccess(ctx context.Context, plain io.Reader, inventory Recov
 	if _, err = conn.ExecContext(ctx, "PRAGMA temp_store=MEMORY; PRAGMA foreign_keys=ON; PRAGMA recursive_triggers=ON"); err != nil {
 		return err
 	}
-	return resetDrillAccess(ctx, conn, inventory)
+	if err = resetDrillAccess(ctx, conn, inventory); err != nil || persist == nil {
+		return err
+	}
+	var snapshot []byte
+	err = conn.Raw(func(raw any) error {
+		memory, ok := raw.(interface{ Serialize() ([]byte, error) })
+		if !ok {
+			return ErrDomainState
+		}
+		var serializeErr error
+		snapshot, serializeErr = memory.Serialize()
+		return serializeErr
+	})
+	defer clear(snapshot)
+	if err != nil || len(snapshot) == 0 || len(snapshot) > maxAccessDrillDatabase {
+		return errors.Join(ErrDomainState, err)
+	}
+	return persist(snapshot)
 }
 
 // This transaction is for disposable recovery drills only. Retain the server

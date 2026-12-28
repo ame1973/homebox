@@ -203,6 +203,28 @@ Require `access_reset_rehearsed: true` in addition to the normal checks. In the 
 
 Neither mode changes the archive or live sessions, performs an external transfer, rebinds media ownership or produces a usable restored installation. Do not use this drill as a production cutover.
 
+## Stage an isolated recovery checkpoint
+
+On a trusted Linux host, first run the verification above and check the expected counts. For a retained **unencrypted** copy, use a different, empty `0700` directory named `.gallerygo` in a dedicated disposable local workspace on encrypted storage. Set `STAGE` to that directory. The same path, key separation, locking and space rules apply. Do not use a NAS photo source, an existing application directory, a repository or a shared mount. Keep concurrent writers out. Protect swap, dumps and logs. Both the archived and access-reset database members must fit the 64 MiB limit; allow memory for several copies. The filesystem must support atomic no-replace directory rename.
+
+```sh
+./bin/homebox db stage-archive --archive "$ARCHIVE" --sha256 "$EXPECTED_SHA256" \
+  --key-file "$KEY_FILE" --scratch "$STAGE" --confirm STAGE_UNENCRYPTED_COPY --timeout 10m
+```
+
+This repeats complete verification and always resets access in an isolated database copy. It retains the new epoch, revoked sessions and `recovery_access_drill` audit event, not the original database checksum. Password hashes, server secrets and private data remain sensitive. It writes a fresh checksum marker and the referenced objects, not storage owner markers or deployment secrets. It checks the saved database, inventory and media again before publishing `recovered` without replacing any destination. The command never targets a running database.
+
+Require exit status zero, `archive_verified: true`, `unencrypted_copy_staged: true` and matching counts. Recheck the retained files independently:
+
+```sh
+./bin/homebox db verify-media --snapshot "$STAGE/recovered/homebox.sqlite" \
+  --objects "$STAGE/recovered/objects" --timeout 10m
+```
+
+This is a private read-only checkpoint for inspection, **not** an active storage layout. Do not serve it, remove the marker, copy it over a running database, or replay old requests. There is no production cutover or rollback in this command. Keep the verified ciphertext, separate key and original digest. On error, interruption or lost output, quarantine the entire workspace. Private temporary files, a `.partial-*` directory or even the published directory may remain if a final sync or reporting step failed. Never assume cleanup or retry in place; investigate and use a fresh workspace.
+
+## Synthetic recovery drill
+
 For a reproducible **synthetic** write drill on a development host with the Go dependencies cached and GnuPG installed, run from the repository root:
 
 ```sh

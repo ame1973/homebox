@@ -22,6 +22,7 @@
 /.claude/
 
 # Private runtime data and backups.
+.gallerygo/
 /data/
 /backups/
 /secrets/

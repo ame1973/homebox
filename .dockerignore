@@ -46,6 +46,7 @@
 **/testdata/**
 **/*.sqlite*
 **/*.tar.gpg
+**/.gallerygo/**
 **/*.db
 **/*.db-*
 **/*.pem

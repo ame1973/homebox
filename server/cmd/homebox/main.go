@@ -39,6 +39,8 @@ Usage:
                      --confirm ENCRYPT_PRIVATE_DATA [--timeout DURATION]
   homebox db verify-archive --archive PATH --sha256 TRUSTED_DIGEST --key-file PRIVATE_FILE
                             --scratch EMPTY_PRIVATE_DIR --confirm VERIFY_PRIVATE_DATA [--rehearse-access] [--timeout DURATION]
+  homebox db stage-archive --archive PATH --sha256 TRUSTED_DIGEST --key-file PRIVATE_FILE
+                           --scratch EMPTY_PRIVATE_DIR --confirm STAGE_UNENCRYPTED_COPY [--timeout DURATION]
   homebox auth bootstrap --output PRIVATE_FILE [--database PATH] [--timeout DURATION]
   homebox auth reset-password --output PRIVATE_FILE --confirm RESET_PASSWORD
                               [--database PATH] [--timeout DURATION]
@@ -82,8 +84,8 @@ func run(ctx context.Context, args []string, stdout, stderr io.Writer) (finalErr
 		return errors.New("unknown command; run 'homebox --help'")
 	}
 	verb := args[1]
-	if verb == "verify-archive" {
-		return verifyArchiveCommand(ctx, args[2:], stdout, stderr)
+	if verb == "verify-archive" || verb == "stage-archive" {
+		return verifyArchiveCommand(ctx, verb, args[2:], stdout, stderr)
 	}
 	if verb == "archive" {
 		return archiveCommand(ctx, args[2:], stdout, stderr)

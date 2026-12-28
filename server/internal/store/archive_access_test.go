@@ -168,7 +168,7 @@ func TestArchiveAccessRehearsalBounds(t *testing.T) {
 	if err := tar.NewWriter(&stream).WriteHeader(&tar.Header{Name: "db/homebox.sqlite", Typeflag: tar.TypeReg, Size: maxAccessDrillDatabase + 1}); err != nil {
 		t.Fatal(err)
 	}
-	if err := rehearseArchiveAccess(t.Context(), &stream, RecoveryInventory{}); !errors.Is(err, errInvalidArchive) {
+	if err := resetArchiveCopy(t.Context(), tar.NewReader(&stream), RecoveryInventory{}, nil); !errors.Is(err, errInvalidArchive) {
 		t.Fatal("expected refusal before reading a large member", err)
 	}
 }

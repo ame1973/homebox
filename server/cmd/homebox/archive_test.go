@@ -118,6 +118,15 @@ func TestArchiveEncryptedRoundTrip(t *testing.T) {
 			t.Fatal("nonempty or private field in empty inventory report")
 		}
 	}
+	stage := append([]string(nil), verify...)
+	stage[1] = "stage-archive"
+	if _, err = invoke(t, stage...); err == nil {
+		t.Fatal("verification consent must not retain plaintext")
+	}
+	stage[11] = "STAGE_UNENCRYPTED_COPY"
+	if _, err = invoke(t, append(stage, "--rehearse-access")...); err == nil {
+		t.Fatal("accepted ambiguous staging mode")
+	}
 	wrong := filepath.Join(privateDirectory(t), "wrong.key")
 	if err = os.WriteFile(wrong, []byte(hex.EncodeToString(randBytes(t))), 0o600); err != nil {
 		t.Fatal(err)

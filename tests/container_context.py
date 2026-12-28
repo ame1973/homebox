@@ -28,6 +28,7 @@ def main():
         "server/internal/.env", "server/internal/private.key", "server/internal/private.pem",
         "server/internal/private.sqlite", "server/internal/testdata/photo.png", "server/cmd/id_rsa",
         "server/internal/backup.tar.gpg", "web/src/checkpoint.sqlite.tar.gpg",
+        "server/internal/.gallerygo/recovered/objects/sha256-test", "web/src/.gallerygo/partial/private",
     }
     with tempfile.TemporaryDirectory(prefix="homebox-context-check-") as directory:
         root = Path(directory)
