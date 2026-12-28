@@ -157,6 +157,75 @@ func TestServeDirectTLSAuthenticatesUsingVerifiedCertificateAndSecureCookie(t *t
 	}
 }
 
+func TestServeRejectsUnsafeTLSKeyPermissions(t *testing.T) {
+	for _, tc := range []struct {
+		name string
+		mode os.FileMode
+	}{
+		{"group-readable", 0o640},
+		{"world-readable", 0o644},
+		{"group-writable", 0o620},
+		{"executable", 0o700},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			database, web := serverFixture(t)
+			cert, key, _ := testCertificateFiles(t, filepath.Dir(database))
+			if err := os.Chmod(key, tc.mode); err != nil {
+				t.Fatal(err)
+			}
+			requirePrivateWebStartupRejected(t, database, web, "", "--tls-cert", cert, "--tls-key", key)
+			info, err := os.Stat(key)
+			if err != nil || info.Mode().Perm() != tc.mode {
+				t.Fatal("startup must not change key permissions", err)
+			}
+		})
+	}
+}
+
+func TestServeTLSAcceptsPrivateRenewalAlias(t *testing.T) {
+	database, web := serverFixture(t)
+	cert, key, _ := testCertificateFiles(t, filepath.Dir(database))
+	if err := os.Chmod(key, 0o400); err != nil {
+		t.Fatal(err)
+	}
+	alias := filepath.Join(filepath.Dir(key), "current.pem")
+	if err := os.Symlink(filepath.Base(key), alias); err != nil {
+		t.Fatal(err)
+	}
+	ready, stop := startServe(t, "--listen", "127.0.0.1:0", "--database", database, "--web-dir", web, "--tls-cert", cert, "--tls-key", alias)
+	stop()
+	if !strings.HasPrefix(ready["public_origin"], "https://") {
+		t.Fatal("expected direct TLS")
+	}
+	if err := os.Chmod(key, 0o644); err != nil {
+		t.Fatal(err)
+	}
+	requirePrivateWebStartupRejected(t, database, web, "", "--tls-cert", cert, "--tls-key", alias)
+}
+
+func TestTLSRejectsUnsafePEMInputs(t *testing.T) {
+	dir := privateDirectory(t)
+	cert, key, _ := testCertificateFiles(t, dir)
+	other := filepath.Join(dir, "other.pem")
+	for _, size := range []int{0, maxTLSPEMBytes + 1} {
+		if err := os.WriteFile(other, make([]byte, size), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := loadServerCertificate(other, key); err != errTLSCert {
+			t.Fatal("unexpected certificate size error", err)
+		}
+		if _, err := loadServerCertificate(cert, other); err != errTLSKey {
+			t.Fatal("unexpected key size error", err)
+		}
+	}
+	if _, err := loadServerCertificate(dir, key); err != errTLSCert {
+		t.Fatal("non-regular certificate accepted", err)
+	}
+	if _, err := loadServerCertificate(cert, cert); err == nil || strings.Contains(err.Error(), dir) {
+		t.Fatal("invalid pair accepted or private path exposed")
+	}
+}
+
 func TestServeRejectsUnsafeTransportAndProxyConfiguration(t *testing.T) {
 	database, web := serverFixture(t)
 	cert, key, _ := testCertificateFiles(t, filepath.Dir(database))

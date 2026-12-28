@@ -58,14 +58,6 @@ func serve(ctx context.Context, args []string, stdout, stderr io.Writer) (finalE
 	if (*certFile == "") != (*keyFile == "") {
 		return errors.New("direct HTTPS requires both --tls-cert and --tls-key")
 	}
-	var certificates []tls.Certificate
-	if *certFile != "" {
-		pair, err := tls.LoadX509KeyPair(*certFile, *keyFile)
-		if err != nil {
-			return err
-		}
-		certificates = []tls.Certificate{pair}
-	}
 	root, err := os.OpenRoot(*webDir)
 	if err != nil {
 		return err
@@ -73,6 +65,14 @@ func serve(ctx context.Context, args []string, stdout, stderr io.Writer) (finalE
 	defer func() { finalErr = errors.Join(finalErr, root.Close()) }()
 	if err = requirePrivateWebSeparation(root, *webDir, *database, *keyFile); err != nil {
 		return err
+	}
+	var certificates []tls.Certificate
+	if *certFile != "" {
+		pair, err := loadServerCertificate(*certFile, *keyFile)
+		if err != nil {
+			return err
+		}
+		certificates = []tls.Certificate{pair}
 	}
 	listener, err := net.Listen("tcp", *address)
 	if err != nil {
