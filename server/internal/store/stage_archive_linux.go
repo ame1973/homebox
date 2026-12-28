@@ -22,7 +22,7 @@ import (
 // StageRecoveryArchive retains a private, unencrypted checkpoint and objects
 // in a new directory. It never opens a live Store or adopts storage markers.
 func StageRecoveryArchive(ctx context.Context, path, digest, scratch string, decrypt ArchiveDecrypt) (RecoveryArchiveReport, error) {
-	return processRecoveryArchive(ctx, path, digest, scratch, decrypt, false, true)
+	return processRecoveryArchive(ctx, path, digest, scratch, decrypt, stageCheckpoint)
 }
 
 func newRecoveryDirectory(parent *os.File, name string) (*os.File, error) {
@@ -54,7 +54,7 @@ func writeRecoveryMember(ctx context.Context, dir *os.File, name string, src io.
 
 // The first pass already compared the complete canonical archive. Replay only
 // the anonymous verified bytes, never a reopened input or operator pathname.
-func stageVerifiedCopy(ctx context.Context, scratch string, root *os.File, reader *tar.Reader, expected RecoveryArchiveReport) (finalErr error) {
+func stageVerifiedCopy(ctx context.Context, scratch string, root *os.File, reader *tar.Reader, expected RecoveryArchiveReport, drill bool) (finalErr error) {
 	if err := requireMediaDirectoryBinding(scratch, root); err != nil {
 		return err
 	}
@@ -128,6 +128,9 @@ func stageVerifiedCopy(ctx context.Context, scratch string, root *os.File, reade
 		inventory, err := checkRecoveryInventory(ctx, tx)
 		if err != nil || inventory != expected.Inventory {
 			return errors.Join(ErrDomainState, err)
+		}
+		if drill {
+			return buildRecoveryDrill(ctx, tx, dir, objects, base, scratch, digest)
 		}
 		return nil
 	})

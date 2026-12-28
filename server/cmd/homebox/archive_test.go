@@ -127,6 +127,10 @@ func TestArchiveEncryptedRoundTrip(t *testing.T) {
 	if _, err = invoke(t, append(stage, "--rehearse-access")...); err == nil {
 		t.Fatal("accepted ambiguous staging mode")
 	}
+	stage[1] = "prepare-drill"
+	if _, err = invoke(t, stage...); err == nil {
+		t.Fatal("staging consent must not create a writable database")
+	}
 	wrong := filepath.Join(privateDirectory(t), "wrong.key")
 	if err = os.WriteFile(wrong, []byte(hex.EncodeToString(randBytes(t))), 0o600); err != nil {
 		t.Fatal(err)

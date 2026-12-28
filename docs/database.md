@@ -223,6 +223,27 @@ Require exit status zero, `archive_verified: true`, `unencrypted_copy_staged: tr
 
 This is a private read-only checkpoint for inspection, **not** an active storage layout. Do not serve it, remove the marker, copy it over a running database, or replay old requests. There is no production cutover or rollback in this command. Keep the verified ciphertext, separate key and original digest. On error, interruption or lost output, quarantine the entire workspace. Private temporary files, a `.partial-*` directory or even the published directory may remain if a final sync or reporting step failed. Never assume cleanup or retry in place; investigate and use a fresh workspace.
 
+## Prepare a writable recovery drill
+
+Use `db prepare-drill` **instead of** `db stage-archive` when a separate writable copy is needed for a rehearsal. It starts from the original verified encrypted archive and separately trusted digest, never an existing plaintext tree. Use a new private disposable `.gallerygo` directory as `STAGE`, with the same restrictions and 64 MiB database limit as staging. Allow at least six times the encrypted file size plus 16 MiB, inode and filesystem overhead and room for later writes. Both outputs are **unencrypted**. Use an isolated, trusted, single-user host, not a live installation; do not connect other clients or workers. Restored passwords and secrets reflect the checkpoint, not changes made since.
+
+```sh
+./bin/homebox db prepare-drill --archive "$ARCHIVE" --sha256 "$EXPECTED_SHA256" \
+  --key-file "$KEY_FILE" --scratch "$STAGE" --confirm PREPARE_WRITABLE_DRILL --timeout 10m
+```
+
+Require zero exit status, `writable_drill_prepared: true` and the normal staging checks above before continuing. On failure, quarantine the whole workspace as for staging. The operation publishes both copies together without replacing an existing directory:
+
+- `recovered/homebox.sqlite` and `recovered/objects` are the read-only checkpoint to recheck with `db verify-media`.
+- `recovered/drill/homebox.sqlite` is the **only** writable database. Its `.media` sibling has independent files and fresh owner markers bound to that exact path and database inode. Do not move the directory, change the mount path, remove markers, or mix either copy with another installation.
+
+```sh
+DRILL_DB="$STAGE/recovered/drill/homebox.sqlite"
+./bin/homebox db check --database "$DRILL_DB"
+```
+
+Check integrity, foreign keys and WAL mode. The preparation command does not start a service. For local synthetic development only, use the normal non-root `serve` command with `--database "$DRILL_DB"`, a separate trusted web build and `--listen 127.0.0.1:0`. Keep the entire workspace outside all web roots. Use a fresh browser profile without previous cookies or drafts. Sign in again, check actual inventory, make a reviewed test movement and check it again after stopping and restarting the test service. Never replay pre-restore commands. Stop the service and recheck the untouched checkpoint before securely disposing of the isolated workspace. This is not a production cutover, a sync-history rebuild or a procedure for merging test writes back into live data.
+
 ## Synthetic recovery drill
 
 For a reproducible **synthetic** write drill on a development host with the Go dependencies cached and GnuPG installed, run from the repository root:
@@ -233,7 +254,7 @@ HOMEBOX_TEST_ARCHIVE_CLI=1 GOPROXY=off GOMAXPROCS=2 go -C server test -mod=reado
 
 This test builds the host CLI, encrypts a disposable inventory with generated images and lets the source fixture expire. It checks that the source snapshot and objects are absent before verifying the local encrypted copy. It checks the recovered database against the original digest, rehearses access reset and confirms rejection of a previously valid session, reauthentication grant, Stock cursor and private delta cursor.
 
-In a new disposable `.gallerygo` tree the test initializes fresh storage ownership for that database, without copying owner markers. It restores only digest-named objects from the verified synthetic archive. Before and after Stock transfer, Unit movement and reopening, it checks authenticated Item, Unit and Location links, the unlinked image and the decoded originals and thumbnails. It checks the drill audit, placement and balances, rejects repackaging with missing objects, then packages and verifies the recovered data alone. This is a test fixture, not a supported extraction or ownership migration command. It does not exercise HTTP image delivery, a real backup or a separate host.
+In a new disposable `.gallerygo` tree the test initializes fresh storage ownership for that database, without copying owner markers. It restores only digest-named objects from the verified synthetic archive. Before and after Stock transfer, Unit movement and reopening, it checks authenticated Item, Unit and Location links, the unlinked image and the decoded originals and thumbnails. It checks the drill audit, placement and balances, rejects repackaging with missing objects, then packages and verifies the recovered data alone. It also runs `db prepare-drill`, checks the writable database using `db check`, repeats the authenticated inventory and media checks on that exact copy and verifies that the checkpoint digest and objects are unchanged. This test does not exercise HTTP image delivery, a real backup or a separate host.
 
 ## Private migration snapshots
 

@@ -31,12 +31,25 @@ var errInvalidArchive = errors.New("invalid recovery archive")
 // not a checksum supplied by the storage provider. Only decrypt the exact copy
 // we hashed, and never interpret provisional output before decrypt succeeds.
 func VerifyRecoveryArchive(ctx context.Context, path, digest, scratch string, rehearseAccess bool, decrypt ArchiveDecrypt) (RecoveryArchiveReport, error) {
-	return processRecoveryArchive(ctx, path, digest, scratch, decrypt, rehearseAccess, false)
+	mode := verifyOnly
+	if rehearseAccess {
+		mode = rehearseOnly
+	}
+	return processRecoveryArchive(ctx, path, digest, scratch, decrypt, mode)
 }
 
 type ArchiveDecrypt func(input, output *os.File, limit int64) error
 
-func processRecoveryArchive(ctx context.Context, path, digest, scratch string, decrypt ArchiveDecrypt, rehearseAccess, stage bool) (report RecoveryArchiveReport, finalErr error) {
+type archiveMode int
+
+const (
+	verifyOnly archiveMode = iota
+	rehearseOnly
+	stageCheckpoint
+	prepareDrill
+)
+
+func processRecoveryArchive(ctx context.Context, path, digest, scratch string, decrypt ArchiveDecrypt, mode archiveMode) (report RecoveryArchiveReport, finalErr error) {
 	if err := ctx.Err(); err != nil {
 		return report, err
 	}
@@ -83,8 +96,12 @@ func processRecoveryArchive(ctx context.Context, path, digest, scratch string, d
 	if _, err = dir.Readdirnames(1); !errors.Is(err, io.EOF) {
 		return report, ErrUnsafePath
 	}
-	// Two anonymous copies plus extracted files, filesystem slack and reserve.
-	if err = requireSpace(scratch, uint64(size)*2, defaultReserveBytes); err != nil {
+	// Keep extra headroom for the independent writable database and objects.
+	factor := uint64(2)
+	if mode == prepareDrill {
+		factor++
+	}
+	if err = requireSpace(scratch, uint64(size)*factor, defaultReserveBytes); err != nil {
 		return report, err
 	}
 	var copies [2]*os.File
@@ -119,9 +136,9 @@ func processRecoveryArchive(ctx context.Context, path, digest, scratch string, d
 		return report, err
 	}
 	reader := tar.NewReader(io.NewSectionReader(plain, 0, info.Size()))
-	if stage {
-		err = stageVerifiedCopy(ctx, scratch, dir, reader, report)
-	} else if rehearseAccess {
+	if mode == stageCheckpoint || mode == prepareDrill {
+		err = stageVerifiedCopy(ctx, scratch, dir, reader, report, mode == prepareDrill)
+	} else if mode == rehearseOnly {
 		err = resetArchiveCopy(ctx, reader, report.Inventory, nil)
 	}
 	return report, err

@@ -18,9 +18,12 @@ import (
 
 func verifyArchiveCommand(ctx context.Context, verb string, args []string, stdout, stderr io.Writer) error {
 	flags := flag.NewFlagSet("homebox db "+verb, flag.ContinueOnError)
-	stage := verb == "stage-archive"
+	drill := verb == "prepare-drill"
+	stage := verb == "stage-archive" || drill
 	confirmation := "VERIFY_PRIVATE_DATA"
-	if stage {
+	if drill {
+		confirmation = "PREPARE_WRITABLE_DRILL"
+	} else if stage {
 		confirmation = "STAGE_UNENCRYPTED_COPY"
 	}
 	flags.SetOutput(stderr)
@@ -65,7 +68,9 @@ func verifyArchiveCommand(ctx context.Context, verb string, args []string, stdou
 		return cmd.Run()
 	}
 	var report store.RecoveryArchiveReport
-	if stage {
+	if drill {
+		report, err = store.PrepareRecoveryDrill(ctx, path, *digest, *scratch, decrypt)
+	} else if stage {
 		report, err = store.StageRecoveryArchive(ctx, path, *digest, *scratch, decrypt)
 	} else {
 		report, err = store.VerifyRecoveryArchive(ctx, path, *digest, *scratch, rehearse, decrypt)
@@ -83,6 +88,7 @@ func verifyArchiveCommand(ctx context.Context, verb string, args []string, stdou
 		Verified        bool `json:"archive_verified"`
 		AccessRehearsed bool `json:"access_reset_rehearsed,omitempty"`
 		Staged          bool `json:"unencrypted_copy_staged,omitempty"`
+		Drill           bool `json:"writable_drill_prepared,omitempty"`
 		store.RecoveryArchiveReport
-	}{true, rehearse, stage, report})
+	}{true, rehearse, stage, drill, report})
 }

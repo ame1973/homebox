@@ -326,6 +326,22 @@ func TestVerifyArchiveMediaCLI(t *testing.T) {
 		t.Fatal("unexpected staged objects")
 	}
 	checkStagedAccess(t, checkpoint)
+	if _, err := os.Lstat(filepath.Join(base, "drill")); !errors.Is(err, os.ErrNotExist) {
+		t.Fatal("ordinary staging created a writable drill", err)
+	}
+	prepare := append([]string(nil), stage...)
+	prepare[1], prepare[9], prepare[11] = "prepare-drill", archiveScratch(t), "PREPARE_WRITABLE_DRILL"
+	prepared := run(t, prepare...)
+	if prepared["archive_verified"] != true || prepared["unencrypted_copy_staged"] != true || prepared["writable_drill_prepared"] != true || len(prepared) != 7 {
+		t.Fatal("unexpected writable drill report")
+	}
+	recovered := filepath.Join(prepare[9], "recovered")
+	drillPath := filepath.Join(recovered, "drill", drillDatabase)
+	check := run(t, "db", "check", "--database", drillPath)
+	if check["integrity"] != "ok" || check["journal_mode"] != "wal" || check["foreign_keys"] != true {
+		t.Fatal("drill did not pass the normal runtime checks")
+	}
+	exercisePreparedDrill(t, ctx, recovered)
 	// Exercise a separate, disposable database recovered from the verified
 	// encrypted copy, then verify a new archive after movement and restart.
 	moved, objects := exerciseRecoveredInventory(t, ctx, copyPath, databaseDigest, []byte(hex.EncodeToString(secret[:])))
@@ -363,6 +379,11 @@ func TestVerifyArchiveMediaCLI(t *testing.T) {
 	stage[3], stage[9] = args[3], scratch
 	if out, err := exec.CommandContext(ctx, binary, stage...).Output(); err == nil || len(out) != 0 {
 		t.Fatal("staged damaged ciphertext")
+	}
+	requireEmptyScratch(t, scratch)
+	prepare[3], prepare[9] = args[3], scratch
+	if out, err := exec.CommandContext(ctx, binary, prepare...).Output(); err == nil || len(out) != 0 {
+		t.Fatal("prepared a drill from damaged ciphertext")
 	}
 	requireEmptyScratch(t, scratch)
 	if err := VerifySnapshot(ctx, moved.Path); err != nil {
