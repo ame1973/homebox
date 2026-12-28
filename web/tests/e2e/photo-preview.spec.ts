@@ -177,6 +177,78 @@ test('rechecks a committed photo edit after BFCache without replaying the held w
   } finally { release() }
 })
 
+test('opens only the selected shared barcode Item photos across restart and rejects an expired preview', async ({ page, application }) => {
+  await provision(page, application)
+  const create = fixtureWriter(page, application.url)
+  const name = '同款相機', barcode = '036000291452', scan = messages.scan
+  const owner = await create('items', { name }), empty = await create('items', { name })
+  for (const item of [owner, empty]) {
+    await create(`items/${item.id}/barcodes`, { symbology: 'UPC_A', raw_value: barcode }, item.revision)
+  }
+  const writes = watchDomainWrites(page, ['/api/v1/items', '/api/v1/media', '/api/v1/barcodes'])
+  const mediaReads: string[] = []
+  const content = '/api/v1/media/photo/content'
+  page.on('request', (request) => {
+    const path = new URL(request.url()).pathname
+    if (path.startsWith('/api/v1/media/')) mediaReads.push(path)
+  })
+  const route = (id: string) => `/photos?owner_type=item&owner_id=${id}`
+  const photos = (id: string) => page.getByRole('link', { name: `${text.nav}：${JSON.stringify(name)} ${JSON.stringify(id)}`, exact: true })
+  async function search() {
+    const before = mediaReads.length
+    await page.goto('/scan')
+    await page.getByRole('combobox', { name: scan.symbology }).selectOption('UPC_A')
+    await page.getByRole('textbox', { name: scan.input }).fill(barcode)
+    await page.getByRole('button', { name: scan.search }).click()
+    for (const item of [owner, empty]) await expect(photos(item.id)).toHaveAttribute('href', route(item.id))
+    await noOverflow(page)
+    expect(mediaReads).toHaveLength(before)
+  }
+  await search()
+  // A separate authorized write after discovery must be visible on navigation.
+  const current = await page.request.get(`/api/v1/items/${owner.id}`)
+  expect(current.status()).toBe(200)
+  const link = await create('media/photo/links', { item_id: owner.id, owner_revision: (await current.json()).revision, description: caption }, 1)
+  const open = page.getByRole('button', { name: `${text.preview} ${JSON.stringify(link.id)}`, exact: true })
+  const image = page.getByRole('img', { name: caption })
+  const count = () => mediaReads.filter((path) => path === content).length
+  for (const prior of [0, 1]) {
+    if (prior) {
+      await page.goto('about:blank')
+      await application.restart()
+      await search()
+      await photos(empty.id).click()
+      await expect(page.getByRole('heading', { name: text.empty })).toBeVisible()
+      await expect(page.locator('body')).not.toContainText(caption)
+      await expect(page.locator('img')).toHaveCount(0)
+      await search()
+    }
+    await photos(owner.id).click()
+    await expect(open).toBeEnabled()
+    await expect(page).toHaveURL(route(owner.id))
+    expect(JSON.stringify(await page.evaluate(() => history.state))).not.toContain(barcode)
+    expect(count()).toBe(prior)
+    await open.click()
+    await expect(image).toBeVisible()
+    expect(await image.evaluate(async (img: HTMLImageElement) => { await img.decode(); return [img.naturalWidth, img.naturalHeight] })).toEqual([64, 48])
+    expect(count()).toBe(prior + 1)
+  }
+  await page.getByRole('button', { name: new RegExp(`^${text.closePreview} `) }).click()
+  await expect(image).toHaveCount(0)
+  expect((await page.request.post('/api/v1/auth/logout', { headers: await writeContext(page, application.url) })).status()).toBe(200)
+  const denied = page.waitForResponse((reply) => new URL(reply.url()).pathname === content)
+  await open.click()
+  expect((await denied).status()).toBe(401)
+  await expect(page.getByRole('heading', { name: messages.auth.loginHeading })).toBeVisible()
+  await expect(page.locator('body')).not.toContainText(caption)
+  await expect(page.locator('img')).toHaveCount(0)
+  const state = JSON.stringify(await page.evaluate(() => history.state))
+  expect(state).toContain(route(owner.id))
+  expect(state).not.toContain(barcode)
+  expect(count()).toBe(3)
+  expect(writes).toEqual([])
+})
+
 test.describe('encrypted photo recovery', () => {
   test.skip(process.env.HOMEBOX_TEST_ARCHIVE_CLI !== '1', 'Opt in to the local encrypted recovery drill')
   test('requires fresh access and preserves one shared original across all owners and restart', async ({ page, application }) => {
