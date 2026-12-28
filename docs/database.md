@@ -256,6 +256,15 @@ This test builds the host CLI, encrypts a disposable inventory with generated im
 
 In a new disposable `.gallerygo` tree the test initializes fresh storage ownership for that database, without copying owner markers. It restores only digest-named objects from the verified synthetic archive. Before and after Stock transfer, Unit movement and reopening, it checks authenticated Item, Unit and Location links, the unlinked image and the decoded originals and thumbnails. It checks the drill audit, placement and balances, rejects repackaging with missing objects, then packages and verifies the recovered data alone. It also runs `db prepare-drill`, checks the writable database using `db check`, repeats the authenticated inventory and media checks on that exact copy and verifies that the checkpoint digest and objects are unchanged. This test does not exercise HTTP image delivery, a real backup or a separate host.
 
+For the separate **browser recovery drill**, use a Linux development host with the same prerequisites, the locked Node toolchain and dependencies, and the project's Chromium installed. From `web/`:
+
+```sh
+npm run build
+HOMEBOX_TEST_ARCHIVE_CLI=1 GOPROXY=off GOMAXPROCS=2 npm run test:e2e -- tests/e2e/recovery-drill.spec.ts --workers=1 --project=phone --project=desktop --reporter=list
+```
+
+Without the opt-in the browser test is skipped. It creates its own temporary database, credentials, GnuPG home and key. Real HTTP requests seed inventory with **no photos**. After stopping the source, it runs `db snapshot`, `db archive`, `db prepare-drill` and `db check`, then starts the writable copy on the same loopback origin. It requires the old session to fail, a new epoch on fresh login and the same server identity. In the browser it reviews and confirms a Unit move and Stock transfer, logs out, restarts the drill service and signs in again to check both balances and placement without extra writes. It rechecks the read-only checkpoint separately. This is local synthetic evidence only, not an off-host transfer or production recovery.
+
 ## Private migration snapshots
 
 A successful existing-database migration returns `backup_path` and `backup_sha256`. By default the files are placed in `migration-backups/` beside the database:

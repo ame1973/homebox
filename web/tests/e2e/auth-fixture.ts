@@ -7,7 +7,7 @@ import { fileURLToPath } from 'node:url'
 import { cleanupPrivateApplication, stopPrivateServer } from './private-application.ts'
 import { waitForBootstrapWindow } from './bootstrap-clock.ts'
 
-export type Application = { url: string; restart: () => Promise<void>; bootstrapToken: string; database: string; bootstrapExpiresAt: string; bootstrapFixtureCheckedAt: number }
+export type Application = { url: string; restart: () => Promise<void>; restartFromArchive: () => Promise<() => void>; bootstrapToken: string; readonly database: string; bootstrapExpiresAt: string; bootstrapFixtureCheckedAt: number }
 
 // Private per-test stores avoid sharing a setup token/account/rate window across
 // viewports or bypassing the production limiter with a test-only HTTP endpoint.
@@ -24,7 +24,8 @@ export const test = base.extend<{ application: Application; applicationDatabaseF
   }, { scope: 'worker' }],
   application: async ({ homeboxBinary, applicationWebDirectory, applicationDatabaseFixture }, provideFixture) => {
     const directory = mkdtempSync(join(tmpdir(), 'homebox-auth-browser-'))
-    const database = join(directory, 'homebox.sqlite')
+    const original = join(directory, 'homebox.sqlite')
+    let database = original
     const tokenFile = join(directory, 'bootstrap.token')
     let child: ReturnType<typeof spawn> | undefined
     let failure: { error: unknown } | undefined
@@ -60,15 +61,26 @@ export const test = base.extend<{ application: Application; applicationDatabaseF
         })
       }
       const ready = await start('0')
-      async function restart() {
-        // Preserve the same browser origin and store. No second bootstrap or migration.
-        await stopPrivateServer(child)
+      async function relaunch() {
         const next = await start(new URL(ready.public_origin).port)
         if (next.public_origin !== ready.public_origin) throw new Error('Private server origin changed on restart')
       }
+      async function restart() {
+        await stopPrivateServer(child)
+        await relaunch()
+      }
+      async function restartFromArchive() {
+        if (database !== original || process.env.HOMEBOX_TEST_ARCHIVE_CLI !== '1') throw new Error('Recovery fixture not available')
+        const { prepareBrowserDrill } = await import('./recovery-drill.ts')
+        await stopPrivateServer(child)
+        const drill = prepareBrowserDrill(homeboxBinary, directory)
+        database = drill.database
+        await relaunch()
+        return drill.verifyCheckpoint
+      }
       if (await waitForBootstrapWindow(expires)) console.warn('Private bootstrap clock was before issuance; waited before the first setup request')
       const bootstrapFixtureCheckedAt = Date.now()
-      await provideFixture({ url: ready.public_origin, restart, bootstrapToken: readFileSync(tokenFile, 'utf8').trim(), database, bootstrapExpiresAt: expires, bootstrapFixtureCheckedAt })
+      await provideFixture({ url: ready.public_origin, restart, restartFromArchive, bootstrapToken: readFileSync(tokenFile, 'utf8').trim(), get database() { return database }, bootstrapExpiresAt: expires, bootstrapFixtureCheckedAt })
     } catch (error) {
       failure = { error }
       throw error
