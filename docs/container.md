@@ -52,7 +52,21 @@ The runtime image has no shell or Node runtime. Stop the service before any offl
 
 For [local encrypted recovery sets](database.md#create-a-local-encrypted-recovery-set), run the matching host binary with GnuPG against private offline inputs. The minimal runtime image does not include GnuPG. Do not mount a recovery key into the serving container.
 
-This candidate does not provide a verified, consistent database-and-media backup or restore. Before relying on real data or upgrading, establish an encrypted off-host backup and a tested isolated restoration procedure that covers every authoritative data type. A database-only pre-migration snapshot is **not** a complete backup. Retain the prior image and only roll back a container when the existing database schema is compatible; otherwise a verified matching database-and-media restore is required. No such upgrade or restore is claimed here.
+Before relying on real data or upgrading, establish an encrypted off-host backup and a tested isolated restoration procedure covering every authoritative data type. A database-only pre-migration snapshot is **not** a complete backup. Neither the local packaging command nor the disposable drill below establishes production recovery.
+
+### Rehearse same-schema image replacement
+
+Use two reviewed local Linux images, previous first, on a disposable test host. Do not supply a data directory, production credentials or a live Compose project. The test creates its own fixtures. Run from the repository root:
+
+```sh
+.venv/bin/python -I tests/container_smoke.py PREVIOUS_LOCAL_IMAGE CANDIDATE_LOCAL_IMAGE
+```
+
+The test resolves both images to distinct local IDs. It initializes only the previous image's test installation, writes nested inventory and restarts. On each switch it checks that the incoming image respects the running owner's lock, stops the owner, requires a successful offline `db check` with unchanged schema, and recreates the service without pulling or building. It verifies the actual image ID, health, runtime restrictions and fresh login. The candidate transfers 500 of 1,500 base units. After switching back, the previous image must read both balances (1,000 and 500) and the candidate's updated Item revision. A separate synthetic ledger tests rejection of a newer schema. **Never edit migration records in real data.**
+
+On 2026-12-28 the local amd64 drill passed on schema 34 between two development images. The candidate used Node 26.15.0/npm 11.21.3 and Go 1.27.5 compiled from clean tracked source with cached dependencies, then packaged in a scratch runtime. The standard multi-stage Dockerfile build with networking disabled could not download uncached Go modules. The drill does not certify that build, a released image pair, a migration between schemas, or rollback of every feature.
+
+For an operator decision, record the previous and candidate image identities, review schema **and** application/data compatibility in both directions, and validate the exact pair on isolated data before any cutover. Keep writers stopped for offline checks. Never run `db migrate` just to make an image-only rollback pass. If a check fails, a migration was applied, or compatibility is uncertain, keep the installation offline and preserve its current state. Reconcile any writes since the backup before an approved recovery using a verified matching database and media set. Do not force an older binary onto a newer database.
 
 ## Repeating the local smoke test
 

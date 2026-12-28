@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Opt-in local container smoke test using only disposable synthetic data.
 
-Build an image separately, then pass its unique local tag as the sole argument.
+Pass one local image, or two (previous then candidate) for a same-schema round trip.
 This never uses the repository's data directory or an existing Compose project.
 """
 
@@ -11,6 +11,7 @@ import os
 from pathlib import Path
 import shutil
 import socket
+import sqlite3
 import ssl
 import subprocess
 import sys
@@ -35,7 +36,44 @@ def expect(value, message):
         raise AssertionError(message)
 
 
-def main(image):
+def local_image_id(image, env):
+    result = run(["docker", "image", "inspect", "--format", "{{.Id}}", "--", image], env=env)
+    identity = result.stdout.strip()
+    expect(identity.startswith("sha256:") and len(identity) == 71, "expected one local image ID")
+    return identity
+
+
+def check_database(health, schema):
+    expect(health["schema_version"] == schema and schema > 0, "schema changed; image-only rollback is not allowed")
+    expect(health["integrity"] == "ok" and health["foreign_keys"] is True and health["journal_mode"] == "wal",
+           "database preflight failed")
+
+
+def reject_newer_schema(cli, env, data, schema):
+    # Negative control on a separate disposable DB only. Never edit the ledger
+    # of the installation carrying the inventory through the round trip.
+    path = data / "future.sqlite"
+    expect(not path.exists(), "expected a fresh negative-control path")
+    database = ["--database", "/data/future.sqlite"]
+    run([*cli, "db", "migrate", *database], env=env, timeout=120)
+    db = sqlite3.connect(path.as_uri() + "?mode=rw", uri=True)
+    try:
+        db.execute("INSERT INTO schema_migrations(version,name,applied_at) VALUES(?, 'future', '2026')", (schema + 1,))
+        db.commit()
+    finally:
+        db.close()
+    result = run([*cli, "db", "check", *database], env=env, expected=None)
+    expect(result.returncode != 0 and "database schema is newer" in result.stderr,
+           "prior image did not reject a newer migration ledger")
+    db = sqlite3.connect(path.as_uri() + "?mode=ro", uri=True)
+    try:
+        latest = db.execute("SELECT MAX(version) FROM schema_migrations").fetchone()[0]
+        expect(latest == schema + 1, "preflight changed the future schema version")
+    finally:
+        db.close()
+
+
+def main(image, candidate=None):
     if os.geteuid() <= 0 or os.getegid() <= 0:
         raise RuntimeError("run the smoke test as a non-root user and group")
     project = "homebox-smoke-" + uuid.uuid4().hex
@@ -48,6 +86,11 @@ def main(image):
         for key in list(env):
             if key.startswith("HOMEBOX_") or key.startswith("COMPOSE_"):
                 env.pop(key)
+        env["COMPOSE_DISABLE_ENV_FILE"] = "1"
+        previous = local_image_id(image, env)
+        if candidate is not None:
+            candidate = local_image_id(candidate, env)
+            expect(candidate != previous, "the two local images must be distinct")
         with socket.socket() as sock:
             sock.bind(("127.0.0.1", 0))
             port = sock.getsockname()[1]
@@ -67,7 +110,14 @@ def main(image):
         os.chmod(tls / "key.pem", 0o600)
         shutil.copyfile(tls / "fullchain.pem", tls / "ca.pem")
         override = root / "override.json"
-        override.write_text(json.dumps({"services": {"homebox": {"image": image, "pull_policy": "never", "healthcheck": {"interval": "1s", "start_period": "1s"}}}}))
+
+        def select(identity):
+            override.write_text(json.dumps({"services": {"homebox": {
+                "image": identity, "pull_policy": "never",
+                "healthcheck": {"interval": "1s", "start_period": "1s"},
+            }}}))
+
+        select(previous)
         compose = ["docker", "compose", "-p", project, "-f", str(ROOT / "compose.yaml"), "-f", str(override)]
         run([*compose, "config", "-q"], env=env)
         existing = run([*compose, "ps", "--all", "--quiet"], env=env).stdout.strip()
@@ -78,13 +128,17 @@ def main(image):
             expect(first.returncode != 0 and not (data / "homebox.sqlite").exists(), "serving created an unmigrated database")
             root_run = run([*compose, "run", "--rm", "-T", "--no-deps", "--user", "0:0", "homebox", "serve", "--require-non-root"], env=env, expected=None)
             expect(root_run.returncode != 0 and "non-root" in root_run.stderr, "root serving was not rejected")
-            run([*compose, "run", "--rm", "-T", "--no-deps", "homebox", "db", "migrate", "--database", "/data/homebox.sqlite"], env=env, timeout=120)
-            run([*compose, "run", "--rm", "-T", "--no-deps", "homebox", "auth", "bootstrap", "--database", "/data/homebox.sqlite", "--output", "/data/bootstrap.token"], env=env)
+            cli = [*compose, "run", "--rm", "-T", "--no-deps", "--pull", "never", "homebox"]
+            database = ["--database", "/data/homebox.sqlite"]
+            migrated = json.loads(run([*cli, "db", "migrate", *database], env=env, timeout=120).stdout)
+            schema = migrated["migration"]["to_version"]
+            check_database(migrated["database"], schema)
+            if candidate is not None:
+                reject_newer_schema(cli, env, data, schema)
+                print("PASS: prior image rejected a synthetic newer ledger without downgrading it")
+            run([*cli, "auth", "bootstrap", *database, "--output", "/data/bootstrap.token"], env=env)
             token = (data / "bootstrap.token").read_text().strip()
             expect(bool(token), "bootstrap token was not created")
-            run([*compose, "up", "--no-build", "--no-deps", "-d", "homebox"], env=env, timeout=90)
-            container_id = run([*compose, "ps", "--quiet", "homebox"], env=env).stdout.strip()
-            expect(bool(container_id) and "\n" not in container_id, "expected one test container")
 
             def inspect():
                 result = run(["docker", "inspect", container_id], env=env)
@@ -101,18 +155,31 @@ def main(image):
                     time.sleep(0.5)
                 raise RuntimeError("test container did not become healthy")
 
-            wait_healthy()
-            details = inspect()
-            host = details["HostConfig"]
-            expect(details["Config"]["User"] == f"{os.geteuid()}:{os.getegid()}", "unexpected container identity")
-            expect(host["ReadonlyRootfs"] and "ALL" in host["CapDrop"], "container filesystem or capabilities are not restricted")
-            expect("no-new-privileges:true" in host["SecurityOpt"], "no-new-privileges was not enabled")
-            binding = host["PortBindings"]["8443/tcp"]
-            expect(len(binding) == 1 and binding[0]["HostIp"] == "127.0.0.1" and binding[0]["HostPort"] == str(port), "port was not bound to loopback")
+            def start(identity):
+                nonlocal container_id
+                run([*compose, "up", "--no-build", "--pull", "never", "--force-recreate", "--no-deps", "-d", "homebox"], env=env, timeout=90)
+                current = run([*compose, "ps", "--quiet", "homebox"], env=env).stdout.strip()
+                expect(bool(current) and "\n" not in current and current != container_id, "expected a new test container")
+                container_id = current
+                wait_healthy()
+                details = inspect()
+                expect(details["Image"] == identity, "unexpected image after replacement")
+                host = details["HostConfig"]
+                expect(details["Config"]["User"] == f"{os.geteuid()}:{os.getegid()}", "unexpected container identity")
+                expect(host["ReadonlyRootfs"] and "ALL" in host["CapDrop"], "container filesystem or capabilities are not restricted")
+                expect("no-new-privileges:true" in host["SecurityOpt"], "no-new-privileges was not enabled")
+                binding = host["PortBindings"]["8443/tcp"]
+                expect(len(binding) == 1 and binding[0]["HostIp"] == "127.0.0.1" and binding[0]["HostPort"] == str(port), "port was not bound to loopback")
+
+            start(previous)
             health_failure = run(["docker", "exec", container_id, "/healthcheck", origin, "/tls/missing.pem"], env=env, expected=None)
             expect(health_failure.returncode != 0, "health check accepted missing trust material")
-            locked = run([*compose, "run", "--rm", "-T", "--no-deps", "homebox", "db", "check", "--database", "/data/homebox.sqlite"], env=env, expected=None)
-            expect(locked.returncode != 0, "offline database access did not honor the server lock")
+            def expect_locked():
+                locked = run([*cli, "db", "check", *database], env=env, expected=None)
+                expect(locked.returncode != 0 and "database is already owned" in locked.stderr,
+                       "offline database check did not report the owner lock")
+
+            expect_locked()
 
             ca = ssl.create_default_context(cafile=str(tls / "ca.pem"))
             cookies = http.cookiejar.CookieJar()
@@ -152,12 +219,49 @@ def main(image):
             request("POST", "/api/v1/stock/receive", payload={"item_id": item["id"], "target_location_id": box["id"], "quantity_base": 1500}, csrf=csrf, revision=item["revision"])
             run([*compose, "restart", "homebox"], env=env, timeout=90)
             wait_healthy()
-            expect(request("GET", f"/api/v1/items/{item['id']}")["name"] == "Fixture item", "item did not persist across restart")
-            expect(request("GET", f"/api/v1/locations/{box['id']}")["parent_id"] == room["id"], "location did not persist across restart")
-            balances = request("GET", f"/api/v1/inventory?item_id={item['id']}")["data"]
-            expect(len(balances) == 1 and balances[0]["location_id"] == box["id"] and balances[0]["quantity_base"] == 1500, "stock did not persist across restart")
+            def verify_holdings(expected):
+                current = request("GET", f"/api/v1/items/{item['id']}")
+                expect(current["name"] == "Fixture item", "item did not persist")
+                expect(request("GET", f"/api/v1/locations/{box['id']}")["parent_id"] == room["id"], "location did not persist")
+                balances = request("GET", f"/api/v1/inventory?item_id={item['id']}")["data"]
+                expect(len(balances) == len(expected) and all(row["item_id"] == item["id"] for row in balances)
+                       and {row["location_id"]: row["quantity_base"] for row in balances} == expected,
+                       "unexpected balances after restart or replacement")
+                return current["revision"]
+
+            original = {box["id"]: 1500}
+            verify_holdings(original)
             print("PASS: explicit migration, non-root private HTTPS, session, CSRF/origin, nested inventory and restart")
-            print("NOT VERIFIED: real QNAP filesystem, trusted client deployment, media, backup/restore, upgrade and physical devices")
+            if candidate is not None:
+                def replace(identity):
+                    select(identity)
+                    expect_locked()
+                    run(["docker", "stop", "--time", "15", container_id], env=env, timeout=30)
+                    expect(inspect()["State"]["ExitCode"] == 0, "unclean server shutdown")
+                    # Never migrate an existing database in this same-schema drill.
+                    checked = run([*cli, "db", "check", *database], env=env)
+                    check_database(json.loads(checked.stdout), schema)
+                    start(identity)
+                    cookies.clear()
+                    request("GET", "/api/v1/items", expected_status=401)
+                    request("POST", "/api/v1/auth/login", payload={"username": "fixture-owner", "password": "fixture-new-password"})
+                    return request("GET", "/api/v1/auth/csrf")["token"]
+
+                csrf = replace(candidate)
+                revision = verify_holdings(original)
+                request("POST", "/api/v1/stock/transfer", payload={
+                    "item_id": item["id"], "source_location_id": box["id"],
+                    "target_location_id": room["id"], "quantity_base": 500,
+                }, csrf=csrf, revision=revision)
+                moved = {box["id"]: 1000, room["id"]: 500}
+                changed = verify_holdings(moved)
+                expect(changed > revision, "transfer did not advance the Item revision")
+                replace(previous)
+                expect(verify_holdings(moved) == changed, "rollback lost the candidate Item revision")
+                print(f"PASS: distinct local images, schema {schema}, offline checks, transfer and image-only rollback")
+            else:
+                print("NOT VERIFIED: image replacement or rollback")
+            print("NOT VERIFIED: schema changes, QNAP, external HTTPS, media, backup/restore and physical devices")
         finally:
             if container_id:
                 run(["docker", "stop", "--time", "15", container_id], env=env, timeout=30, expected=None)
@@ -167,6 +271,6 @@ def main(image):
 
 
 if __name__ == "__main__":
-    if len(sys.argv) != 2:
-        raise SystemExit("usage: python tests/container_smoke.py LOCAL_IMAGE_TAG")
-    main(sys.argv[1])
+    if len(sys.argv) not in (2, 3):
+        raise SystemExit("usage: python tests/container_smoke.py LOCAL_IMAGE [LOCAL_CANDIDATE]")
+    main(*sys.argv[1:])
