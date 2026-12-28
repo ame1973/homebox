@@ -6,6 +6,10 @@
 
 An item is a stable catalog identity, not a physical unit or a stock balance. Its tracking mode is either `individual` or `quantity`, never both. Creating catalog metadata does not implicitly receive stock, create units, post a purchase, run OCR, or require the optional AI worker. Multiple items may share a commercial barcode; product identifiers are not globally unique.
 
+From `/items`, select an Item name to open its details, or use the adjacent Unit or Stock link to see its current placements directly. The list makes no per-result holdings requests. The destination checks the session, reloads the Item and reads its actual collection, not a balance or revision from the search results. The link URL contains only the Item identity. The in-app return action restores the validated filter and visited cursor trail; results remain live. Imported IDs that cannot safely round-trip through the router stay visible without detail or holdings links.
+
+On a delivered session-clear signal, the catalog list removes its results and filters, clears the query cache and offers sign-in back to `/items` without forwarding the prior search. Cross-tab delivery is best effort. This does not erase the previous URL from browser history.
+
 New identities are UUIDv4. Supported imported identities are retained. Item IDs and nonnull category IDs contain 1–128 Unicode code points. Names contain 1–300; nullable brand/model values contain 0–300; descriptions and notes contain 0–10,000. Preserve exact whitespace, case, Unicode normalization, and null versus empty text rather than silently rewriting user data. The item response always contains all its declared fields, including nullable brand, model and category values.
 
 The positive safe-integer revision, up to `9007199254740991`, is an item aggregate proof. Owned catalog/link and inventory mutations must advance it with their own independent projections. A reviewed deletion must not silently include a link or holding added after its original proof. Category assignments also invalidate the old/new ancestor classification aggregates; tag assignments invalidate affected tag membership aggregates.

@@ -185,6 +185,39 @@ it('waits for name and barcode candidate reads independently in a scanned Item r
   expect(api.createItem).not.toHaveBeenCalled()
 })
 
+it('clears private catalog results and filters on a delivered remote logout', async () => {
+  const work = mount('/items?q=Original')
+  expect(await screen.findByText(item.name)).toBeVisible()
+  act(() => { window.dispatchEvent(new StorageEvent('storage', { key: 'homebox:session-cleared', newValue: 'cleared' })) })
+  expect(screen.queryByText(item.name)).not.toBeInTheDocument()
+  expect(screen.queryByRole('searchbox')).not.toBeInTheDocument()
+  expect(work.client.getQueryCache().findAll({ queryKey: ['catalog'] })).toHaveLength(0)
+  await userEvent.setup().click(screen.getByRole('link', { name: messages.scan.signIn }))
+  expect(work.router.state.location.state.returnTo).toBe('/items')
+})
+
+it('offers separate holdings routes for duplicate names without requesting every Item', async () => {
+  items.set('新 2', { ...item, id: '新 2', tracking_mode: 'quantity' })
+  mount('/items?q=Original')
+  const rows = await screen.findAllByRole('listitem')
+  expect(rows).toHaveLength(2)
+  for (const [index, label, id] of [[0, messages.holdings.units, 'item'], [1, messages.holdings.stock, '新 2']] as const) {
+    const row = within(rows[index]!)
+    expect(row.getByText(label)).toHaveAttribute('href', `/items/${encodeURIComponent(id)}/holdings`)
+    expect(row.getByText(label)).toHaveAccessibleName(`${label}：${JSON.stringify(id)}`)
+  }
+  expect(api.fetchItem).not.toHaveBeenCalled()
+})
+
+it.each(['unsafe/id', '..', 'ambiguous%2Fid', 'a\\b', 'a\0b'])('keeps an unaddressable result %j visible without breaking its neighbors', async (id) => {
+  items.set(id, { ...item, id, name: 'Retained' })
+  mount()
+  expect(await screen.findByText('Retained')).toBeVisible()
+  expect(screen.getByText(messages.holdings.unaddressable)).toBeVisible()
+  expect(screen.getByText('Retained').closest('li')?.querySelector('a')).toBeNull()
+  expect(screen.getByText(messages.holdings.units)).toHaveAttribute('href', '/items/item/holdings')
+})
+
 it('purges an ordinary Item review and its related results after a delivered session clear', async () => {
   const privateName = 'Private ordinary Item'
   vi.mocked(api.fetchItemsPage).mockResolvedValueOnce({ data: [{ ...item, name: 'Private related Item' }], next_cursor: null })
@@ -452,7 +485,7 @@ it('handles a delayed barcode-recheck 401 while dirty navigation suspends the re
   act(() => { fail(new ApiError('AUTHENTICATION_REQUIRED', { status: 401 })) })
   await waitFor(() => expect(work.router.state.location.pathname).toBe('/login'))
   expect(JSON.stringify(work.router.state.location.state)).not.toContain(rawValue)
-  expect(await screen.findByText(messages.auth.scanHandoffLost)).toBeVisible()
+  await waitFor(() => expect(screen.getByText(messages.auth.scanHandoffLost)).toBeVisible())
   expect(readBarcodeHandoff(token, '/items/new')).toBeUndefined()
   expect(api.createItem).not.toHaveBeenCalled()
 })

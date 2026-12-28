@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState } from 'react'
+import { useCallback, useEffect, useId, useState } from 'react'
 import { Link, useLocation, useNavigate, useParams } from 'react-router'
 import { useQuery, useQueryClient } from '@tanstack/react-query'
 import { LoaderCircle, Plus, RefreshCw, WifiOff } from 'lucide-react'
@@ -33,7 +33,29 @@ import type { CatalogCommand, CatalogResult } from './commands'
 
 const text = messages.catalog
 type Mode = 'list' | 'detail' | 'create' | 'edit'
+function addressable(id: string) {
+  return pathIDSchema.safeParse(id).success && !id.includes('%2F')
+}
+
+function CatalogResultRow({ item, navigationState }: { item: Item; navigationState: ReturnType<typeof catalogNavigationState> }) {
+  const nameID = useId()
+  const label = item.tracking_mode === 'individual' ? messages.holdings.units : messages.holdings.stock
+  const summary = <>
+    <span id={nameID} className="block whitespace-pre-wrap text-lg font-semibold underline-offset-4 hover:underline [overflow-wrap:anywhere]">{item.name}</span>
+    <span className="mt-2 block text-base text-muted-foreground [overflow-wrap:anywhere]">{catalogDisplay('tracking_mode', item.tracking_mode)}；{catalogDisplay('status', item.status)}<br />{text.identifier}：{item.id}</span>
+  </>
+  return <li className="flex min-w-0 flex-col items-start gap-3 p-5 [content-visibility:auto] [contain-intrinsic-size:auto_10rem] sm:flex-row sm:items-center">
+    {addressable(item.id) ? <>
+      <Link to={catalogRoute(item.id)} state={navigationState} className="block min-h-12 min-w-0 self-stretch rounded-sm py-2 focus-visible:outline-2 focus-visible:outline-ring sm:flex-1">{summary}</Link>
+      <Button asChild variant="outline" className={control}>
+        <Link to={itemHoldingsRoute(item.id)} state={navigationState} aria-label={`${label}：${quoteExactText(item.id)}`} aria-describedby={nameID}>{label}</Link>
+      </Button>
+    </> : <div className="min-w-0 self-stretch">{summary}<p className="mt-2 text-sm text-muted-foreground">{messages.holdings.unaddressable}</p></div>}
+  </li>
+}
+
 export default function CatalogPage(props: { mode: Mode }) {
+  if (props.mode === 'list') return <SessionClearBoundary resolveReturnPath={() => '/items'}><CatalogPageContent {...props} /></SessionClearBoundary>
   return props.mode === 'create'
     ? <SessionClearBoundary><CatalogPageContent {...props} /></SessionClearBoundary>
     : <CatalogPageContent {...props} />
@@ -82,8 +104,8 @@ function CatalogPageContent({ mode }: { mode: Mode }) {
   }, [client, navigate, returnTo, scanHandoffRequested])
   function confirmed(command: CatalogCommand, result: CatalogResult) {
     if (command.kind === 'create' && 'id' in result && scanHandoffRequested) {
-      const addressable = pathIDSchema.safeParse(result.id).success && !result.id.includes('%2F')
-      if (addressable) {
+      const canOpen = addressable(result.id)
+      if (canOpen) {
         const target = catalogOwnedCreateRoute(result.id, 'barcodes')
         if (advanceBarcodeHandoff(scanToken, target)) {
           navigate(target, { replace: true, state: { ...navigationState, scanToken } })
@@ -91,7 +113,7 @@ function CatalogPageContent({ mode }: { mode: Mode }) {
         }
       }
       clearBarcodeHandoff(typeof scanToken === 'string' ? scanToken : undefined)
-      navigate(addressable ? catalogRoute(result.id) : listReturn, { replace: true, state: { ...navigationState, catalogNotice: 'confirmed', scanNotice: 'unavailable' } })
+      navigate(canOpen ? catalogRoute(result.id) : listReturn, { replace: true, state: { ...navigationState, catalogNotice: 'confirmed', scanNotice: 'unavailable' } })
       return
     }
     const target = command.kind === 'delete' ? listReturn : command.kind === 'create' && 'id' in result ? catalogRoute(result.id) : command.kind !== 'create' ? catalogRoute(command.subject.id) : listReturn
@@ -156,9 +178,7 @@ function CatalogPageContent({ mode }: { mode: Mode }) {
                   {invalidContinuation ? <CatalogError error={new ApiError('INVALID_RESPONSE')} /> : list.data && <>
                     <p className="text-sm text-muted-foreground">{text.pageCount}{list.data.data.length}</p>
                     {list.data.data.length === 0 ? <section className="space-y-3 rounded-lg border p-6"><h2 className="text-xl font-semibold">{text.empty}</h2><p className="text-base leading-relaxed text-muted-foreground">{text.emptyHelp}</p></section>
-                      : <ul className="divide-y rounded-lg border bg-card">{list.data.data.map((item) => <li key={item.id} className="min-w-0 p-5 [content-visibility:auto] [contain-intrinsic-size:auto_9rem]">
-                        <Link to={catalogRoute(item.id)} state={navigationState} className="block min-h-12 rounded-sm py-2 focus-visible:outline-2 focus-visible:outline-ring"><span className="block whitespace-pre-wrap text-lg font-semibold underline-offset-4 hover:underline [overflow-wrap:anywhere]">{item.name}</span><span className="mt-2 block text-base text-muted-foreground [overflow-wrap:anywhere]">{catalogDisplay('tracking_mode', item.tracking_mode)}；{catalogDisplay('status', item.status)}<br />{text.identifier}：{item.id}</span></Link>
-                      </li>)}</ul>}
+                      : <ul className="divide-y rounded-lg border bg-card">{list.data.data.map((item) => <CatalogResultRow key={item.id} item={item} navigationState={navigationState} />)}</ul>}
                     <nav aria-label={text.pagination} className="flex flex-wrap gap-2"><Button type="button" variant="outline" disabled={!permitted || reading || !trail.length} className={control} onClick={() => page(trail.at(-1) ?? null, trail.slice(0, -1))}>{text.previousPage}</Button><Button type="button" variant="outline" disabled={!permitted || reading || !query.cursor} className={control} onClick={() => page(null, [])}>{text.firstPage}</Button><Button type="button" variant="outline" disabled={!permitted || reading || !list.data.next_cursor} className={control} onClick={() => page(list.data!.next_cursor, [...trail, query.cursor ?? null])}>{text.nextPage}</Button></nav>
                   </>}
                 </>}
