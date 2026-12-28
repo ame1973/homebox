@@ -84,7 +84,7 @@ func TestVerifyArchiveRequiresPinnedInputAndPrivateScratch(t *testing.T) {
 	if got, err := os.ReadFile(other); err != nil || !bytes.Equal(got, data) {
 		t.Fatal("unrelated file modified")
 	}
-	if report, err := VerifyRecoveryArchive(t.Context(), path, digest, scratch, decrypt); !errors.Is(err, failure) || calls != 1 || report != (SnapshotMediaReport{}) {
+	if report, err := VerifyRecoveryArchive(t.Context(), path, digest, scratch, decrypt); !errors.Is(err, failure) || calls != 1 || report != (RecoveryArchiveReport{}) {
 		t.Fatal("used provisional plaintext", err)
 	}
 	requireEmptyScratch(t, scratch)
@@ -143,10 +143,14 @@ func TestVerifyArchiveCanonicalMembersAndClaims(t *testing.T) {
 	check := func(t *testing.T, data []byte, valid bool) {
 		t.Helper()
 		got, err := verifyArchiveStream(t.Context(), scratch, dir, bytes.NewReader(data), int64(len(data)))
-		if valid && (err != nil || got != (SnapshotMediaReport{Originals: 2, Thumbnails: 2, Links: 3})) {
+		want := RecoveryArchiveReport{
+			SnapshotMediaReport: SnapshotMediaReport{Originals: 2, Thumbnails: 2, Links: 3},
+			Inventory:           RecoveryInventory{Locations: 3, Items: 2, Units: 1, NonzeroStock: 1, ZeroStock: 1},
+		}
+		if valid && (err != nil || got != want) {
 			t.Fatal("valid stream refused", got, err)
 		}
-		if !valid && (err == nil || got != (SnapshotMediaReport{})) {
+		if !valid && (err == nil || got != (RecoveryArchiveReport{})) {
 			t.Fatal("accepted invalid stream or returned partial counts", got, err)
 		}
 		requireEmptyScratch(t, scratch)
@@ -283,6 +287,22 @@ func TestVerifyArchiveMediaCLI(t *testing.T) {
 	result := run(args...)
 	if result["archive_verified"] != true || result["original_references"] != float64(2) || result["thumbnail_references"] != float64(2) || result["owner_links"] != float64(3) {
 		t.Fatal("unexpected recovery report")
+	}
+	requireEmptyScratch(t, scratch)
+	counts := result["inventory"].(map[string]any)
+	if len(counts) != 11 || counts["live_locations"] != float64(3) || counts["items"] != float64(2) || counts["units"] != float64(1) || counts["nonzero_stock_rows"] != float64(1) || counts["zero_stock_rows"] != float64(1) {
+		t.Fatal("unexpected initial inventory report")
+	}
+	// Exercise a separate, disposable database recovered from the verified
+	// encrypted copy, then verify a new archive after movement and restart.
+	moved := exerciseRecoveredInventory(t, ctx, copyPath, snapshot.SHA256, []byte(hex.EncodeToString(secret[:])))
+	updated := run("db", "archive", "--snapshot", moved.Path, "--objects", objects, "--key-file", key, "--confirm", "ENCRYPT_PRIVATE_DATA")
+	after := append([]string(nil), args...)
+	after[3], after[5] = updated["archive_path"].(string), updated["archive_sha256"].(string)
+	checked := run(after...)
+	counts = checked["inventory"].(map[string]any)
+	if counts["nonzero_stock_rows"] != float64(2) || counts["zero_stock_rows"] != float64(0) || counts["inventory_events"] != float64(2) || checked["owner_links"] != float64(3) {
+		t.Fatal("recovered movement or links did not survive restart")
 	}
 	requireEmptyScratch(t, scratch)
 	ciphertext[len(ciphertext)/2] ^= 1

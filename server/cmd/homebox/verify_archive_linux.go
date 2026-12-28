@@ -59,10 +59,10 @@ func verifyArchiveCommand(ctx context.Context, args []string, stdout, stderr io.
 		if ctx.Err() != nil {
 			return ctx.Err()
 		}
-		return errors.New("archive verification failed; check the trusted digest, key, GnuPG, format, private directories and free space; inspect scratch for sensitive leftovers")
+		return errors.New("archive verification failed; check the trusted digest, key, GnuPG, format, inventory consistency, private directories and free space; inspect scratch for sensitive leftovers")
 	}
 	return json.NewEncoder(stdout).Encode(struct {
 		Verified bool `json:"archive_verified"`
-		store.SnapshotMediaReport
+		store.RecoveryArchiveReport
 	}{true, report})
 }

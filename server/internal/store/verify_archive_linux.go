@@ -30,7 +30,7 @@ var errInvalidArchive = errors.New("invalid recovery archive")
 // VerifyRecoveryArchive requires the ciphertext digest from the trusted sender,
 // not a checksum supplied by the storage provider. Only decrypt the exact copy
 // we hashed, and never interpret provisional output before decrypt succeeds.
-func VerifyRecoveryArchive(ctx context.Context, path, digest, scratch string, decrypt func(input, output *os.File, limit int64) error) (report SnapshotMediaReport, finalErr error) {
+func VerifyRecoveryArchive(ctx context.Context, path, digest, scratch string, decrypt func(input, output *os.File, limit int64) error) (report RecoveryArchiveReport, finalErr error) {
 	if err := ctx.Err(); err != nil {
 		return report, err
 	}
@@ -53,7 +53,7 @@ func VerifyRecoveryArchive(ctx context.Context, path, digest, scratch string, de
 	defer func() {
 		finalErr = errors.Join(finalErr, input.Close())
 		if finalErr != nil {
-			report = SnapshotMediaReport{}
+			report = RecoveryArchiveReport{}
 		}
 	}()
 	var st unix.Stat_t
@@ -127,7 +127,7 @@ func copyArchiveBytes(ctx context.Context, dst io.Writer, src io.Reader, size in
 
 // Keep a flat, exclusive working set. No archive path is used as a filesystem
 // path. Never recursively remove a scratch directory or delete a replaced name.
-func verifyArchiveStream(ctx context.Context, scratch string, dir *os.File, src io.Reader, remaining int64) (report SnapshotMediaReport, finalErr error) {
+func verifyArchiveStream(ctx context.Context, scratch string, dir *os.File, src io.Reader, remaining int64) (report RecoveryArchiveReport, finalErr error) {
 	fd := int(dir.Fd())
 	created := make(map[string]unix.Stat_t)
 	defer func() {
@@ -142,7 +142,7 @@ func verifyArchiveStream(ctx context.Context, scratch string, dir *os.File, src 
 			}
 		}
 		if finalErr != nil {
-			report = SnapshotMediaReport{}
+			report = RecoveryArchiveReport{}
 		}
 	}()
 	actual := sha256.New()
@@ -221,7 +221,8 @@ func verifyArchiveStream(ctx context.Context, scratch string, dir *os.File, src 
 	// Compare the entire encoding, including metadata, marker, exact membership,
 	// order, header extensions, padding and terminator, not just declared hashes.
 	expected := sha256.New()
-	report, err := streamRecoverySetAt(ctx, filepath.Join(scratch, "homebox.sqlite"), scratch, meta.AppVersion, meta.BuildID, meta.CreatedAt, expected)
+	var err error
+	report.SnapshotMediaReport, err = streamRecoverySetAt(ctx, filepath.Join(scratch, "homebox.sqlite"), scratch, meta.AppVersion, meta.BuildID, meta.CreatedAt, expected, &report.Inventory)
 	if err != nil || !bytes.Equal(actual.Sum(nil), expected.Sum(nil)) {
 		return report, errors.Join(errInvalidArchive, err)
 	}

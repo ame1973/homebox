@@ -84,12 +84,21 @@ type archiveManifest struct {
 // StreamRecoverySet writes sensitive plaintext only to the caller's encryption
 // pipe. The caller must discard the entire result on any error, even after EOF.
 func StreamRecoverySet(ctx context.Context, snapshot, objects, version, build string, dst io.Writer) error {
-	_, err := streamRecoverySetAt(ctx, snapshot, objects, version, build, stamp(time.Now().UTC()), dst)
+	_, err := streamRecoverySetAt(ctx, snapshot, objects, version, build, stamp(time.Now().UTC()), dst, nil)
 	return err
 }
 
-func streamRecoverySetAt(ctx context.Context, snapshot, objects, version, build, created string, dst io.Writer) (SnapshotMediaReport, error) {
+func streamRecoverySetAt(ctx context.Context, snapshot, objects, version, build, created string, dst io.Writer, inventory *RecoveryInventory) (SnapshotMediaReport, error) {
 	return withSnapshotMedia(ctx, snapshot, objects, func(tx *sql.Tx, dir *os.File, path string, schema int) error {
+		// Only the recovery drill checks inventory. Preserve the ability to
+		// capture a checkpoint even when a projection needs investigation.
+		if inventory != nil {
+			checked, err := checkRecoveryInventory(ctx, tx)
+			if err != nil {
+				return err
+			}
+			*inventory = checked
+		}
 		state, err := loadMediaRecoverySyncState(ctx, tx)
 		if err != nil {
 			return err

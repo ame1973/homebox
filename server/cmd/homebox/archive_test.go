@@ -109,8 +109,14 @@ func TestArchiveEncryptedRoundTrip(t *testing.T) {
 		t.Fatal("accepted missing verification confirmation")
 	}
 	verified, err := invoke(t, verify...)
-	if err != nil || verified["archive_verified"] != true || verified["original_references"] != float64(0) || len(verified) != 4 {
-		t.Fatal("empty-media verification failed", err)
+	inventory, ok := verified["inventory"].(map[string]any)
+	if err != nil || verified["archive_verified"] != true || verified["original_references"] != float64(0) || len(verified) != 5 || !ok || len(inventory) != 11 {
+		t.Fatal("empty inventory verification failed", err)
+	}
+	for _, count := range inventory {
+		if count != float64(0) {
+			t.Fatal("nonempty or private field in empty inventory report")
+		}
 	}
 	wrong := filepath.Join(privateDirectory(t), "wrong.key")
 	if err = os.WriteFile(wrong, []byte(hex.EncodeToString(randBytes(t))), 0o600); err != nil {

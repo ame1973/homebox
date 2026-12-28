@@ -191,9 +191,21 @@ Prepare a disposable, private, encrypted local workspace, outside any served tre
 
 The command hashes an anonymous copy before decryption. Only after GnuPG succeeds does it stage the SQLite database, marker and objects as private files. It checks integrity, foreign keys, migration history, media references and hashes. It reconstructs the canonical format 1 stream from these files and compares its digest with the entire decrypted stream, including the manifest, names, order and end marker. Repacked archives are not supported. Verification limits: 64 GiB ciphertext, plaintext no larger than the ciphertext (uncompressed format), 65,536 distinct media objects and 16 MiB manifest. Do not rely on larger sets without a separately tested recovery path.
 
-Require exit status zero and `archive_verified: true`; check `original_references`, `thumbnail_references` and `owner_links` against the expected inventory. Temporary files **contain private data** and are removed on normal completion, not securely erased. An interruption, replacement or cleanup failure may leave sensitive files. Keep the workspace private and inspect it before disposal. Never start a server against scratch.
+Verification also reads the recovered inventory in the same read-only transaction as the media check. It compares current projections with their source records, including Item revisions and approved search data, Unit placement, location paths, exact Stock balances, location and inventory events, asset profiles, usage, costs and disposals. A missing or contradictory projection can fail verification even with a correct file checksum. Packaging still permits capturing such a checkpoint; keep earlier verified sets and investigate the source rather than editing a backup.
 
-This is a verification drill, not a usable restored installation. It does not test an external transfer, rebind media ownership, change the dataset epoch, invalidate old sessions, exercise recovered inventory commands or perform a production cutover.
+Require exit status zero and `archive_verified: true`. Compare `original_references`, `thumbnail_references`, `owner_links` and the `inventory` object against independent expectations. The latter reports `live_locations`, `items` (including archived), `units` (including disposed), `nonzero_stock_rows`, `zero_stock_rows`, `location_events`, `inventory_events`, `asset_profiles`, `usage_events`, `cost_events` and `active_disposals`. These are row counts, not totals across different measurement units or currencies. They cannot prove that all historical events were recorded.
+
+Temporary files **contain private data** and are removed on normal completion, not securely erased. An interruption, replacement or cleanup failure may leave sensitive files. Keep the workspace private and inspect it before disposal. Never start a server against scratch.
+
+This is a read-only verification drill, not a usable restored installation. It does not test an external transfer, rebind media ownership, change the dataset epoch, invalidate old sessions, exercise recovered inventory commands or perform a production cutover.
+
+For a reproducible **synthetic** write drill on a development host with the Go dependencies cached and GnuPG installed, run from the repository root:
+
+```sh
+HOMEBOX_TEST_ARCHIVE_CLI=1 GOPROXY=off GOMAXPROCS=2 go -C server test -mod=readonly -p 1 -parallel 1 -count=1 -timeout=120s -run '^TestVerifyArchiveMediaCLI$' ./internal/store
+```
+
+This test builds the host CLI, encrypts a disposable inventory with generated media, verifies a local copy, and opens a separate copy of the recovered test database after checking it against the original snapshot digest. It signs in afresh, transfers Stock, moves a Unit, reopens the database, signs in again and checks placement and balances. It then verifies a new archive against the original synthetic objects. No HTTP service or real backup is involved.
 
 ## Private migration snapshots
 
