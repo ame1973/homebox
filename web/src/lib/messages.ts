@@ -297,7 +297,7 @@ export const messages = {
     previewUnavailable: '這筆紀錄不支援預覽。僅支援可安全開啟且已驗證的 JPEG 或 PNG，最大 32 MiB。',
     sessionCleared: '登入狀態已變更', sessionClearedHelp: '照片預覽與關聯資料已清除。請重新登入後再查看。',
     sessionClearedUncertain: '已送出的變更仍可能完成，請先核對關聯，不會自動重送。',
-    restoreTitle: '離開前的照片關聯已清除', restoreHelp: '請重新確認登入狀態，再查看照片。已送出的變更可能已完成，請先核對目前的關聯。此頁不會自動重送，也無法用原代碼重試。',
+    restoreTitle: '離開前的照片畫面已清除', restoreHelp: '照片預覽、選取內容和未送出的編輯已清除。請重新確認登入狀態。已送出的變更可能已完成，請先核對目前的關聯。此頁不會自動重送，也無法用原代碼重試。',
     unverified: '未驗證的舊紀錄', verified: '已標記為驗證的紀錄', verificationHelp: '這個狀態不保證檔案目前存在或可安全讀取。',
     cover: '封面', order: '排序', description: '說明', linkID: '關聯識別碼', mediaID: '照片識別碼', linkVersion: '關聯版本：', mediaVersion: '照片版本：',
     attach: '關聯既有照片', capture: '拍攝暫存照片', attachTitle: '關聯既有照片', attachIntro: '選擇已有的照片紀錄，檢查所屬資料與照片目前的關聯，再確認新增一筆連結。',

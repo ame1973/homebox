@@ -72,6 +72,111 @@ function fixtureWriter(page: Page, origin: string) {
   }
 }
 
+for (const mode of ['attach', 'edit'] as const) {
+  for (const expired of [false, true]) {
+    test(`redacts the ${mode} review on pagehide and requires ${expired ? 'sign-in' : 'explicit continuation'} after BFCache`, async ({ page, application }) => {
+      await provision(page, application)
+      const create = fixtureWriter(page, application.url)
+      const owner = await create('items', { name: '私人測試物品' })
+      const link = mode === 'edit' ? await create('media/photo/links', { item_id: owner.id, owner_revision: owner.revision, description: caption }, 1) : undefined
+      const path = `/photos/${mode}?owner_type=item&owner_id=${owner.id}${link ? `&link_id=${link.id}` : ''}`
+      const diagnostics = await permitBFCache(page, application.url)
+      const writes = watchDomainWrites(page, ['/api/v1/media'])
+      let reads = 0
+      page.on('request', (request) => { if (new URL(request.url()).pathname.startsWith('/api/v1/media')) reads++ })
+      await page.goto(path)
+      const selection = page.getByRole('textbox', { name: text.mediaID, exact: true })
+      if (!link) {
+        await selection.fill(JSON.stringify('photo'))
+        await page.getByRole('button', { name: text.lookupMedia }).click()
+        await expect(page.getByRole('heading', { name: text.selectedMedia })).toBeVisible()
+      }
+      const description = page.getByRole('textbox', { name: text.description })
+      await description.fill('私密未送出說明')
+      await page.getByRole('button', { name: link ? text.reviewEdit : text.reviewAttach }).click()
+      await expect(page.getByRole('alertdialog')).toContainText('私密未送出說明')
+      const initialReads = reads
+      await page.evaluate(() => {
+        window.addEventListener('pagehide', () => {
+          (window as Window & { __mediaRedacted?: boolean }).__mediaRedacted = !document.querySelector('[role="alertdialog"], textarea') &&
+            !document.body.textContent?.includes('私密未送出說明') && !document.body.textContent?.includes('私人測試物品')
+        }, { once: true })
+      })
+      await leaveDocument(page, true)
+      if (expired) expect((await page.request.post('/api/v1/auth/logout', { headers: await writeContext(page, application.url) })).status()).toBe(200)
+      await returnFromBFCache(page, diagnostics)
+      expect(await page.evaluate(() => (window as Window & { __mediaRedacted?: boolean }).__mediaRedacted)).toBe(true)
+      await expect(page.getByRole('heading', { name: text.restoreTitle })).toBeVisible()
+      await expect(page.getByText(expired ? messages.auth.expired : messages.scan.restoreReady)).toBeVisible()
+      await expect(page.getByRole('alertdialog')).toHaveCount(0)
+      await expect(page.locator('body')).not.toContainText('私密未送出說明')
+      expect(reads).toBe(initialReads)
+      if (expired) {
+        await expect(page.getByRole('button', { name: messages.scan.restoreContinue })).toHaveCount(0)
+        await page.getByRole('link', { name: messages.scan.signIn }).click()
+        await expect(page).toHaveURL(/\/login$/)
+        const state = JSON.stringify(await page.evaluate(() => history.state))
+        expect(state).toContain(path)
+        expect(state).not.toContain('私密未送出說明')
+      } else {
+        await page.getByRole('button', { name: messages.scan.restoreContinue }).click()
+        if (link) await expect(description).toHaveValue(caption)
+        else {
+          await expect(selection).toHaveValue('')
+          await expect(page.getByRole('heading', { name: text.selectedMedia })).toHaveCount(0)
+        }
+        await expect(page.getByRole('alertdialog')).toHaveCount(0)
+        expect(reads).toBeGreaterThan(initialReads)
+      }
+      expect(writes).toEqual([])
+    })
+  }
+}
+
+test('rechecks a committed photo edit after BFCache without replaying the held write', async ({ page, application }) => {
+  await provision(page, application)
+  const create = fixtureWriter(page, application.url)
+  const owner = await create('items', { name: '測試物品' })
+  const link = await create('media/photo/links', { item_id: owner.id, owner_revision: owner.revision, description: caption }, 1)
+  const diagnostics = await permitBFCache(page, application.url)
+  const writes = watchDomainWrites(page, ['/api/v1/media'])
+  const target = `/api/v1/media/links/${link.id}`
+  let release!: () => void, committed!: () => void, delivered!: () => void
+  const held = new Promise<void>((resolve) => { release = resolve })
+  const received = new Promise<void>((resolve) => { committed = resolve })
+  const finished = new Promise<void>((resolve) => { delivered = resolve })
+  await page.route((url) => url.pathname === target, async (route) => {
+    if (route.request().method() !== 'PATCH') { await route.fallback(); return }
+    const response = await route.fetch()
+    expect(response.status()).toBe(200)
+    committed()
+    await held
+    try { await route.fulfill({ response }) } catch { /* The suspended request may have been aborted. */ }
+    finally { delivered() }
+  })
+  try {
+    await page.goto(`/photos/edit?owner_type=item&owner_id=${owner.id}&link_id=${link.id}`)
+    const field = page.getByRole('textbox', { name: text.description })
+    await expect(field).toHaveValue(caption)
+    await field.fill('已確認的說明')
+    await page.getByRole('button', { name: text.reviewEdit }).click()
+    await page.getByRole('alertdialog').getByRole('button', { name: text.confirmEdit }).click()
+    await received
+    await leaveDocument(page, true)
+    await returnFromBFCache(page, diagnostics)
+    await expect(page.getByText(text.restoreHelp)).toBeVisible()
+    release()
+    await finished
+    await expect(page.getByText(messages.scan.restoreReady)).toBeVisible()
+    await expect(page.getByRole('alertdialog')).toHaveCount(0)
+    await expect(page.locator('body')).not.toContainText('已確認的說明')
+    await page.getByRole('button', { name: messages.scan.restoreContinue }).click()
+    await expect(field).toHaveValue('已確認的說明')
+    await expect(page.getByRole('alertdialog')).toHaveCount(0)
+    expect(writes.map(({ method, path }) => [method, path])).toEqual([['PATCH', target]])
+  } finally { release() }
+})
+
 test.describe('encrypted photo recovery', () => {
   test.skip(process.env.HOMEBOX_TEST_ARCHIVE_CLI !== '1', 'Opt in to the local encrypted recovery drill')
   test('requires fresh access and preserves one shared original across all owners and restart', async ({ page, application }) => {

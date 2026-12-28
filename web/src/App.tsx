@@ -52,7 +52,7 @@ function suspensionKind(path: string, scanMarker: boolean): RestoreKind | undefi
   // Match encoded static segments as well as case and trailing slash variants.
   // Keep encoded slashes inside a single identity segment.
   try { path = decodeURI(path) } catch { /* Match the original path on malformed input. */ }
-  if (/^\/photos\/*$/i.test(path)) return 'media'
+  if (/^\/photos(?:\/(?:attach|edit))?\/*$/i.test(path)) return 'media'
   if (isHoldingPath(path)) return 'holding'
   if (isLocationPath(path)) return 'location'
   if (/^\/items\/new\/*$/i.test(path)) return scanMarker ? 'scan' : 'item'
