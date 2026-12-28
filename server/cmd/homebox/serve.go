@@ -201,6 +201,63 @@ func requireSinglePrivateLink(path string, required bool) error {
 	return nil
 }
 
+func insideRecoveryWorkspace(path string) bool {
+	for _, part := range strings.Split(path, string(filepath.Separator)) {
+		if strings.EqualFold(part, ".gallerygo") {
+			return true
+		}
+	}
+	return false
+}
+
+var errWebInspection = errors.New("cannot verify private workspace separation: frontend tree is unreadable or exceeds inspection limits")
+
+// Take ownership of dir. Descend from open descriptors without following
+// links or reading assets. Bound both open handles and total work if the
+// configured frontend accidentally points at a large data tree.
+func inspectPublicDirectory(dir *os.File, depth int, remaining *int) (finalErr error) {
+	defer func() {
+		if dir.Close() != nil && finalErr == nil {
+			finalErr = errWebInspection
+		}
+	}()
+	for {
+		names, err := dir.Readdirnames(64)
+		if err != nil && !errors.Is(err, io.EOF) {
+			return errWebInspection
+		}
+		*remaining -= len(names)
+		if *remaining < 0 {
+			return errWebInspection
+		}
+		for _, name := range names {
+			if strings.EqualFold(name, ".gallerygo") {
+				return errPrivateWebOverlap
+			}
+			var info unix.Stat_t
+			if unix.Fstatat(int(dir.Fd()), name, &info, unix.AT_SYMLINK_NOFOLLOW) != nil {
+				return errWebInspection
+			}
+			if info.Mode&unix.S_IFMT != unix.S_IFDIR {
+				continue
+			}
+			if depth >= 32 {
+				return errWebInspection
+			}
+			fd, openErr := unix.Openat(int(dir.Fd()), name, unix.O_RDONLY|unix.O_DIRECTORY|unix.O_NOFOLLOW|unix.O_CLOEXEC, 0)
+			if openErr != nil {
+				return errWebInspection
+			}
+			if err := inspectPublicDirectory(os.NewFile(uintptr(fd), "frontend"), depth+1, remaining); err != nil {
+				return err
+			}
+		}
+		if errors.Is(err, io.EOF) {
+			return nil
+		}
+	}
+}
+
 // requirePrivateWebSeparation rejects configured private-path overlaps and
 // hard-linked SQLite and TLS key files. Operators must still keep other secrets,
 // media/backup hard links and separately mounted aliases out of the web root.
@@ -209,9 +266,15 @@ func requirePrivateWebSeparation(root *os.Root, webDir, database, keyFile string
 	if err != nil {
 		return err
 	}
+	if insideRecoveryWorkspace(web) {
+		return errPrivateWebOverlap
+	}
 	web, err = filepath.EvalSymlinks(web)
 	if err != nil {
 		return err
+	}
+	if insideRecoveryWorkspace(web) {
+		return errPrivateWebOverlap
 	}
 	opened, err := root.Stat(".")
 	if err != nil {
@@ -267,6 +330,14 @@ func requirePrivateWebSeparation(root *os.Root, webDir, database, keyFile string
 		if err = requireSinglePrivateLink(resolved, true); err != nil {
 			return err
 		}
+	}
+	dir, err := root.Open(".")
+	if err != nil {
+		return errWebInspection
+	}
+	remaining := 65_536
+	if err = inspectPublicDirectory(dir, 0, &remaining); err != nil {
+		return err
 	}
 	named, err = os.Stat(web)
 	if err != nil || !os.SameFile(opened, named) {

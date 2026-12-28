@@ -175,6 +175,89 @@ func TestServeRejectsPrivateDatabaseAndMediaWebOverlap(t *testing.T) {
 	}
 }
 
+func TestServeRejectsRecoveryWorkspaceOverlap(t *testing.T) {
+	for _, scenario := range []string{"workspace root", "inside workspace", "resolved alias", "configured alias", "nested workspace", "reserved link", "mixed case"} {
+		t.Run(scenario, func(t *testing.T) {
+			database, web := serverFixture(t)
+			workspace := filepath.Join(filepath.Dir(database), ".gallerygo")
+			switch scenario {
+			case "workspace root", "inside workspace", "resolved alias":
+				web = workspace
+				if scenario != "workspace root" {
+					web = filepath.Join(workspace, "recovered", "public")
+				}
+				if err := os.MkdirAll(web, 0o700); err != nil {
+					t.Fatal(err)
+				}
+				if err := os.WriteFile(filepath.Join(web, "index.html"), []byte("fixture"), 0o600); err != nil {
+					t.Fatal(err)
+				}
+				if scenario == "resolved alias" {
+					alias := filepath.Join(filepath.Dir(database), "frontend")
+					if err := os.Symlink(web, alias); err != nil {
+						t.Fatal(err)
+					}
+					web = alias
+				}
+			case "configured alias":
+				if err := os.Mkdir(workspace, 0o700); err != nil {
+					t.Fatal(err)
+				}
+				alias := filepath.Join(workspace, "frontend")
+				if err := os.Symlink(web, alias); err != nil {
+					t.Fatal(err)
+				}
+				web = alias
+			case "mixed case":
+				if err := os.Mkdir(filepath.Join(web, ".GalleryGo"), 0o700); err != nil {
+					t.Fatal(err)
+				}
+			case "nested workspace":
+				if err := os.MkdirAll(filepath.Join(web, "assets", "photos", ".gallerygo", "recovered"), 0o700); err != nil {
+					t.Fatal(err)
+				}
+			case "reserved link":
+				if err := os.Symlink(workspace, filepath.Join(web, ".gallerygo")); err != nil {
+					t.Fatal(err)
+				}
+			}
+			requirePrivateWebStartupRejected(t, database, web, "")
+		})
+	}
+}
+
+func TestPublicDirectoryInspectionLimits(t *testing.T) {
+	web := t.TempDir()
+	deep := filepath.Join(web, strings.Repeat("d/", 32))
+	if err := os.MkdirAll(deep, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	for i := range 65 {
+		if err := os.WriteFile(filepath.Join(deep, strings.Repeat("a", i+1)), nil, 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	inspect := func(budget int) error {
+		dir, err := os.Open(web)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return inspectPublicDirectory(dir, 0, &budget)
+	}
+	if err := inspect(32 + 65); err != nil {
+		t.Fatal("valid build at the limit", err)
+	}
+	if err := inspect(32 + 64); !errors.Is(err, errWebInspection) {
+		t.Fatal("second batch must count against the shared entry budget", err)
+	}
+	if err := os.Mkdir(filepath.Join(deep, "extra"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := inspect(32 + 66); !errors.Is(err, errWebInspection) {
+		t.Fatal("excessive depth accepted", err)
+	}
+}
+
 func TestServeRejectsPrivateHardLinksIntoWeb(t *testing.T) {
 	t.Run("database", func(t *testing.T) {
 		database, web := serverFixture(t)
@@ -255,6 +338,12 @@ func TestServeRejectsPrivateBackupAndTLSKeyWebAliases(t *testing.T) {
 
 func TestServeAllowsSeparatedSiblingPathsWithSimilarNames(t *testing.T) {
 	database, web := serverFixture(t)
+	if err := os.MkdirAll(filepath.Join(filepath.Dir(web), ".gallerygo", "recovered"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Mkdir(filepath.Join(web, ".gallerygo-public"), 0o700); err != nil {
+		t.Fatal(err)
+	}
 	parent := filepath.Join(filepath.Dir(database), "web-private")
 	if err := os.Mkdir(parent, 0o700); err != nil {
 		t.Fatal(err)
