@@ -44,6 +44,11 @@ func exerciseRecoveredInventory(t *testing.T, ctx context.Context, archive, expe
 		if err != nil {
 			t.Fatal(err)
 		}
+		if !reopened {
+			exerciseRecoveredAccess(t, db)
+		} else if scalar[int](t, db.db, "SELECT COUNT(*) FROM security_audit WHERE event_type='recovery_access_drill'") != 1 {
+			t.Fatal("access drill audit did not survive restart")
+		}
 		checkRecoveredHoldings(t, ctx, db, reopened)
 		if err := db.Close(); err != nil {
 			t.Fatal(err)

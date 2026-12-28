@@ -197,7 +197,11 @@ Require exit status zero and `archive_verified: true`. Compare `original_referen
 
 Temporary files **contain private data** and are removed on normal completion, not securely erased. An interruption, replacement or cleanup failure may leave sensitive files. Keep the workspace private and inspect it before disposal. Never start a server against scratch.
 
-This is a read-only verification drill, not a usable restored installation. It does not test an external transfer, rebind media ownership, change the dataset epoch, invalidate old sessions, exercise recovered inventory commands or perform a production cutover.
+For an additional **access reset rehearsal**, append `--rehearse-access` to the verification command above. Only after full verification does it load the database from the same decrypted stream into private SQLite memory. The database member must be at most 64 MiB for this option; allow memory for multiple copies, SQLite and verification overhead, and protect swap and crash dumps. A failed rehearsal fails the command without a success report. The default verification does not run this step.
+
+Require `access_reset_rehearsed: true` in addition to the normal checks. In the disposable copy only, one transaction rotates the dataset epoch, preserves the server identity, revokes outstanding sessions, removes bootstrap and reauthentication capabilities, records a drill event and rechecks inventory, integrity and foreign keys. The copy and its audit event are discarded. No credentials, epoch or session identifiers are printed. The command does not log in, rebuild epoch-bound sync history or validate offline replication. Never replay an old command against a new epoch: its old receipt may no longer apply.
+
+Neither mode changes the archive or live sessions, performs an external transfer, rebinds media ownership or produces a usable restored installation. Do not use this drill as a production cutover.
 
 For a reproducible **synthetic** write drill on a development host with the Go dependencies cached and GnuPG installed, run from the repository root:
 
@@ -205,7 +209,7 @@ For a reproducible **synthetic** write drill on a development host with the Go d
 HOMEBOX_TEST_ARCHIVE_CLI=1 GOPROXY=off GOMAXPROCS=2 go -C server test -mod=readonly -p 1 -parallel 1 -count=1 -timeout=120s -run '^TestVerifyArchiveMediaCLI$' ./internal/store
 ```
 
-This test builds the host CLI, encrypts a disposable inventory with generated media, verifies a local copy, and opens a separate copy of the recovered test database after checking it against the original snapshot digest. It signs in afresh, transfers Stock, moves a Unit, reopens the database, signs in again and checks placement and balances. It then verifies a new archive against the original synthetic objects. No HTTP service or real backup is involved.
+This test builds the host CLI, encrypts a disposable inventory with generated media, verifies a local copy, and opens a separate copy of the recovered test database after checking it against the original snapshot digest. It demonstrates that a valid session, reauthentication grant, Stock cursor and private delta cursor stop working across an access reset. It signs in afresh, transfers Stock, moves a Unit, reopens the database, checks the drill audit, signs in again and checks placement and balances. It then verifies a new archive against the original synthetic objects. No HTTP service or real backup is involved.
 
 ## Private migration snapshots
 

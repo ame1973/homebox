@@ -54,7 +54,7 @@ func TestVerifyArchiveRequiresPinnedInputAndPrivateScratch(t *testing.T) {
 	scratch := archiveScratch(t)
 	ctx, cancel := context.WithCancel(t.Context())
 	cancel()
-	if _, err := VerifyRecoveryArchive(ctx, path, digest, scratch, decrypt); !errors.Is(err, context.Canceled) {
+	if _, err := VerifyRecoveryArchive(ctx, path, digest, scratch, true, decrypt); !errors.Is(err, context.Canceled) {
 		t.Fatal(err)
 	}
 	if err := os.Symlink(path, path+".alias"); err != nil {
@@ -77,14 +77,14 @@ func TestVerifyArchiveRequiresPinnedInputAndPrivateScratch(t *testing.T) {
 		{path, strings.Repeat("0", 64), scratch}, {path + ".alias", digest, scratch},
 		{path, digest, privateTempDir(t)}, {path, digest, alias}, {path, digest, public}, {path, digest, occupied},
 	} {
-		if _, err := VerifyRecoveryArchive(t.Context(), test[0], test[1], test[2], decrypt); err == nil || calls != 0 {
+		if _, err := VerifyRecoveryArchive(t.Context(), test[0], test[1], test[2], true, decrypt); err == nil || calls != 0 {
 			t.Fatal("unsafe input reached decrypt")
 		}
 	}
 	if got, err := os.ReadFile(other); err != nil || !bytes.Equal(got, data) {
 		t.Fatal("unrelated file modified")
 	}
-	if report, err := VerifyRecoveryArchive(t.Context(), path, digest, scratch, decrypt); !errors.Is(err, failure) || calls != 1 || report != (RecoveryArchiveReport{}) {
+	if report, err := VerifyRecoveryArchive(t.Context(), path, digest, scratch, true, decrypt); !errors.Is(err, failure) || calls != 1 || report != (RecoveryArchiveReport{}) {
 		t.Fatal("used provisional plaintext", err)
 	}
 	requireEmptyScratch(t, scratch)
@@ -283,9 +283,9 @@ func TestVerifyArchiveMediaCLI(t *testing.T) {
 	if err := os.WriteFile(copyPath, ciphertext, 0o400); err != nil {
 		t.Fatal(err)
 	}
-	args := []string{"db", "verify-archive", "--archive", copyPath, "--sha256", archive["archive_sha256"].(string), "--key-file", key, "--scratch", scratch, "--confirm", "VERIFY_PRIVATE_DATA"}
+	args := []string{"db", "verify-archive", "--archive", copyPath, "--sha256", archive["archive_sha256"].(string), "--key-file", key, "--scratch", scratch, "--confirm", "VERIFY_PRIVATE_DATA", "--rehearse-access"}
 	result := run(args...)
-	if result["archive_verified"] != true || result["original_references"] != float64(2) || result["thumbnail_references"] != float64(2) || result["owner_links"] != float64(3) {
+	if result["archive_verified"] != true || result["access_reset_rehearsed"] != true || len(result) != 6 || result["original_references"] != float64(2) || result["thumbnail_references"] != float64(2) || result["owner_links"] != float64(3) {
 		t.Fatal("unexpected recovery report")
 	}
 	requireEmptyScratch(t, scratch)

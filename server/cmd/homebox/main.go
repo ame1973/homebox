@@ -38,7 +38,7 @@ Usage:
   homebox db archive --snapshot PATH --objects DIR --key-file PRIVATE_FILE
                      --confirm ENCRYPT_PRIVATE_DATA [--timeout DURATION]
   homebox db verify-archive --archive PATH --sha256 TRUSTED_DIGEST --key-file PRIVATE_FILE
-                            --scratch EMPTY_PRIVATE_DIR --confirm VERIFY_PRIVATE_DATA [--timeout DURATION]
+                            --scratch EMPTY_PRIVATE_DIR --confirm VERIFY_PRIVATE_DATA [--rehearse-access] [--timeout DURATION]
   homebox auth bootstrap --output PRIVATE_FILE [--database PATH] [--timeout DURATION]
   homebox auth reset-password --output PRIVATE_FILE --confirm RESET_PASSWORD
                               [--database PATH] [--timeout DURATION]

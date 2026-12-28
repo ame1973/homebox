@@ -23,6 +23,7 @@ func verifyArchiveCommand(ctx context.Context, args []string, stdout, stderr io.
 	digest := flags.String("sha256", "", "Trusted archive_sha256 saved separately at creation")
 	keyFile := flags.String("key-file", "", "Separate private archive key file")
 	scratch := flags.String("scratch", "", "Empty private .gallerygo in a disposable local source")
+	rehearse := flags.Bool("rehearse-access", false, "Rehearse session revocation and epoch rotation in memory (database up to 64 MiB)")
 	confirm := flags.String("confirm", "", "Type VERIFY_PRIVATE_DATA to stage private data temporarily")
 	timeout := flags.Duration("timeout", 10*time.Minute, "Maximum operation duration")
 	if err := flags.Parse(args); err != nil {
@@ -45,7 +46,7 @@ func verifyArchiveCommand(ctx context.Context, args []string, stdout, stderr io.
 		return errors.New("invalid or unsafe archive key file")
 	}
 	defer clear(key)
-	report, err := store.VerifyRecoveryArchive(ctx, path, *digest, *scratch, func(input, output *os.File, limit int64) error {
+	report, err := store.VerifyRecoveryArchive(ctx, path, *digest, *scratch, *rehearse, func(input, output *os.File, limit int64) error {
 		cmd, closeKey, err := archiveGPG(ctx, key, true)
 		if err != nil {
 			return err
@@ -59,10 +60,11 @@ func verifyArchiveCommand(ctx context.Context, args []string, stdout, stderr io.
 		if ctx.Err() != nil {
 			return ctx.Err()
 		}
-		return errors.New("archive verification failed; check the trusted digest, key, GnuPG, format, inventory consistency, private directories and free space; inspect scratch for sensitive leftovers")
+		return errors.New("archive verification failed; check the trusted digest, key, GnuPG, format, inventory consistency, optional access rehearsal (64 MiB database limit), private directories and free space; inspect scratch for sensitive leftovers")
 	}
 	return json.NewEncoder(stdout).Encode(struct {
-		Verified bool `json:"archive_verified"`
+		Verified        bool `json:"archive_verified"`
+		AccessRehearsed bool `json:"access_reset_rehearsed,omitempty"`
 		store.RecoveryArchiveReport
-	}{true, report})
+	}{true, *rehearse, report})
 }

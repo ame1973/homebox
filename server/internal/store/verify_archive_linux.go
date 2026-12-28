@@ -30,7 +30,7 @@ var errInvalidArchive = errors.New("invalid recovery archive")
 // VerifyRecoveryArchive requires the ciphertext digest from the trusted sender,
 // not a checksum supplied by the storage provider. Only decrypt the exact copy
 // we hashed, and never interpret provisional output before decrypt succeeds.
-func VerifyRecoveryArchive(ctx context.Context, path, digest, scratch string, decrypt func(input, output *os.File, limit int64) error) (report RecoveryArchiveReport, finalErr error) {
+func VerifyRecoveryArchive(ctx context.Context, path, digest, scratch string, rehearseAccess bool, decrypt func(input, output *os.File, limit int64) error) (report RecoveryArchiveReport, finalErr error) {
 	if err := ctx.Err(); err != nil {
 		return report, err
 	}
@@ -108,7 +108,11 @@ func VerifyRecoveryArchive(ctx context.Context, path, digest, scratch string, de
 	if err != nil || info.Size() <= 0 || info.Size() > size {
 		return report, errInvalidArchive
 	}
-	return verifyArchiveStream(ctx, scratch, dir, io.NewSectionReader(plain, 0, info.Size()), info.Size())
+	report, err = verifyArchiveStream(ctx, scratch, dir, io.NewSectionReader(plain, 0, info.Size()), info.Size())
+	if err == nil && rehearseAccess {
+		err = rehearseArchiveAccess(ctx, io.NewSectionReader(plain, 0, info.Size()), report.Inventory)
+	}
+	return report, err
 }
 
 func copyArchiveBytes(ctx context.Context, dst io.Writer, src io.Reader, size int64) error {
