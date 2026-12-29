@@ -7,7 +7,7 @@ import type { Page } from '@playwright/test'
 import { build } from 'vite'
 import { locationSessionClear } from '../../src/features/locations/session-messages.ts'
 import { messages } from '../../src/lib/messages.ts'
-import { test as applicationTest, expect } from './auth-fixture.ts'
+import { test as applicationTest, expect, type Application } from './auth-fixture.ts'
 import { leaveDocument, permitBFCache, returnFromBFCache } from './bfcache-helpers.ts'
 import { noOverflow, provision, watchDomainWrites, writeContext } from './domain-helpers.ts'
 
@@ -186,8 +186,20 @@ for (const kind of ['location', 'unit'] as const) test(`opens current ${kind} ho
 })
 
 test('rescans the original Unit label after a reviewed move and service restart', async ({ page, application }) => {
-  const { holdings, scan } = messages
-  await provision(page, application)
+  await rescanUnitLabel(page, application, false)
+})
+
+test.describe('encrypted QR recovery', () => {
+  test.skip(process.env.HOMEBOX_TEST_ARCHIVE_CLI !== '1', 'Opt in to the local encrypted recovery drill')
+  test('keeps the pre-backup Unit label but requires fresh access before a move and rescan', async ({ page, application }) => {
+    test.setTimeout(90_000)
+    await rescanUnitLabel(page, application, true)
+  })
+})
+
+async function rescanUnitLabel(page: Page, application: Application, recover: boolean) {
+  const { auth, holdings, scan } = messages
+  const password = await provision(page, application)
   const room = await location(page, application.url)
   const box = await post(page, application.url, '/api/v1/locations', { name: '原收納箱', code: 'BOX', parent_id: room.id }, room.revision)
   const item = await post(page, application.url, '/api/v1/items', { name: '測試相機' })
@@ -204,6 +216,24 @@ test('rescans the original Unit label after a reviewed move and service restart'
     svg.setAttribute('width', String(size)); svg.setAttribute('height', String(size))
     return new XMLSerializer().serializeToString(svg)
   })
+  await expect(panel(page).getByText(url, { exact: true })).toBeVisible()
+  let verifyCheckpoint: (() => void) | undefined
+  if (recover) {
+    // Keep the printed pixels and the old cookie, not the original document.
+    await page.goto('about:blank')
+    expect((await page.request.get(`/api/v1${path}`)).status()).toBe(200)
+    verifyCheckpoint = await application.restartFromArchive()
+    expect((await page.request.get(`/api/v1${path}`)).status()).toBe(401)
+    await page.goto(url)
+    await expect(page.getByRole('heading', { name: auth.loginHeading })).toBeVisible()
+    await expect(page.locator('body')).not.toContainText('原收納箱')
+    await expect(page.getByRole('link', { name: holdings.moveUnit, exact: true })).toHaveCount(0)
+    await page.getByLabel(new RegExp(`^${auth.username}`)).fill('owner')
+    await page.getByLabel(new RegExp(`^${auth.password}`)).fill(password)
+    await page.getByRole('button', { name: auth.login, exact: true }).click()
+    await expect(page).toHaveURL(path)
+    await expect(page.getByText('"原收納箱"', { exact: true })).toBeVisible()
+  }
   // Substitute only the camera source. Both scans use the same rendered label
   // and the production fallback worker, never an injected detection result.
   await page.addInitScript((xml) => {
@@ -270,7 +300,13 @@ test('rescans the original Unit label after a reviewed move and service restart'
   await noOverflow(page)
   expect(searches).toBe(0)
   expect(writes).toHaveLength(1)
-})
+  if (verifyCheckpoint) {
+    const current = await page.request.get(`/api/v1${path}`)
+    expect(current.status()).toBe(200)
+    expect(await current.json()).toMatchObject({ id: source.id, item_id: item.id, location_id: room.id, revision: source.revision + 1 })
+    verifyCheckpoint()
+  }
+}
 
 for (const kind of ['location', 'unit'] as const) test(`downloads and isolates the ${kind} QR print document`, async ({ page, application, decoder }) => {
   await install(page); await provision(page, application)

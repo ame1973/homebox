@@ -32,6 +32,8 @@ Unit detail shows its independent identity/status/placement/proof. Its **Generat
 
 To reuse a Unit label after moving the Unit, start the camera on `/scan` and choose **開啟此個體** after checking the result. Verify the Unit and its current location, then choose the move action, select the destination and confirm the review. Scanning alone does not move anything. On the same application origin, scan the original label again to check the saved location, even after a service restart. The label identifies the Unit, not the location or a revision to use for a later move.
 
+After an [isolated recovery](database.md#browser-recovery-drill), an existing label can still locate a Unit present in the backup if the application origin and Unit ID are unchanged. Sign in again and check the restored location before moving it. Changes made after the backup are not on the label. If the scheme, host or port changes, generate a new label from the trusted installation instead of following an old external URL.
+
 Edit only actual metadata changes, move only that Unit rather than its whole container, or choose a supported status. Non-asset retirement retains placement. Disposal requires sold/donated/recycled/discarded; ordinary status never infers proceeds, currency or service dates. Disposed Units cannot ordinarily move/reactivate. Financially backed lifecycle/record deletion remains guarded by the Go service. Open **Asset** from Unit detail for its explicit profile, retirement/disposal and cost workflows; ordinary status never bypasses those proofs or invents financial context. Record deletion is a separately emphasized review, not a disposal shortcut, and preserves immutable history/shared media.
 
 ### Quantity balances
