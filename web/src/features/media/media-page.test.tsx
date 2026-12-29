@@ -164,6 +164,26 @@ it.each([
   expect(sendMediaCommand).not.toHaveBeenCalled()
 })
 
+it('revokes an undecodable preview once without retrying or affecting another link', async () => {
+  const { open, create, revoke } = previewFixture()
+  create.mockReturnValueOnce('blob:undecodable')
+  await open()
+  const image = await screen.findByRole('img')
+  expect(image).toHaveAttribute('src', 'blob:undecodable')
+  act(() => { image.dispatchEvent(new Event('error')) })
+  expect(await screen.findByRole('alert')).toHaveTextContent(text.previewFailed)
+  expect(screen.queryByRole('img')).toBeNull()
+  expect(screen.queryByRole('button', { name: new RegExp(text.retryPreview) })).toBeNull()
+  expect(revoke).toHaveBeenCalledWith('blob:undecodable')
+  expect(fetchMediaContent).toHaveBeenCalledTimes(1)
+  await open('second')
+  expect(await screen.findByRole('img')).toHaveAttribute('src', 'blob:private')
+  expect(screen.queryByText(text.previewFailed)).toBeNull()
+  expect(revoke).toHaveBeenCalledTimes(1)
+  expect(fetchMediaContent).toHaveBeenCalledTimes(2)
+  expect(sendMediaCommand).not.toHaveBeenCalled()
+})
+
 it('withholds an invalid read and requires explicit retry after a fresh list', async () => {
   const { open, create } = previewFixture()
   vi.mocked(fetchMediaContent).mockRejectedValueOnce(new ApiError('INVALID_RESPONSE'))

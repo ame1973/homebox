@@ -73,6 +73,48 @@ function fixtureWriter(page: Page, origin: string) {
   }
 }
 
+test('releases an undecodable preview and reopens the stored photo only on request', async ({ page, application }) => {
+  await provision(page, application)
+  const create = fixtureWriter(page, application.url)
+  const item = await create('items', { name: '測試相機' })
+  const link = await create('media/photo/links', { item_id: item.id, owner_revision: item.revision, description: caption }, 1)
+  const writes = watchDomainWrites(page, ['/api/v1/items', '/api/v1/media'])
+  const reads = watchPhotoReads(page)
+  const originals = () => reads.filter(path => path === '/api/v1/media/photo/content')
+  await page.goto(`/photos?owner_type=item&owner_id=${item.id}`)
+  const open = page.getByRole('button', { name: `${text.preview} ${JSON.stringify(link.id)}`, exact: true })
+  await expect(open).toBeEnabled()
+  // Keep the authenticated response and digest check intact. Only the first
+  // local image URL receives invalid PNG bytes, triggering Chromium's decoder.
+  await page.evaluate(() => {
+    const create = URL.createObjectURL.bind(URL), revoke = URL.revokeObjectURL.bind(URL)
+    let failedURL: string | undefined
+    URL.createObjectURL = blob => {
+      if (failedURL || !(blob instanceof Blob) || blob.type !== 'image/png') return create(blob)
+      failedURL = create(new Blob(['invalid'], { type: blob.type }))
+      return failedURL
+    }
+    URL.revokeObjectURL = url => {
+      revoke(url)
+      if (url === failedURL) document.documentElement.dataset.previewReleased = 'yes'
+    }
+  })
+  await open.click()
+  await expect(page.getByRole('alert').filter({ hasText: text.previewFailed })).toBeVisible()
+  await expect(page.locator('html')).toHaveAttribute('data-preview-released', 'yes')
+  await expect(page.locator('img')).toHaveCount(0)
+  await expect(page.getByRole('button', { name: new RegExp(text.retryPreview) })).toHaveCount(0)
+  await page.getByRole('button', { name: text.refresh, exact: true }).click()
+  await expect(open).toBeEnabled()
+  expect(originals()).toHaveLength(1)
+  await open.click()
+  const image = page.getByRole('img', { name: caption })
+  expect(await image.evaluate(async (img: HTMLImageElement) => { await img.decode(); return [img.naturalWidth, img.naturalHeight] })).toEqual([64, 48])
+  await expect(page.getByText(text.previewFailed)).toHaveCount(0)
+  expect(originals()).toHaveLength(2)
+  expect(writes).toEqual([])
+})
+
 test('retries a rate-limited or unavailable original only on request', async ({ page, application }) => {
   await provision(page, application)
   const create = fixtureWriter(page, application.url)
