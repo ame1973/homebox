@@ -6,6 +6,9 @@ import (
 	"bytes"
 	"crypto/sha256"
 	"encoding/hex"
+	"encoding/json"
+	"errors"
+	"fmt"
 	"image"
 	"image/png"
 	"io"
@@ -22,8 +25,59 @@ import (
 	"homebox/internal/store"
 )
 
+// Exercise the internal handoff only in the disposable .gallerygo fixture.
+// Starting the managed service must not enable a public upload route.
+func stageLinkedWebP(t *testing.T, handler http.Handler, files *store.MediaFiles, cookie *http.Cookie, csrf string) (store.Media, store.MediaLink) {
+	t.Helper()
+	owner := catalogReply(t, respond(handler, domainRequest(http.MethodPost, "/api/v1/items", `{"name":"Fixture"}`, cookie, csrf, "content-item-key", "")))
+	key := "synthetic-webp-key"
+	part := uploadPart("file", "private-input.webp", "image/WebP", uploadWebPFixture(t))
+	multipart := uploadRequest(t, part)
+	request := domainRequest(http.MethodPost, "/api/v1/media", "", cookie, csrf, key, "")
+	request.Body, request.ContentLength = multipart.Body, multipart.ContentLength
+	request.Header.Set("Content-Type", multipart.Header.Get("Content-Type"))
+	expectError(t, respond(handler, request), http.StatusNotFound, "NOT_FOUND")
+
+	file, mime, ok := readMediaUpload(uploadRecorder(), uploadRequest(t, part), "request")
+	if !ok || mime != "image/webp" || !bytes.Equal(file, part.body) {
+		t.Fatal("valid WebP multipart body was not preserved")
+	}
+	media, err := files.Upload(t.Context(), cookie.Value, key, mime, file)
+	if err != nil || media.ID == "" || media.Revision != 1 || media.Verification != "verified" || media.MIMEType != "image/png" || media.Width != 2 || media.Height != 3 {
+		t.Fatal("managed WebP ingestion did not publish a verified PNG", err)
+	}
+	links := "/api/v1/media/" + media.ID + "/links"
+	empty := mediaHTTPPage(t, respond(handler, domainRequest(http.MethodGet, links, "", cookie, "", "", "")))
+	if len(empty.Data) != 0 || empty.NextCursor != nil {
+		t.Fatal("publication implicitly attached the image")
+	}
+	body := fmt.Sprintf(`{"item_id":%q,"owner_revision":%d}`, owner.ID, owner.Revision)
+	attach := func() store.MediaLink {
+		t.Helper()
+		reply := respond(handler, domainRequest(http.MethodPost, links, body, cookie, csrf, "content-link-key", `"1"`))
+		var link store.MediaLink
+		if reply.Code != http.StatusOK || json.Unmarshal(reply.Body.Bytes(), &link) != nil || link.ID == "" || link.Revision != 1 ||
+			link.MediaID != media.ID || link.OwnerType != "item" || link.OwnerID != owner.ID {
+			t.Fatal("unexpected attachment response", reply.Code)
+		}
+		return link
+	}
+	link := attach()
+	if replay, err := files.Upload(t.Context(), cookie.Value, key, mime, file); err != nil || replay != media {
+		t.Fatal("upload did not replay its frozen response", err)
+	}
+	if attach() != link {
+		t.Fatal("attachment replay changed the link")
+	}
+	if _, err := files.Upload(t.Context(), cookie.Value, key, mime, file[:len(file)-1]); !errors.Is(err, store.ErrIdempotencyConflict) {
+		t.Fatal("changed input reused an upload key", err)
+	}
+	return media, link
+}
+
 func TestMediaContentThroughTLSAfterReopen(t *testing.T) {
-	db, _, files, cookie, _, path := recoveryHTTPFixture(t, true)
+	db, initialAuth, files, cookie, csrf, path := recoveryHTTPFixture(t, true)
+	published, link := stageLinkedWebP(t, recoveryHTTPHandler(t, initialAuth, files), files, cookie, csrf)
 	var input bytes.Buffer
 	if err := png.Encode(&input, image.NewNRGBA(image.Rect(0, 0, 4, 3))); err != nil {
 		t.Fatal(err)
@@ -56,7 +110,7 @@ func TestMediaContentThroughTLSAfterReopen(t *testing.T) {
 	server.StartTLS()
 	client := server.Client()
 	client.Timeout = 5 * time.Second
-	get := func(suffix string, status int) {
+	read := func(media store.Media, suffix string, status int) {
 		t.Helper()
 		r, err := http.NewRequestWithContext(t.Context(), http.MethodGet, origin+"/api/v1/media/"+media.ID+"/content"+suffix, nil)
 		if err != nil {
@@ -84,7 +138,19 @@ func TestMediaContentThroughTLSAfterReopen(t *testing.T) {
 		if h.Get("ETag") != strconv.Quote(strconv.FormatInt(media.Revision, 10)) || h.Get("Content-Type") != "image/png" || h.Get("Cross-Origin-Resource-Policy") != "same-origin" || response.ContentLength != media.Bytes || hex.EncodeToString(hash[:]) != media.SHA256 {
 			t.Fatal("original did not match the verified resource")
 		}
+		decoded, err := png.Decode(bytes.NewReader(raw))
+		if err != nil || int64(decoded.Bounds().Dx()) != media.Width || int64(decoded.Bounds().Dy()) != media.Height {
+			t.Fatal("stored image did not decode at its declared dimensions")
+		}
 	}
+	ownerPath := "/api/v1/media/links?owner_type=item&owner_id=" + link.OwnerID
+	page := mediaHTTPPage(t, respond(recoveryHTTPHandler(t, auth, nil), domainRequest(http.MethodGet, ownerPath, "", cookie, "", "", "")))
+	published.Revision++ // Only the separate attachment advances membership.
+	if page.NextCursor != nil || len(page.Data) != 1 || page.Data[0].MediaLink != link || page.Data[0].Media != published {
+		t.Fatal("reopened Item did not retain exactly one reviewed link")
+	}
+	read(page.Data[0].Media, "", 200)
+	get := func(suffix string, status int) { read(media, suffix, status) }
 	get("", 200)
 	get("?id=other", 400)
 	func() {

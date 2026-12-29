@@ -101,17 +101,23 @@ func TestMediaUploadMultipartPreservesRawFileAndNormalizesDeclaredType(t *testin
 	}
 }
 
+// This independent 2x3 raster was produced with Pillow/libwebp 1.3.2.
+func uploadWebPFixture(t *testing.T) []byte {
+	t.Helper()
+	raw, err := base64.StdEncoding.DecodeString("UklGRjYAAABXRUJQVlA4TCkAAAAvAYAAEC8w/wKCIv9HExAU+T+aQIDgzP+U4A0i6igIBNKQUgorHNH/WAA=")
+	if err != nil {
+		t.Fatal(err)
+	}
+	return raw
+}
+
 func TestMediaUploadMultipartRequiresSeparateImageValidation(t *testing.T) {
 	var encoded bytes.Buffer
 	if err := jpeg.Encode(&encoded, image.NewRGBA(image.Rect(0, 0, 2, 2)), nil); err != nil {
 		t.Fatal(err)
 	}
 	jpegBytes := encoded.Bytes()
-	// This independent 2x3 raster was produced with Pillow/libwebp 1.3.2.
-	webpBytes, err := base64.StdEncoding.DecodeString("UklGRjYAAABXRUJQVlA4TCkAAAAvAYAAEC8w/wKCIv9HExAU+T+aQIDgzP+U4A0i6igIBNKQUgorHNH/WAA=")
-	if err != nil {
-		t.Fatal(err)
-	}
+	webpBytes := uploadWebPFixture(t)
 	for _, tc := range []struct {
 		name, declared, outputType string
 		raw                        []byte
