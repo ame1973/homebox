@@ -199,16 +199,21 @@ async function receiveFirstStock(page, origin, box) {
   assert.deepEqual(receipt.postDataJSON(), { item_id: item.id, target_location_id: box.id, quantity_base: 1500, note: '' })
 }
 
-async function verifyPhoto(page, origin, item, photo, reads) {
+async function openPhotos(page, origin, item) {
   const text = messages.media
-  const content = `${origin}/api/v1/media/photo/content`
   stage = 'item photo link'
   const photos = page.getByRole('link', { name: text.nav, exact: true })
   const route = `/photos?owner_type=item&owner_id=${item}`
   await expect(photos).toHaveAttribute('href', route)
   await photos.click()
   await expect(page).toHaveURL(origin + route)
-  const open = page.getByRole('button', { name: `${text.preview} ${JSON.stringify(photo.link)}`, exact: true })
+  return route
+}
+
+async function previewPhoto(page, origin, id, digest, reads) {
+  const text = messages.media
+  const content = `${origin}/api/v1/media/photo/content`
+  const open = page.getByRole('button', { name: `${text.preview} ${JSON.stringify(id)}`, exact: true })
   const image = page.getByRole('img', { name: text.previewAlt, exact: true })
   await expect(open).toBeEnabled()
   await expect(image).toHaveCount(0)
@@ -219,13 +224,73 @@ async function verifyPhoto(page, origin, item, photo, reads) {
   const reply = await response
   assert.equal(reply.status(), 200)
   assert.equal(reply.headers()['cache-control'], 'no-store')
-  assert.equal(createHash('sha256').update(await reply.body()).digest('hex'), photo.digest)
+  assert.equal(createHash('sha256').update(await reply.body()).digest('hex'), digest)
   await expect(image).toBeVisible()
   await expect(image).toHaveAttribute('src', /^blob:/)
   assert.deepEqual(await image.evaluate(async img => {
     await img.decode()
     return [img.naturalWidth, img.naturalHeight]
   }), [64, 48])
+  assert.deepEqual(reads, ['/api/v1/media/photo/content'])
+  return { open, content }
+}
+
+async function attachPhoto(page, origin, item, revision, attach, reads, writes) {
+  const text = messages.media
+  const route = await openPhotos(page, origin, item)
+  stage = 'unlinked photo selection'
+  await expect(page.getByRole('heading', { name: text.empty, exact: true })).toBeVisible()
+  await page.getByRole('link', { name: text.attach, exact: true }).click()
+  await page.getByText(text.picker, { exact: true }).click()
+  await page.getByRole('button', { name: `${text.pickerChoose}："photo"` }).click()
+  await previewPhoto(page, origin, 'photo', attach.digest, reads)
+
+  stage = 'attachment review'
+  const review = page.getByRole('button', { name: text.reviewAttach, exact: true })
+  const dialog = page.getByRole('alertdialog')
+  await review.click()
+  await expect(dialog).toBeVisible()
+  await expect(page.locator('img')).toHaveCount(0)
+  await dialog.getByRole('button', { name: messages.mutations.cancel, exact: true }).click()
+  await expect(dialog).toHaveCount(0)
+  await review.click()
+  for (const [label, value] of [
+    [text.owner, `${text.ownerKinds.item}："Fixture item"；${JSON.stringify(item)}`],
+    [text.version, revision], [text.mediaID, '"photo"'], [text.mediaVersion, attach.revision],
+    [text.selectedMedia, text.verified], [text.ownerLinkCount, 0], [text.membershipCount, 0],
+  ]) {
+    const field = dialog.locator('dl > div').filter({ has: page.getByText(label, { exact: true }) })
+    await expect(field.locator('dd')).toHaveText(String(value))
+  }
+  const key = await dialog.getByText(text.requestKey).innerText()
+  assert.equal(writes.length, 0)
+  stage = 'attachment confirmation'
+  const endpoint = `${origin}/api/v1/media/photo/links`
+  const response = page.waitForResponse(reply => reply.url() === endpoint && reply.request().method() === 'POST')
+  await dialog.getByRole('button', { name: text.confirmAttach, exact: true }).click()
+  const reply = await response
+  assert.equal(reply.status(), 200)
+  assert.equal(reply.headers().etag, '"1"')
+  const saved = await reply.json()
+  assert(saved.id)
+  assert.equal(saved.revision, 1)
+  await expect(page).toHaveURL(origin + route)
+  await expect(page.getByText(text.done, { exact: true })).toBeVisible()
+  await expect(page.getByRole('button', { name: `${text.preview} ${JSON.stringify(saved.id)}`, exact: true })).toBeEnabled()
+  assert.deepEqual(reads, ['/api/v1/media/photo/content'])
+  assert.equal(writes.length, 1)
+  const [write] = writes
+  assert.equal(write, reply.request())
+  assert.equal(write.headers()['if-match'], JSON.stringify(String(attach.revision)))
+  assert(write.headers()['idempotency-key'])
+  assert.equal(key, `${text.requestKey}：${write.headers()['idempotency-key']}`)
+  assert.deepEqual(write.postDataJSON(), { item_id: item, owner_revision: revision, is_cover: false, sort_order: 0, description: '' })
+}
+
+async function verifyPhoto(page, origin, item, photo, reads) {
+  const text = messages.media
+  await openPhotos(page, origin, item)
+  const { open, content } = await previewPhoto(page, origin, photo.link, photo.digest, reads)
   stage = 'photo logout'
   const other = await page.context().newPage()
   await other.goto('/settings/account')
@@ -239,11 +304,11 @@ async function verifyPhoto(page, origin, item, photo, reads) {
   assert.equal(await page.evaluate(async url => (await fetch(url, { cache: 'no-store' })).status, content), 401)
 }
 
-async function exercise({ port, certificate, setup, item, box, room, revision, transfer, photo }) {
+async function exercise({ port, certificate, setup, item, box, room, revision, transfer, photo, attach }) {
   assert.equal(process.versions.node, readFileSync(new URL('../../.node-version', import.meta.url), 'utf8').trim())
   assert(Number.isInteger(port) && port > 0 && port <= 65535)
   const origin = `https://127.0.0.1:${port}`
-  const mobile = setup !== undefined || transfer
+  const mobile = setup !== undefined || attach !== undefined || transfer
   // The Python client independently verifies the certificate. Limit Chromium's
   // self-signed exception to this one ephemeral fixture public key.
   const cert = new X509Certificate(certificate)
@@ -285,9 +350,17 @@ async function exercise({ port, certificate, setup, item, box, room, revision, t
     await expect(page.getByRole('heading', { name: '"Fixture item"', exact: true })).toBeVisible()
     const row = name => page.locator('li').filter({ has: page.getByRole('heading', { name: JSON.stringify(name), exact: true }) })
     const source = row('Fixture box')
-    if (transfer) {
+    if (transfer || attach) {
       stage = 'source balance'
       await expect(source.getByText('1,500 "g"', { exact: true })).toBeVisible()
+    }
+    if (attach) {
+      assert(!transfer && !photo)
+      await attachPhoto(page, origin, item, revision, attach, photoReads, writes)
+      await context.close()
+      return
+    }
+    if (transfer) {
       await source.getByRole('link', { name: holdings.actions.transfer, exact: true }).click()
       await expect(page.getByRole('combobox', { name: holdings.fields.source_location_id, exact: true })).toHaveValue(box)
       await page.getByRole('combobox', { name: holdings.fields.target_location_id, exact: true }).selectOption(room)

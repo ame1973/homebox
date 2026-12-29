@@ -305,6 +305,16 @@ def browser_item(page):
     return item
 
 
+def photo_link(page, item_id, media_revision, digest):
+    expect(page["next_cursor"] is None and len(page["data"]) == 1, "unexpected photo membership")
+    row = page["data"][0]
+    expect(row["id"] and row["revision"] == 1 and row["owner_type"] == "item" and row["owner_id"] == item_id
+           and row["media_id"] == row["media"]["id"] == "photo" and row["media"]["revision"] == media_revision + 1
+           and row["media"]["sha256"] == digest and row["is_cover"] is False and row["sort_order"] == 0
+           and row["description"] == "", "unexpected photo or Item link")
+    return row
+
+
 def browser_locations(page):
     """Resolve the browser-created pair independently without exporting browser state."""
     rows = page["data"]
@@ -530,24 +540,43 @@ def main(image, candidate=None, *, photo=False, recovery=None, shell=False, brow
                 item = request("POST", "/api/v1/items", payload={"name": "Fixture item", "tracking_mode": "quantity", "unit_code": "kg", "base_unit": "g", "scale_factor": 1000}, csrf=csrf)
                 request("POST", "/api/v1/stock/receive", payload={"item_id": item["id"], "target_location_id": box["id"], "quantity_base": 1500}, csrf=csrf, revision=item["revision"])
 
+            def restart_service():
+                run([*compose, "restart", "homebox"], env=env, timeout=90)
+                wait_healthy()
+                verify_storage(inspect())
+
+            def read_link():
+                return photo_link(request("GET", membership), item["id"], media["revision"], digest)
+
             def verify_photo():
-                links = request("GET", membership)
-                expect(links["next_cursor"] is None and len(links["data"]) == 1, "unexpected photo membership")
-                row = links["data"][0]
-                expect(row["id"] == link["id"] and row["revision"] == link["revision"]
-                       and row["owner_type"] == "item" and row["owner_id"] == item["id"]
-                       and row["media_id"] == "photo" and row["media"]["revision"] == media["revision"] + 1
-                       and row["media"]["sha256"] == hashlib.sha256(png).hexdigest(),
-                       "photo or Item link changed")
+                row = read_link()
+                expect(row["id"] == link["id"] and row["revision"] == link["revision"], "photo link changed")
                 expect(request("GET", content) == json.dumps(str(row["media"]["revision"])), "photo revision mismatch")
 
             if photo:
+                digest = hashlib.sha256(png).hexdigest()
+                if browser:
+                    # Reopen the unlinked fixture and completed receipt before a fresh mobile login.
+                    restart_service()
                 current = request("GET", f"/api/v1/items/{item['id']}")
                 media = request("GET", "/api/v1/media/photo")
-                link = request("POST", membership, payload={"item_id": item["id"], "owner_revision": current["revision"]},
-                               csrf=csrf, revision=media["revision"])
+                if browser:
+                    expect(current["revision"] == item["revision"] and media["revision"] == 1
+                           and media["sha256"] == digest, "unexpected attachment sources after restart")
+                    empty = request("GET", membership)
+                    expect(empty["data"] == [] and empty["next_cursor"] is None, "photo already linked")
+                    browser_check(item=item["id"], revision=current["revision"], transfer=False,
+                                  attach={"revision": media["revision"], "digest": digest})
+                    link = read_link()
+                else:
+                    link = request("POST", membership, payload={"item_id": item["id"], "owner_revision": current["revision"]},
+                                   csrf=csrf, revision=media["revision"])
                 request("GET", content, request_origin="https://example.invalid", expected_status=403)
                 verify_photo()
+                expect(request("GET", f"/api/v1/items/{item['id']}")["revision"] == current["revision"] + 1,
+                       "attachment did not advance the Item once")
+                if browser:
+                    print("PASS: explicit Chromium preview, cancelled review and single confirmed Item attachment")
 
             def check_shell():
                 if shell:
@@ -556,9 +585,7 @@ def main(image, candidate=None, *, photo=False, recovery=None, shell=False, brow
                     verify_shell(port, ca, item["id"], version["web_build_id"])
 
             def restart():
-                run([*compose, "restart", "homebox"], env=env, timeout=90)
-                wait_healthy()
-                verify_storage(inspect())
+                restart_service()
                 check_shell()
                 if photo:
                     verify_photo()
@@ -619,7 +646,7 @@ def main(image, candidate=None, *, photo=False, recovery=None, shell=False, brow
                 fixture = {"transfer": transfer, "item": item["id"], "box": box["id"],
                            "room": room["id"], "revision": original_revision}
                 if photo:
-                    fixture["photo"] = {"link": link["id"], "digest": hashlib.sha256(png).hexdigest()}
+                    fixture["photo"] = {"link": link["id"], "digest": digest}
                 browser_check(**fixture)
 
             if candidate is not None or recovery is not None or browser:

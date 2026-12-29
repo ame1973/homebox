@@ -7,7 +7,7 @@ import unittest
 
 from tests.container_smoke import (
     PUBLIC_FILES, browser_item, browser_locations, check_mounts, check_shell_html, database_identity,
-    seed_photo, shell_entries, verification_delay,
+    photo_link, seed_photo, shell_entries, verification_delay,
 )
 
 
@@ -37,6 +37,23 @@ class BrowserItemTests(unittest.TestCase):
         for invalid in (dict(page, data=[]), dict(page, data=[item, item]), dict(page, next_cursor="more")):
             with self.assertRaises(AssertionError):
                 browser_item(invalid)
+
+
+class PhotoLinkTests(unittest.TestCase):
+    def test_exact_first_attachment_only(self):
+        media = dict(id="photo", revision=2, sha256="digest")
+        link = dict(id="link", revision=1, media_id="photo", media=media, owner_type="item", owner_id="item",
+                    is_cover=False, sort_order=0, description="")
+        page = dict(data=[link], next_cursor=None)
+        self.assertEqual(photo_link(page, "item", 1, "digest"), link)
+        for change in (dict(id=""), dict(revision=2), dict(owner_type="unit"), dict(owner_id="other"),
+                       dict(media_id="other"), dict(media=dict(media, id="other")), dict(media=dict(media, revision=1)),
+                       dict(media=dict(media, sha256="other")), dict(is_cover=True), dict(sort_order=1), dict(description="other")):
+            with self.subTest(change=change), self.assertRaises(AssertionError):
+                photo_link(dict(page, data=[dict(link, **change)]), "item", 1, "digest")
+        for invalid in (dict(page, data=[]), dict(page, data=[link, link]), dict(page, next_cursor="more")):
+            with self.assertRaises(AssertionError):
+                photo_link(invalid, "item", 1, "digest")
 
 
 class BrowserLocationTests(unittest.TestCase):
