@@ -1,0 +1,94 @@
+// Invoked only by the disposable Compose smoke test. No saved browser state,
+// request interception, traces, screenshots or credentials in command arguments.
+import assert from 'node:assert/strict'
+import { createHash, X509Certificate } from 'node:crypto'
+import { readFileSync } from 'node:fs'
+import { chromium, expect } from '@playwright/test'
+import { messages } from '../src/lib/messages.ts'
+
+const { auth, holdings } = messages
+let stage = 'inputs'
+
+async function exercise({ port, certificate, item, box, room, revision, transfer }) {
+  assert.equal(process.versions.node, readFileSync(new URL('../../.node-version', import.meta.url), 'utf8').trim())
+  assert(Number.isInteger(port) && port > 0 && port <= 65535)
+  assert.match(item, /^[a-zA-Z0-9_-]+$/)
+  assert.equal(typeof transfer, 'boolean')
+  const origin = `https://127.0.0.1:${port}`
+  const route = `/items/${item}/holdings`
+  // The Python client independently verifies the certificate. Limit Chromium's
+  // self-signed exception to this one ephemeral fixture public key.
+  const cert = new X509Certificate(certificate)
+  assert.equal(cert.checkIP('127.0.0.1'), '127.0.0.1')
+  const pin = createHash('sha256').update(cert.publicKey.export({ type: 'spki', format: 'der' })).digest('base64')
+  stage = 'launch'
+  const browser = await chromium.launch({ args: [`--ignore-certificate-errors-spki-list=${pin}`], timeout: 15000 })
+  try {
+    const context = await browser.newContext({ baseURL: origin, locale: 'zh-TW',
+      viewport: transfer ? { width: 390, height: 844 } : { width: 1440, height: 900 },
+      isMobile: transfer, hasTouch: transfer })
+    const page = await context.newPage()
+    page.setDefaultTimeout(8000)
+    const writes = []
+    page.on('request', request => {
+      const url = new URL(request.url())
+      if (url.origin === origin && url.pathname.startsWith('/api/v1/stock/') && request.method() !== 'GET') writes.push(request)
+    })
+    stage = 'anonymous deep link'
+    await page.goto(route)
+    await expect(page).toHaveURL(`${origin}/login`)
+    await expect(page.getByText('"Fixture item"', { exact: true })).toHaveCount(0)
+    assert(await page.evaluate(() => window.isSecureContext))
+    stage = 'login'
+    await page.getByLabel(new RegExp(`^${auth.username}`)).fill('fixture-owner')
+    await page.getByLabel(new RegExp(`^${auth.password}`)).fill('fixture-new-password')
+    await page.getByRole('button', { name: auth.login, exact: true }).click()
+    await expect(page).toHaveURL(origin + route)
+    await expect(page.getByRole('heading', { name: '"Fixture item"', exact: true })).toBeVisible()
+    const row = name => page.locator('li').filter({ has: page.getByRole('heading', { name: JSON.stringify(name), exact: true }) })
+    const source = row('Fixture box')
+    if (transfer) {
+      stage = 'source balance'
+      await expect(source.getByText('1,500 "g"', { exact: true })).toBeVisible()
+      await source.getByRole('link', { name: holdings.actions.transfer, exact: true }).click()
+      await expect(page.getByRole('combobox', { name: holdings.fields.source_location_id, exact: true })).toHaveValue(box)
+      await page.getByRole('combobox', { name: holdings.fields.target_location_id, exact: true }).selectOption(room)
+      await page.getByLabel(new RegExp(`^${holdings.fields.quantity_base}`)).fill('500')
+      stage = 'transfer review'
+      await page.getByRole('button', { name: holdings.review, exact: true }).click()
+      const dialog = page.getByRole('alertdialog')
+      await expect(dialog).toContainText(item)
+      await expect(dialog).toContainText(`${holdings.ownerProof}${revision}`)
+      await expect(dialog).toContainText('1,000 "g"')
+      await expect(dialog).toContainText('500 "g"')
+      const key = await dialog.getByText(holdings.requestKey).innerText()
+      assert.equal(writes.length, 0)
+      stage = 'transfer confirmation'
+      await dialog.getByRole('button', { name: holdings.confirms.transfer, exact: true }).click()
+      await expect(page.getByText(holdings.done, { exact: true })).toBeVisible()
+      assert.equal(writes.length, 1)
+      const [request] = writes
+      assert.equal(request.method(), 'POST')
+      assert.equal(request.url(), `${origin}/api/v1/stock/transfer`)
+      assert.equal(request.headers()['if-match'], JSON.stringify(String(revision)))
+      assert.equal(key, `${holdings.requestKey}：${request.headers()['idempotency-key']}`)
+      assert.deepEqual(request.postDataJSON(), { item_id: item, source_location_id: box, target_location_id: room, quantity_base: 500, note: '' })
+    }
+    stage = 'final balances'
+    await expect(source.getByText('1,000 "g"', { exact: true })).toBeVisible()
+    await expect(row('Fixture room').getByText('500 "g"', { exact: true })).toBeVisible()
+    assert(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth))
+    assert.equal(writes.length, transfer ? 1 : 0)
+    await context.close()
+  } finally {
+    await browser.close()
+  }
+}
+
+try {
+  await exercise(JSON.parse(readFileSync(0, 'utf8')))
+} catch {
+  // Never print raw request data, form values or a Playwright call log.
+  console.error(`Container browser failed at ${stage}`)
+  process.exitCode = 1
+}

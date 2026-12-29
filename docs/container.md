@@ -121,6 +121,17 @@ After restart and each replacement the test compares the authenticated build ID 
 
 On 2026-12-29 the local Linux amd64 multi-stage candidate served all 90 listed resources during encrypted recovery and during a separate schema-34 photo replacement and rollback. This verifies HTTPS delivery against the fixture CA, not browser rendering, service worker installation, offline operation, external trust or release authenticity.
 
+For a browser check, use a clean checkout matching the image. Install the locked frontend dependencies and Playwright Chromium with the Node version in `.node-version`. Put that Node on `PATH`. Use one local image only:
+
+```sh
+.venv/bin/python -I tests/container_smoke.py --browser --photo UNIQUE_LOCAL_IMAGE_TAG
+.venv/bin/python -I tests/container_smoke.py --shell --browser --recovery /absolute/path/to/homebox UNIQUE_LOCAL_IMAGE_TAG
+```
+
+`--browser` uses the actual HTTPS frontend after recreation or [encrypted recovery](#rehearse-encrypted-recovery-in-docker). The fixture provisions the account and inventory over HTTP APIs. A fresh phone-sized Chromium opens the protected holdings link, signs in, reviews and confirms a single 500 g transfer. An independent API read checks both balances and the Item revision. After a container restart, a fresh desktop Chromium follows the same link, signs in and checks 1,000 g in the box and 500 g in the room without another stock write. The photo checks in these commands use the API, not the browser.
+
+On 2026-12-29 both browser drills passed on the local Linux amd64 multi-stage candidate. Each temporary Chromium process accepts the self-signed fixture via an exception for that generated public key only. The Python HTTPS client separately verifies the certificate. No system trust store is changed. This is not evidence of external certificate trust, physical device behavior or offline PWA installation.
+
 Build a uniquely tagged local image from a clean, reviewed context, then run:
 
 ```sh

@@ -288,7 +288,9 @@ def verify_shell(port, ca, item_id, build_id):
         connection.close()
 
 
-def main(image, candidate=None, *, photo=False, recovery=None, shell=False):
+def main(image, candidate=None, *, photo=False, recovery=None, shell=False, browser=False):
+    if browser:
+        expect(candidate is None, "browser verification requires a single matching image")
     if recovery is not None:
         expect(candidate is None and Path(recovery).is_absolute() and os.access(recovery, os.X_OK),
                "recovery requires an absolute trusted CLI path and one matching image")
@@ -544,23 +546,43 @@ def main(image, candidate=None, *, photo=False, recovery=None, shell=False):
                 check_shell()
                 return request("GET", "/api/v1/auth/csrf")["token"], verify_checkpoint
 
-            if candidate is not None or recovery is not None:
+            def browser_holdings(transfer):
+                fixture = {"port": port, "certificate": (tls / "ca.pem").read_text(), "transfer": transfer,
+                           "item": item["id"], "box": box["id"], "room": room["id"], "revision": original_revision}
+                browser_env = {key: env[key] for key in ("HOME", "PATH", "PLAYWRIGHT_BROWSERS_PATH") if key in env}
+                result = subprocess.run(["node", str(ROOT / "web/tests/container-browser.mjs")],
+                                        input=json.dumps(fixture), capture_output=True, text=True,
+                                        timeout=60, check=False, env=browser_env)
+                if result.returncode:
+                    diagnostic = result.stderr.strip()
+                    if not re.fullmatch(r"Container browser failed at [a-z ]{1,40}", diagnostic):
+                        diagnostic = "Container browser failed; check locked Node, dependencies and Chromium"
+                    raise RuntimeError(diagnostic)
+
+            if candidate is not None or recovery is not None or browser:
                 csrf, checkpoint = replace(candidate or previous, restore=recovery is not None)
                 revision = verify_holdings(original)
                 expect(revision == original_revision, "replacement changed the Item revision")
-                request("POST", "/api/v1/stock/transfer", payload={
-                    "item_id": item["id"], "source_location_id": box["id"],
-                    "target_location_id": room["id"], "quantity_base": 500,
-                }, csrf=csrf, revision=revision)
+                if browser:
+                    browser_holdings(True)
+                else:
+                    request("POST", "/api/v1/stock/transfer", payload={
+                        "item_id": item["id"], "source_location_id": box["id"],
+                        "target_location_id": room["id"], "quantity_base": 500,
+                    }, csrf=csrf, revision=revision)
                 moved = {box["id"]: 1000, room["id"]: 500}
                 changed = verify_holdings(moved)
                 expect(changed > revision, "transfer did not advance the Item revision")
-                if recovery is not None:
+                if recovery is not None or browser:
                     restart()
-                    expect(verify_holdings(moved) == changed, "recovered transfer lost on restart")
-                    stop()
-                    checkpoint()
-                    print("PASS: local encrypted copy, Docker drill, old session rejection, fresh login, transfer, restart and unchanged checkpoint")
+                    expect(verify_holdings(moved) == changed, "transfer lost on restart")
+                    if browser:
+                        browser_holdings(False)
+                        print("PASS: fresh Chromium logins, reviewed mobile transfer and desktop balances after restart")
+                    if recovery is not None:
+                        stop()
+                        checkpoint()
+                        print("PASS: local encrypted copy, Docker drill, old session rejection, fresh login, transfer, restart and unchanged checkpoint")
                     print("NOT VERIFIED: image upgrade or rollback")
                 else:
                     replace(previous)
@@ -592,6 +614,9 @@ if __name__ == "__main__":
     shell = args[:1] == ["--shell"]
     if shell:
         args = args[1:]
+    browser = args[:1] == ["--browser"]
+    if browser:
+        args = args[1:]
     recovery = None
     if args[:1] == ["--recovery"] and len(args) == 3:
         recovery, args = args[1], args[2:]
@@ -599,6 +624,6 @@ if __name__ == "__main__":
     if photo:
         args = args[1:]
     if len(args) not in (1, 2) or any(arg.startswith("-") for arg in args):
-        raise SystemExit("usage: python tests/container_smoke.py [--shell] ([--photo] LOCAL_IMAGE [LOCAL_CANDIDATE]"
+        raise SystemExit("usage: python tests/container_smoke.py [--shell] [--browser] ([--photo] LOCAL_IMAGE [LOCAL_CANDIDATE]"
                          " | --recovery ABSOLUTE_CLI LOCAL_IMAGE)")
-    main(*args, photo=photo, recovery=recovery, shell=shell)
+    main(*args, photo=photo, recovery=recovery, shell=shell, browser=browser)
