@@ -44,9 +44,14 @@ function CatalogResultRow({ item, navigationState }: { item: Item; navigationSta
   return <li className="flex min-w-0 flex-col items-start gap-3 p-5 [content-visibility:auto] [contain-intrinsic-size:auto_10rem] sm:flex-row sm:items-center">
     {addressableItem(item.id) ? <>
       <Link to={catalogRoute(item.id)} state={navigationState} className="block min-h-12 min-w-0 self-stretch rounded-sm py-2 focus-visible:outline-2 focus-visible:outline-ring sm:flex-1">{summary}</Link>
-      <Button asChild variant="outline" className={control}>
-        <Link to={itemHoldingsRoute(item.id)} state={navigationState} aria-label={`${label}：${quoteExactText(item.id)}`} aria-describedby={nameID}>{label}</Link>
-      </Button>
+      <div className="flex max-w-full flex-wrap gap-2">
+        <Button asChild variant="outline" className={control}>
+          <Link to={itemHoldingsRoute(item.id)} state={navigationState} aria-label={`${label}：${quoteExactText(item.id)}`} aria-describedby={nameID}>{label}</Link>
+        </Button>
+        <Button asChild variant="outline" className={control}>
+          <Link to={mediaOwnerRoute({ kind: 'item', id: item.id })} aria-label={`${messages.media.nav}：${quoteExactText(item.id)}`} aria-describedby={nameID}>{messages.media.nav}</Link>
+        </Button>
+      </div>
     </> : <div className="min-w-0 self-stretch">{summary}<p className="mt-2 text-sm text-muted-foreground">{messages.holdings.unaddressable}</p></div>}
   </li>
 }

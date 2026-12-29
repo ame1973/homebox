@@ -220,6 +220,61 @@ test('rechecks a committed photo edit after BFCache without replaying the held w
   } finally { release() }
 })
 
+test('opens current Item photos from same-name text results without preloading either collection', async ({ page, application }) => {
+  await provision(page, application)
+  const create = fixtureWriter(page, application.url)
+  const name = 'Fixture camera'
+  const owner = await create('items', { name }), empty = await create('items', { name })
+  const writes = watchDomainWrites(page, ['/api/v1/items', '/api/v1/media'])
+  const reads: string[] = []
+  page.on('request', (request) => {
+    const url = new URL(request.url())
+    if (url.pathname === '/api/v1/media/links') reads.push(`${url.searchParams.get('owner_type')}:${url.searchParams.get('owner_id')}`)
+    else if (url.pathname.startsWith('/api/v1/media')) reads.push(url.pathname)
+  })
+  const photos = (id: string) => page.getByRole('link', { name: `${text.nav}：${JSON.stringify(id)}`, exact: true })
+  const results = async () => {
+    const before = reads.length
+    await page.goto('/items?q=camera')
+    for (const { id } of [owner, empty]) {
+      await expect(photos(id)).toHaveAttribute('href', route(id))
+      await expect(photos(id)).toHaveAccessibleDescription(name)
+    }
+    await noOverflow(page)
+    expect(reads).toHaveLength(before)
+  }
+  await results()
+  // Attach after search so the destination must read live membership.
+  const link = await create('media/photo/links', { item_id: owner.id, owner_revision: owner.revision, description: caption }, 1)
+  await photos(owner.id).click()
+  const open = page.getByRole('button', { name: `${text.preview} ${JSON.stringify(link.id)}`, exact: true })
+  await expect(open).toBeEnabled()
+  await expect(page).toHaveURL(route(owner.id))
+  expect(JSON.stringify(await page.evaluate(() => history.state))).not.toContain('camera')
+  expect(reads).toEqual([`item:${owner.id}`])
+  await open.click()
+  await expect(page.getByRole('img', { name: caption })).toBeVisible()
+  expect(reads).toEqual([`item:${owner.id}`, '/api/v1/media/photo/content'])
+
+  await page.goto('about:blank')
+  await application.restart()
+  await results()
+  await photos(empty.id).click()
+  await expect(page.getByRole('heading', { name: text.empty })).toBeVisible()
+  await expect(page).toHaveURL(route(empty.id))
+  await expect(page.locator('body')).not.toContainText(caption)
+  await expect(page.locator('img')).toHaveCount(0)
+  expect(reads).toEqual([`item:${owner.id}`, '/api/v1/media/photo/content', `item:${empty.id}`])
+  await page.goBack()
+  await expect(page).toHaveURL(`${application.url}/items?q=camera`)
+  await expect(page.getByRole('searchbox', { name: messages.catalog.search, exact: true })).toHaveValue('camera')
+  await photos(owner.id).click()
+  await expect(open).toBeEnabled()
+  expect(reads.at(-1)).toBe(`item:${owner.id}`)
+  expect(reads).toHaveLength(4)
+  expect(writes).toEqual([])
+})
+
 const barcode = '036000291452'
 const route = (id: string) => `/photos?owner_type=item&owner_id=${id}`
 

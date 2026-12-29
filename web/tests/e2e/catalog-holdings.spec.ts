@@ -92,6 +92,7 @@ test('removes catalog filters and holdings links on cross-tab logout', async ({ 
   const item = await seed(page, application.url, false)
   await page.goto('/items?q=Shared')
   await expect(page.getByText(item.name, { exact: true })).toBeVisible()
+  await expect(page.getByRole('link', { name: `${messages.media.nav}：${JSON.stringify(item.id)}`, exact: true })).toBeVisible()
   const other = await context.newPage()
   try {
     await other.goto('/settings/account')
@@ -102,7 +103,7 @@ test('removes catalog filters and holdings links on cross-tab logout', async ({ 
   await expect(page.getByText(messages.owned.sessionClearedHelp)).toBeVisible()
   await expect(page.locator('body')).not.toContainText(item.name)
   await expect(page.locator('body')).not.toContainText(item.id)
-  await expect(page.locator('a[href$="/holdings"],input[type="search"]')).toHaveCount(0)
+  await expect(page.locator('a[href$="/holdings"],a[href^="/photos?"],input[type="search"]')).toHaveCount(0)
   await page.getByRole('link', { name: messages.scan.signIn }).click()
   await expect(page).toHaveURL(/\/login$/)
   expect((await page.evaluate(() => history.state)).usr.returnTo).toBe('/items')

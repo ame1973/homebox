@@ -217,7 +217,7 @@ it('clears private catalog results and filters on a delivered remote logout', as
   expect(work.router.state.location.state.returnTo).toBe('/items')
 })
 
-it('offers separate holdings routes for duplicate names without requesting every Item', async () => {
+it('offers separate holdings and photo routes for duplicate names without requesting every Item', async () => {
   items.set('新 2', { ...item, id: '新 2', tracking_mode: 'quantity' })
   mount('/items?q=Original')
   const rows = await screen.findAllByRole('listitem')
@@ -226,6 +226,9 @@ it('offers separate holdings routes for duplicate names without requesting every
     const row = within(rows[index]!)
     expect(row.getByText(label)).toHaveAttribute('href', `/items/${encodeURIComponent(id)}/holdings`)
     expect(row.getByText(label)).toHaveAccessibleName(`${label}：${JSON.stringify(id)}`)
+    const photos = row.getByRole('link', { name: `${messages.media.nav}：${JSON.stringify(id)}` })
+    expect(photos).toHaveAccessibleDescription(item.name)
+    expect(photos).toHaveAttribute('href', `/photos?owner_type=item&owner_id=${index === 0 ? 'item' : '%E6%96%B0+2'}`)
   }
   expect(api.fetchItem).not.toHaveBeenCalled()
 })
