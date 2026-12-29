@@ -17,6 +17,9 @@ import { notifySessionCleared } from '@/lib/session-lifecycle'
 import * as model from './barcode-model'
 import { unitLookup } from './unit-lookup-messages'
 import { fetchUnitIdentifierPage, type UnitIdentifierMatch } from '@/lib/api/unit-identifiers'
+import { fetchLocationsPage } from '@/lib/api/locations'
+
+vi.mock('@/lib/api/locations', async (original) => ({ ...await original<typeof import('@/lib/api/locations')>(), fetchLocationsPage: vi.fn() }))
 
 vi.mock('@/lib/api/unit-identifiers', () => ({ fetchUnitIdentifierPage: vi.fn() }))
 
@@ -38,6 +41,7 @@ beforeEach(() => {
   vi.mocked(model.readBarcodeChoices).mockReset().mockResolvedValue({ matches: [], next_cursor: null })
   vi.mocked(auth.fetchCSRF).mockReset().mockResolvedValue('C'.repeat(43))
   vi.mocked(fetchUnitIdentifierPage).mockReset().mockResolvedValue({ data: [], next_cursor: null })
+  vi.mocked(fetchLocationsPage).mockReset().mockResolvedValue({ data: [], next_cursor: null })
 })
 afterEach(() => { for (const dispose of disposers.splice(0)) dispose() })
 function mount(path = '/scan') {
@@ -85,6 +89,56 @@ it('keeps exact serial text private and reports both kinds of evidence without l
   act(() => { notifySessionCleared() })
   expect(input).not.toBeInTheDocument()
   expect(screen.queryByText(/Matched owner/)).not.toBeInTheDocument()
+})
+
+it('refreshes the selected identifier page with one tree and distinguishes missing from unknown placement', async () => {
+  mount()
+  const { submit } = await enterIdentifier('001')
+  const second = { ...match, unit_id: 'b', location_id: 'missing' }
+  vi.mocked(fetchUnitIdentifierPage).mockResolvedValueOnce({ data: [match], next_cursor: 'second' })
+    .mockResolvedValueOnce({ data: [second], next_cursor: null })
+    .mockResolvedValueOnce({ data: [second, { ...match, unit_id: 'c' }], next_cursor: null })
+  fireEvent.click(submit)
+  fireEvent.click(await screen.findByText(unitLookup.next))
+  await screen.findByText(/missing/)
+  expect(fetchLocationsPage).not.toHaveBeenCalled()
+  fireEvent.click(screen.getByText(unitLookup.showPaths))
+  expect(await screen.findByText(unitLookup.missingPath)).toBeVisible()
+  expect(screen.getByText(new RegExp(messages.holdings.unknownLocation))).toBeVisible()
+  expect(fetchLocationsPage).toHaveBeenCalledOnce()
+  expect(vi.mocked(fetchUnitIdentifierPage).mock.calls[2]![0]).toEqual({ value: '001', cursor: 'second', limit: 20 })
+  fireEvent.click(screen.getByText(catalog.previousPage))
+  expect(await screen.findByText(unitLookup.empty)).toBeVisible()
+  expect(screen.queryByText(unitLookup.pathsHelp)).not.toBeInTheDocument()
+  expect(fetchLocationsPage).toHaveBeenCalledOnce()
+})
+
+it('aborts the location read before another identifier POST when input is edited', async () => {
+  mount()
+  const { input, submit } = await enterIdentifier('001')
+  vi.mocked(fetchUnitIdentifierPage).mockResolvedValueOnce({ data: [match], next_cursor: null })
+  let finish!: () => void
+  vi.mocked(fetchLocationsPage).mockImplementationOnce(() => new Promise(resolve => { finish = () => resolve({ data: [], next_cursor: null }) }))
+  fireEvent.click(submit)
+  fireEvent.click(await screen.findByText(unitLookup.showPaths))
+  fireEvent.change(input, { target: { value: '002' } })
+  expect(vi.mocked(fetchLocationsPage).mock.calls[0]![1].aborted).toBe(true)
+  await act(async () => { finish() })
+  expect(fetchUnitIdentifierPage).toHaveBeenCalledOnce()
+  expect(auth.fetchCSRF).toHaveBeenCalledOnce()
+  expect(screen.queryByText(/Matched owner/)).not.toBeInTheDocument()
+})
+
+it('clears the search on a denied location read without sending the identifier again', async () => {
+  const { router } = mount()
+  const { submit } = await enterIdentifier('private serial')
+  vi.mocked(fetchUnitIdentifierPage).mockResolvedValueOnce({ data: [match], next_cursor: null })
+  vi.mocked(fetchLocationsPage).mockRejectedValueOnce(new ApiError('AUTHENTICATION_REQUIRED', { status: 401 }))
+  fireEvent.click(submit)
+  fireEvent.click(await screen.findByText(unitLookup.showPaths))
+  await waitFor(() => expect(router.state.location.pathname).toBe('/login'))
+  expect(router.state.location.state).toEqual({ notice: 'expired', returnTo: '/scan' })
+  expect(fetchUnitIdentifierPage).toHaveBeenCalledOnce()
 })
 
 it('checks live page boundaries and never reuses a cursor after editing', async () => {

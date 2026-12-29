@@ -193,7 +193,9 @@ public HTTP admission and browser integration are separate unfinished work.
 
 On `/scan`, choose **用個體代碼或序號查詢** instead of product barcode search. Enter the complete Unit asset code or serial, then choose **查詢個體**. For embedded carriage returns or other special characters, enable JSON string input and include the quotes. Compare all matches by evidence, Item and Unit ID, not just by name. Open a Unit explicitly to read its current location and ancestry. A lookup never triggers a move. After a confirmed move or service restart, use the same code to find the Unit again.
 
-The screen requests 20 rows at a time. Next and previous read live pages; submitting the form starts over. Editing clears results and continuations. Clearing, switching modes, going offline, hiding or leaving the page, or receiving a session-clear signal discards the local lookup. Neither the input nor the cursor is passed to the detail route. An unaddressable legacy Unit ID is shown without a link.
+To compare similarly named matches without leaving the results, choose **重新查詢並顯示位置**. This loads the paginated location tree once for the page, then repeats the exact lookup with the same page cursor. Results can change. Expand a recorded location to compare names, codes and ancestor IDs. An unknown placement is different from an ID missing from the separately read tree. Neither read proves physical presence or supplies a move authorization.
+
+The screen requests 20 rows at a time. Next and previous read live pages without loading paths; submitting the form starts over. Editing clears results and continuations. Clearing, switching modes, going offline, hiding or leaving the page, or receiving a session-clear signal discards the local lookup. Neither the input nor the cursor is passed to the detail route. An unaddressable legacy Unit ID is shown without a link.
 
 The protected `POST /api/v1/search/unit-identifiers` route and
 `fetchUnitIdentifierPage` stateless browser reader expose one compact live page

@@ -6,6 +6,8 @@ import { Textarea } from '@/components/ui/textarea'
 import { mutationControl as control } from '@/components/mutation-review'
 import { CatalogError } from '@/features/catalog/catalog-error'
 import { catalogDisplay } from '@/features/catalog/display'
+import { HoldingListPath } from '@/features/holdings/holding-fields'
+import { readLocationTree, type LocationTree } from '@/features/locations/tree'
 import { fetchCSRF } from '@/lib/api/auth'
 import { ApiError, validText } from '@/lib/api/client'
 import { orderedUTF8, pathIDSchema } from '@/lib/api/domain'
@@ -18,7 +20,7 @@ import { unitLookup as text } from './unit-lookup-messages'
 const holdings = messages.holdings
 
 type Step = { cursor: string; after: string }
-type Result = 'pending' | 'invalid' | ApiError | { page: UnitIdentifierPage; trail: Step[] }
+type Result = 'pending' | 'invalid' | ApiError | { page: UnitIdentifierPage; trail: Step[]; locations?: LocationTree }
 
 function exactValue(raw: string, json: boolean) {
   try {
@@ -27,7 +29,7 @@ function exactValue(raw: string, json: boolean) {
   } catch { return undefined }
 }
 
-function Match({ row }: { row: UnitIdentifierMatch }) {
+function Match({ row, locations }: { row: UnitIdentifierMatch; locations?: LocationTree }) {
   const id = quoteExactText(row.unit_id)
   return <li className="min-w-0 space-y-2 p-4 [overflow-wrap:anywhere]">
     <h2 className="whitespace-pre-wrap text-lg font-semibold">{quoteExactText(row.item_name)}</h2>
@@ -37,6 +39,9 @@ function Match({ row }: { row: UnitIdentifierMatch }) {
       {text.unit}：{id}（{holdings.statuses[row.unit_status]}）<br />
       {text.location}：{row.location_id === null ? holdings.unknownLocation : quoteExactText(row.location_id)}
     </p>
+    {locations && row.location_id !== null && (locations.byID.has(row.location_id)
+      ? <HoldingListPath locations={locations} locationID={row.location_id} />
+      : <p className="text-sm">{text.missingPath}</p>)}
     {pathIDSchema.safeParse(row.unit_id).success
       ? <Button asChild variant="outline" className={control}><Link to={unitRoute(row.unit_id)} aria-label={`${messages.scan.nativeOpenUnit}：${id}`}>{messages.scan.nativeOpenUnit}</Link></Button>
       : <p>{text.unavailable}</p>}
@@ -60,7 +65,7 @@ export function UnitLookup({ onDenied }: { onDenied: (mandatory: boolean) => voi
     return () => { active.current?.abort(); document.removeEventListener('visibilitychange', hide) }
   }, [])
 
-  async function lookup(trail: Step[]) {
+  async function lookup(trail: Step[], withLocations = false) {
     if (active.current || !navigator.onLine || document.visibilityState !== 'visible') return
     const value = exactValue(raw, json)
     if (value === undefined) { setResult('invalid'); return }
@@ -68,6 +73,10 @@ export function UnitLookup({ onDenied }: { onDenied: (mandatory: boolean) => voi
     active.current = controller
     setResult('pending')
     try {
+      // Read the shared hierarchy first so the last read checks the actual
+      // matches again, including Units moved while the tree was loading.
+      const locations = withLocations ? await readLocationTree(signal) : undefined
+      if (signal.aborted) return
       const step = trail.at(-1)
       const csrfToken = await fetchCSRF(signal)
       if (signal.aborted) return
@@ -76,7 +85,7 @@ export function UnitLookup({ onDenied }: { onDenied: (mandatory: boolean) => voi
       if (step && page.data[0] && !orderedUTF8([step.after, page.data[0].unit_id]) || trail.some(entry => entry.cursor === page.next_cursor)) {
         throw new ApiError('INVALID_RESPONSE')
       }
-      setResult({ page, trail })
+      setResult({ page, trail, locations })
     } catch (error) {
       if (signal.aborted) return
       if (error instanceof ApiError && (error.status === 401 || error.code === 'PASSWORD_CHANGE_REQUIRED')) {
@@ -110,7 +119,9 @@ export function UnitLookup({ onDenied }: { onDenied: (mandatory: boolean) => voi
       <p role="status">{found.page.data.length ? `${messages.catalog.pageCount}${found.page.data.length}` : text.empty}</p>
       {found.page.data.length > 0 && <>
         <p className="text-sm leading-relaxed text-muted-foreground">{text.note}</p>
-        <ul className="divide-y rounded-lg border">{found.page.data.map(row => <Match key={row.unit_id} row={row} />)}</ul>
+        <Button type="button" variant="outline" className={control} onClick={() => void lookup(found.trail, true)}>{text.showPaths}</Button>
+        {found.locations && <p className="text-sm leading-relaxed text-muted-foreground">{text.pathsHelp}</p>}
+        <ul className="divide-y rounded-lg border">{found.page.data.map(row => <Match key={row.unit_id} row={row} locations={found.locations} />)}</ul>
       </>}
       <div className="flex flex-wrap gap-2">
         {found.trail.length > 0 && <Button variant="outline" className={control} onClick={() => void lookup(found.trail.slice(0, -1))}>{messages.catalog.previousPage}</Button>}

@@ -94,6 +94,50 @@ test('distinguishes an asset code from a matching serial and finds the moved Uni
   expect((await (await page.request.get(`/api/v1/units/${sibling.id}`)).json()).location_id).toBe(child.id)
 })
 
+test('compares same-name locations after a Unit moves without leaving identifier results', async ({ page, application }) => {
+  await provision(page, application)
+  const { item, child } = await createFixture(page, application.url, false)
+  const units = `/api/v1/items/${item.id}/units`
+  const unit: components['schemas']['Unit'] = (await (await page.request.get(units)).json()).data[0]
+  const otherReply = await page.request.post('/api/v1/locations', { headers: await writeContext(page, application.url),
+    data: { name: child.name, code: 'SECOND-BOX' } })
+  expect(otherReply.status()).toBe(200)
+  const other: Location = await otherReply.json()
+  const current: Item = await (await page.request.get(`/api/v1/items/${item.id}`)).json()
+  const sibling = await page.request.post(units, { headers: await writeContext(page, application.url, current.revision),
+    data: { location_id: child.id, serial_number: unit.asset_code } })
+  expect(sibling.status()).toBe(200)
+  const writes = watchDomainWrites(page, ['/api/v1/items', '/api/v1/locations', '/api/v1/units', '/api/v1/stock'])
+  const lookups = watchDomainWrites(page, ['/api/v1/search/'])
+  let trees = 0
+  page.on('request', request => { if (new URL(request.url()).pathname === '/api/v1/locations/tree') trees++ })
+  await page.goto('/scan')
+  await page.getByRole('button', { name: unitLookup.open }).click()
+  await page.getByLabel(unitLookup.input).fill(unit.asset_code)
+  await page.getByRole('button', { name: unitLookup.search }).click()
+  const rows = page.getByRole('region', { name: unitLookup.results }).getByRole('listitem')
+  const primary = rows.filter({ hasText: unitLookup.asset }), secondary = rows.filter({ hasText: unitLookup.serial })
+  await expect(primary).toContainText(child.id)
+  await expect(secondary).toContainText(child.id)
+  expect(trees).toBe(0)
+  const moved = await page.request.post(`/api/v1/units/${unit.id}/move`, {
+    headers: await writeContext(page, application.url, unit.revision), data: { target_location_id: other.id },
+  })
+  expect(moved.status()).toBe(200)
+  await page.getByRole('button', { name: unitLookup.showPaths }).click()
+  await expect(primary).toContainText(other.id)
+  await expect(primary.locator('summary')).toContainText(other.code)
+  await expect(secondary.locator('summary')).toContainText(child.code)
+  await secondary.locator('summary').click()
+  await expect(secondary.getByText('"Fixture room" ("SCAN-ROOM")', { exact: true })).toBeVisible()
+  await expect(primary).not.toContainText(child.id)
+  await expect(page).toHaveURL(`${application.url}/scan`)
+  await noOverflow(page)
+  expect(trees).toBe(1)
+  expect(lookups).toHaveLength(2)
+  expect(writes).toEqual([])
+})
+
 test('clears the exact Unit search and private input on cross-tab logout', async ({ page, context, application }) => {
   await provision(page, application)
   const { item } = await createFixture(page, application.url, false)
@@ -107,6 +151,10 @@ test('clears the exact Unit search and private input on cross-tab logout', async
   await input.fill(unit.asset_code)
   await page.getByRole('button', { name: unitLookup.search }).click()
   await expect(page.getByText(unitLookup.asset)).toBeVisible()
+  await page.getByRole('button', { name: unitLookup.showPaths }).click()
+  await page.getByText(`${holdings.selectedPath}："Fixture box" ("SCAN-BOX")`, { exact: true }).click()
+  const ancestor = page.getByText('"Fixture room" ("SCAN-ROOM")', { exact: true })
+  await expect(ancestor).toBeVisible()
   await page.setViewportSize({ width: 320, height: 568 })
   await page.locator('html').evaluate(element => { element.style.fontSize = '200%' })
   await noOverflow(page)
@@ -116,6 +164,7 @@ test('clears the exact Unit search and private input on cross-tab logout', async
   await expect(other.getByText(messages.auth.logoutDone)).toBeVisible()
   await expect(page.getByText(scan.sessionClearedHelp)).toBeVisible()
   await expect(input).toHaveCount(0)
+  await expect(ancestor).toHaveCount(0)
   await expect(page.getByText(unitLookup.asset)).toHaveCount(0)
   await expect(page.getByText(`"${item.name}"`, { exact: true })).toHaveCount(0)
 })
