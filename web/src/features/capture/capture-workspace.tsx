@@ -22,6 +22,7 @@ import {
 import { photoDisplaySize, type PhotoGeometry } from './geometry'
 import { normalizeSelectedImage } from './image-normalize'
 import { prepareSelectedImage } from './image-prepare-client'
+import { OutputPreview } from './output-preview'
 
 const text = messages.capture, cameraText = messages.scan
 
@@ -367,9 +368,11 @@ export function CaptureWorkspace({ active }: { active: boolean }) {
         </li>)}</ol>}
         {selected && size && <div className="min-w-0 space-y-4 border-t pt-5">
           <h3 ref={previewHeading} tabIndex={-1} className="rounded-sm text-xl font-semibold focus-visible:outline-2 focus-visible:outline-ring">{text.selected}：{text.photo} {index + 1}</h3>
-          {urls[selected.id] ? <svg role="img" aria-label={text.preview} viewBox={`0 0 ${size.width} ${size.height}`} width={size.width} height={size.height} className="h-auto max-h-[32rem] w-full overflow-hidden rounded-md bg-muted">
-            <image href={urls[selected.id]} width={selected.frame.width} height={selected.frame.height} preserveAspectRatio="none" transform={previewTransform(selected.geometry)} />
-          </svg> : <p role="status">{text.noPreview}</p>}
+          <OutputPreview key={JSON.stringify([selected.id, urls[selected.id], selected.geometry, locked])} photo={selected} locked={locked}>
+            {urls[selected.id] ? <svg role="img" aria-label={text.preview} viewBox={`0 0 ${size.width} ${size.height}`} width={size.width} height={size.height} className="h-auto max-h-[32rem] w-full overflow-hidden rounded-md bg-muted">
+              <image href={urls[selected.id]} width={selected.frame.width} height={selected.frame.height} preserveAspectRatio="none" transform={previewTransform(selected.geometry)} />
+            </svg> : <p role="status">{text.noPreview}</p>}
+          </OutputPreview>
           <p className="text-sm leading-relaxed text-muted-foreground">{text.dimensions}：{size.width} × {size.height}<br />{text.original}：{selected.frame.width} × {selected.frame.height}</p>
           <div className="flex flex-wrap gap-2"><Button type="button" variant="outline" disabled={locked || index === 0} className={control} onClick={() => move('earlier')}>{text.earlier}</Button>
             <Button type="button" variant="outline" disabled={locked || index === album.photos.length - 1} className={control} onClick={() => move('later')}>{text.later}</Button>

@@ -140,6 +140,49 @@ it('offers explicit local file selection as a secondary camera fallback and impo
   expect(screen.getByText(`${text.filesAdded}2`)).toBeVisible()
 })
 
+it('renders only on request and releases the output, not the working image, on edits and session checks', async () => {
+  mount()
+  const user = userEvent.setup()
+  await user.upload(screen.getByLabelText(text.fileInput), selectedFile())
+  const show = () => user.click(screen.getByRole('button', { name: text.showOutput }))
+  expect(await screen.findByRole('img', { name: text.preview })).toBeVisible()
+  expect(createURL).toHaveBeenCalledTimes(1)
+  await show()
+  expect(await screen.findByRole('img', { name: text.outputImage })).toHaveAttribute('src', 'blob:homebox-test/2')
+  expect(screen.getByText(`PNG · 4 × 3 px · 5 ${text.outputBytes}`)).toBeVisible()
+  await user.click(screen.getByRole('button', { name: text.rotateRight }))
+  expect(revokeURL).toHaveBeenCalledWith('blob:homebox-test/2')
+  expect(previewImage()).toHaveAttribute('href', 'blob:homebox-test/1')
+  await show()
+  await user.click(screen.getByText('Toggle session check'))
+  expect(revokeURL).toHaveBeenCalledWith('blob:homebox-test/3')
+  await user.click(screen.getByText('Toggle session check'))
+  expect(previewImage()).toHaveAttribute('href', 'blob:homebox-test/1')
+  expect(revokeURL).not.toHaveBeenCalledWith('blob:homebox-test/1')
+})
+
+it('discards cancelled output even when the encoder finishes late and allows explicit retry after failure', async () => {
+  mount()
+  const user = userEvent.setup()
+  await user.upload(screen.getByLabelText(text.fileInput), selectedFile())
+  const show = () => user.click(screen.getByRole('button', { name: text.showOutput }))
+  await screen.findByRole('img', { name: text.preview })
+  let finish!: BlobCallback
+  encoding.mockImplementationOnce((callback: BlobCallback) => { finish = callback })
+  await show()
+  await user.click(screen.getByRole('button', { name: text.cancelOutput }))
+  await act(async () => { finish(new Blob(['late'], { type: 'image/png' })) })
+  expect(createURL).toHaveBeenCalledTimes(1)
+  encoding.mockImplementationOnce((callback: BlobCallback) => callback(null))
+  await show()
+  expect(await screen.findByText(text.outputFailed)).toBeVisible()
+  await show()
+  await screen.findByRole('img', { name: text.outputImage })
+  act(() => { notifyPageSuspended() })
+  expect(revokeURL).toHaveBeenCalledWith('blob:homebox-test/2')
+  expect(screen.queryByRole('img')).not.toBeInTheDocument()
+})
+
 it('stops a partially successful batch on an invalid file without automatically processing the rest', async () => {
   const good = { type: 'result', kind: 'prepared', mime: 'image/png', width: 4, height: 3, orientation: 1, blob: new Blob(['minimized'], { type: 'image/png' }) }
   PhotoWorker.replies = [good, { type: 'result', kind: 'unsupported' }, good]

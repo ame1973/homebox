@@ -120,6 +120,18 @@ test('captures multiple real fake-camera frames and edits their original-pixel p
   const state = await page.evaluate(() => ({ tracks: window.__capturePageProbe.tracks.map((track) => track.readyState), created: window.__capturePageProbe.created, revoked: window.__capturePageProbe.revoked }))
   expect(state.tracks).toEqual(['ended', 'ended', 'ended'])
   expect(state.revoked).toContain(state.created[0])
+  await page.getByRole('button', { name: text.rotateRight }).click()
+  await page.getByRole('button', { name: text.showOutput }).click()
+  const output = page.getByRole('img', { name: text.outputImage })
+  await expect(output).toBeVisible()
+  const dimensions = await output.evaluate(async (image: HTMLImageElement) => {
+    await image.decode()
+    return [image.naturalWidth, image.naturalHeight]
+  })
+  await expect(page.getByText(`JPEG · ${dimensions.join(' × ')} px`, { exact: false })).toBeVisible()
+  await page.getByRole('button', { name: text.reset }).click()
+  await expect(output).toHaveCount(0)
+  await expect(preview).toHaveAttribute('viewBox', `0 0 ${dimensions[1]} ${dimensions[0]}`)
   expect(writes).toEqual([])
 })
 

@@ -177,13 +177,26 @@ test('imports JPEG, oriented PNG and WebP through the real picker and edits a mi
   for (const [label, value] of [[text.cropX, '0'], [text.cropY, '1'], [text.cropWidth, '2'], [text.cropHeight, '2']] as const) await page.getByRole('textbox', { name: label }).fill(value)
   await page.getByRole('button', { name: text.crop }).click()
   await expect(preview).toHaveAttribute('viewBox', '0 0 2 2')
+  await page.getByRole('button', { name: text.showOutput }).click()
+  const output = page.getByRole('img', { name: text.outputImage })
+  await expect(output).toBeVisible()
+  expect(await output.evaluate(async (image: HTMLImageElement) => {
+    await image.decode()
+    const canvas = document.createElement('canvas'); canvas.width = 2; canvas.height = 2
+    const context = canvas.getContext('2d')!; context.drawImage(image, 0, 0)
+    return [image.naturalWidth, image.naturalHeight, ...Array.from(context.getImageData(0, 0, 2, 2).data).filter((_, i) => i % 4 === 3)]
+  })).toEqual([2, 2, 0, 255, 128, 255])
+  await expect(page.getByText(/PNG · 2 × 2 px/)).toBeVisible()
+  await page.getByRole('button', { name: text.closeOutput }).click()
+  await expect(preview).toHaveAttribute('viewBox', '0 0 2 2')
+  expect(await page.evaluate(() => window.__captureFileProbe.revoked.includes(window.__captureFileProbe.created[3]!))).toBe(true)
   await page.getByRole('button', { name: text.later }).click()
   await page.getByRole('button', { name: text.retake }).click()
   await page.getByRole('alertdialog').getByRole('button', { name: text.confirmRetake }).click()
   const video = page.getByLabel(camera.cameraVideo)
   await expect.poll(() => video.evaluate((element: HTMLVideoElement) => element.videoWidth)).toBeGreaterThan(0)
   await page.getByRole('button', { name: text.take }).click()
-  await expect.poll(() => page.evaluate(() => window.__captureFileProbe.created.length)).toBe(4)
+  await expect.poll(() => page.evaluate(() => window.__captureFileProbe.created.length)).toBe(5)
   await expect.poll(() => page.evaluate(() => window.__captureFileProbe.tracks.map((track) => track.readyState))).toEqual(['ended'])
   await expect(page.getByRole('textbox', { name: text.description })).toHaveValue('synthetic description')
   await expect(page.getByRole('button', { name: text.clearCover })).toHaveAttribute('aria-pressed', 'true')
@@ -323,6 +336,26 @@ for (const mode of ['worker', 'decode', 'encode'] as const) test(`redacts an imp
   expect(writes).toEqual([])
 })
 
+test('revokes both the normalized file and rendered output on BFCache suspension', async ({ page, application }) => {
+  await installProbe(page); await provision(page, application)
+  const diagnostics = await permitBFCache(page, application.url), writes = watchDomainWrites(page, ['/api/v1/media', '/api/v1/items'])
+  await page.goto('/photos/capture?owner_type=item&owner_id=synthetic-owner')
+  await expect(page.getByLabel(text.fileInput)).toBeEnabled(); await page.waitForLoadState('networkidle')
+  await selectPNG(page)
+  await page.getByRole('button', { name: text.showOutput }).click()
+  const output = page.getByRole('img', { name: text.outputImage })
+  await expect(output).toBeVisible()
+  await leaveDocument(page, true); await returnFromBFCache(page, diagnostics)
+  await expect(page.getByRole('heading', { name: text.restoreTitle })).toBeVisible()
+  const state = await page.evaluate(() => ({ created: window.__captureFileProbe.created, revoked: window.__captureFileProbe.revoked }))
+  expect(state.created).toHaveLength(2)
+  expect(state.revoked).toEqual(expect.arrayContaining(state.created))
+  await expect(output).toHaveCount(0)
+  await page.getByRole('button', { name: camera.restoreContinue }).click()
+  await expect(page.getByText(text.empty)).toBeVisible()
+  expect(writes).toEqual([])
+})
+
 test('keeps the picker, errors and imported album accessible at 320px and 200% text in both themes', async ({ page, application }) => {
   await installProbe(page)
   // Enable Playwright's browser interception before the keyboard gesture.
@@ -348,6 +381,8 @@ test('keeps the picker, errors and imported album accessible at 320px and 200% t
   await (await chooser).setFiles(file('PRIVATE-name.png', 'image/png', png))
   await expect(page.getByRole('img', { name: text.preview })).toBeVisible()
   await expect(page.getByRole('heading', { name: `${text.selected}：${text.photo} 1` })).toBeFocused()
+  await page.getByRole('button', { name: text.showOutput }).click()
+  await expect(page.getByRole('img', { name: text.outputImage })).toBeVisible()
   for (const colorScheme of ['light', 'dark'] as const) {
     await page.emulateMedia({ colorScheme }); await expect(page.locator('html')).toHaveAttribute('data-theme', colorScheme)
     expect(await page.evaluate(() => innerWidth)).toBe(320)
