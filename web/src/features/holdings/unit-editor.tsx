@@ -41,7 +41,10 @@ export function UnitEditor({ mode, item, unit, locations, operation, online, can
   const locked = operation.phase === 'pending' || operation.phase === 'uncertain'
   const changed = base ? base.revision !== unit?.revision : baseItem.revision !== item.revision
   const selecting = mode === 'create' || mode === 'move'
-  const stalePath = !sameHoldingPath(sourcePath, currentSource) || selecting && !sameHoldingPath(choice, currentChoice)
+  const staleChoice = selecting && !sameHoldingPath(choice, currentChoice)
+  const stalePath = !sameHoldingPath(sourcePath, currentSource) || staleChoice
+  // Until adoption, currentSource still resolves the old Unit location, not the new one.
+  const comparingMove = changed && mode === 'move'
   const unavailable = currentSource === undefined || selecting && selected !== '' && currentChoice === undefined
   const disabled = !online || !canWrite || locked || changed || stalePath || unavailable
   const allowed = new Set(locations.order.filter((id) => locations.canReceive.get(id) || mode === 'move' && id === base?.location_id))
@@ -95,10 +98,24 @@ export function UnitEditor({ mode, item, unit, locations, operation, online, can
   }
   const title = mode === 'create' ? text.createUnit : mode === 'edit' ? text.editUnit : mode === 'move' ? text.moveUnit : text.statusUnit
   return <>
-    {changed && <Alert className="mb-6 space-y-3 p-4"><AlertTitle>{text.changed}</AlertTitle><AlertDescription className="space-y-3 text-base leading-relaxed"><p>{text.changedHelp}</p><p>{text.ownerProof}{baseItem.revision}；{text.currentVersion}{item.revision}</p>{unit && <><p>{text.unitProof}{base?.revision}；{text.currentVersion}{unit.revision}</p><UnitFields unit={unit} /></>}
+    {changed && <Alert className="mb-6 space-y-3 p-4"><AlertTitle>{text.changed}</AlertTitle><AlertDescription className="min-w-0 space-y-3 text-base leading-relaxed">
+      <p>{mode === 'move' ? text.moveChangedHelp : text.changedHelp}</p>
+      <p>{text.ownerProof}{baseItem.revision}；{text.currentVersion}{item.revision}</p>
+      {unit && <>
+        <p>{text.unitProof}{base?.revision}；{text.currentVersion}{unit.revision}</p>
+        {comparingMove && <>
+          <HoldingPath path={sourcePath} label={text.originalSource} />
+          <HoldingPath path={holdingPath(locations, unit.location_id)} label={text.currentSource} />
+          {staleChoice && <>
+            <p>{currentChoice ? text.pathChanged : text.unavailable}</p>
+            <HoldingPath path={currentChoice} label={text.fields.target_location_id} />
+          </>}
+        </>}
+        <UnitFields unit={unit} />
+      </>}
       <div className="flex flex-wrap gap-2"><Button type="button" variant="outline" disabled={!canWrite || locked || item.tracking_mode !== 'individual'} className={control} onClick={() => adopt(true)}>{text.keepEdits}</Button><Button type="button" variant="outline" disabled={!canWrite || locked || item.tracking_mode !== 'individual'} className={control} onClick={() => adopt(false)}>{text.discardEdits}</Button></div>
     </AlertDescription></Alert>}
-    {(stalePath || unavailable) && <Alert className="mb-6 space-y-3 p-4"><AlertTitle>{unavailable ? text.unavailable : text.pathChanged}</AlertTitle><AlertDescription className="space-y-3 text-base"><HoldingPath path={currentSource} label={text.fields.location_id} />{selecting && <HoldingPath path={currentChoice} label={text.fields.target_location_id} />}<Button type="button" variant="outline" disabled={!canWrite || locked || unavailable} className={control} onClick={recheckPaths}>{text.recheckPaths}</Button></AlertDescription></Alert>}
+    {!comparingMove && (stalePath || unavailable) && <Alert className="mb-6 space-y-3 p-4"><AlertTitle>{unavailable ? text.unavailable : text.pathChanged}</AlertTitle><AlertDescription className="space-y-3 text-base"><HoldingPath path={currentSource} label={text.fields.location_id} />{selecting && <HoldingPath path={currentChoice} label={text.fields.target_location_id} />}<Button type="button" variant="outline" disabled={!canWrite || locked || unavailable} className={control} onClick={recheckPaths}>{text.recheckPaths}</Button></AlertDescription></Alert>}
     <form noValidate aria-busy={operation.phase === 'pending'} onSubmit={form.handleSubmit(submit)} className="min-w-0 space-y-6">
       <FieldSet disabled={locked}><FieldLegend className="text-xl">{title}</FieldLegend><FieldDescription className="text-base">{mode === 'create' ? text.createHelp : mode === 'edit' ? text.editHelp : mode === 'move' ? text.moveHelp : text.statusHelp}</FieldDescription><FieldGroup>
         {(mode === 'create' || mode === 'edit') && <><Controller name="serial_provided" control={form.control} render={({ field }) => <Field><FieldLabel className="flex min-h-12 cursor-pointer items-center gap-3 rounded-md border p-3 text-base"><input ref={field.ref} name={field.name} type="checkbox" checked={field.value} onChange={(event) => field.onChange(event.target.checked)} onBlur={field.onBlur} className="size-5 accent-primary" />{text.providedSerial}</FieldLabel></Field>} />{field('serial_number')}{field('notes')}</>}

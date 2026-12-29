@@ -48,6 +48,8 @@ Each listed Unit or Stock balance with a known location shows its exact location
 
 ### Review, conflicts and uncertain outcomes
 
+If another move changes a Unit while your review is open, the server rejects the old Unit revision. Cancel the rejected review and compare **原先的來源位置** (original source) with **目前的來源位置** (current source). Expand each path to distinguish similarly named locations by code, ID and ancestry. Keep your edited destination or discard it to load the current placement. Neither choice sends a move. Review the new source and destination before confirming again. If the Unit is already there, no move is needed.
+
 A write starts with a visible original-context review, then one explicit confirmation. Both proof scopes and request key remain inspectable. A new editor waits for its first current read instead of adopting stale cached data; later refetches retain its raw inputs. Known Item/Unit changes require an explicit current-versus-draft comparison/adoption. Unit row writes keep their independent proof rather than acquiring an extra Item-counter precondition. Quantity adoption retains raw count text; a changed measurement requires explicit whole-interpretation acknowledgement, never a partial tuple or automatic conversion.
 
 A sent timeout/abort/malformed reply may have committed. Stop waiting does not undo it. The page retains and locks that original command, provides read-only current-state checks and an explicit same-key/body/proof retry, even after the current Unit disappeared. A frozen historical reply is never installed as current holdings; successful confirmation is followed by authoritative reads. Expired/conflicting keys cannot silently become new writes.
