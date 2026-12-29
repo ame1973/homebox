@@ -157,6 +157,11 @@ func TestArchiveEncryptedRoundTrip(t *testing.T) {
 	if _, err = invoke(t, append(stage, "--rehearse-access")...); err == nil {
 		t.Fatal("accepted ambiguous staging mode")
 	}
+	for _, command := range [][]string{verify, stage} {
+		if _, err = invoke(t, append(command, "--docker")...); err == nil {
+			t.Fatal("accepted Docker binding outside a writable drill")
+		}
+	}
 	stage[1] = "prepare-drill"
 	if _, err = invoke(t, stage...); err == nil {
 		t.Fatal("staging consent must not create a writable database")

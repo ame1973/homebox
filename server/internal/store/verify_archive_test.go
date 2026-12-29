@@ -341,6 +341,15 @@ func TestVerifyArchiveMediaCLI(t *testing.T) {
 		t.Fatal("drill did not pass the normal runtime checks")
 	}
 	exercisePreparedDrill(t, ctx, recovered)
+	prepare[9] = archiveScratch(t)
+	docker := append(prepare, "--docker")
+	if result := run(t, docker...); result["docker_media_binding"] != true || result["writable_drill_prepared"] != true {
+		t.Fatal("missing Docker drill report")
+	}
+	if out, err := exec.CommandContext(ctx, binary, prepare...).Output(); err == nil || len(out) != 0 {
+		t.Fatal("rebound an occupied Docker drill to the host")
+	}
+	checkDockerDrillBinding(t, ctx, filepath.Join(prepare[9], "recovered", "drill", drillDatabase))
 	// Exercise a separate, disposable database recovered from the verified
 	// encrypted copy, then verify a new archive after movement and restart.
 	moved, objects := exerciseRecoveredInventory(t, ctx, copyPath, databaseDigest, []byte(hex.EncodeToString(secret[:])))

@@ -44,7 +44,7 @@ Usage:
   homebox db stage-archive --archive PATH --sha256 TRUSTED_DIGEST --key-file PRIVATE_FILE
                            --scratch EMPTY_PRIVATE_DIR --confirm STAGE_UNENCRYPTED_COPY [--timeout DURATION]
   homebox db prepare-drill --archive PATH --sha256 TRUSTED_DIGEST --key-file PRIVATE_FILE
-                           --scratch EMPTY_PRIVATE_DIR --confirm PREPARE_WRITABLE_DRILL [--timeout DURATION]
+                           --scratch EMPTY_PRIVATE_DIR --confirm PREPARE_WRITABLE_DRILL [--docker] [--timeout DURATION]
   homebox auth bootstrap --output PRIVATE_FILE [--database PATH] [--timeout DURATION]
   homebox auth reset-password --output PRIVATE_FILE --confirm RESET_PASSWORD
                               [--database PATH] [--timeout DURATION]

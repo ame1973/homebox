@@ -250,7 +250,9 @@ Use `db prepare-drill` **instead of** `db stage-archive` when a separate writabl
 Require zero exit status, `writable_drill_prepared: true` and the normal staging checks above before continuing. On failure, quarantine the whole workspace as for staging. The operation publishes both copies together without replacing an existing directory:
 
 - `recovered/homebox.sqlite` and `recovered/objects` are the read-only checkpoint to recheck with `db verify-media`.
-- `recovered/drill/homebox.sqlite` is the **only** writable database. Its `.media` sibling has independent files and fresh owner markers bound to that exact path and database inode. Do not move the directory, change the mount path, remove markers, or mix either copy with another installation.
+- `recovered/drill/homebox.sqlite` is the **only** writable database. Its `.media` sibling has independent files and fresh owner markers bound to the new database device, inode and exact absolute path (the host path by default). Do not move the directory, change the mount path, remove markers, or mix either copy with another installation.
+
+For a [Docker drill](container.md#rehearse-encrypted-recovery-in-docker), add `--docker` **when preparing the new workspace**. It binds the new media to `/data/homebox.sqlite` instead of the host path and reports `docker_media_binding: true`. It does not write to the host's `/data`, change existing markers or relax runtime checks. Use the linked container procedure instead of the host-only check that follows. Preparing for the wrong path requires a fresh workspace and the original verified archive.
 
 ```sh
 DRILL_DB="$STAGE/recovered/drill/homebox.sqlite"

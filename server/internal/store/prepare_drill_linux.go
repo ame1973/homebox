@@ -17,9 +17,14 @@ import (
 
 // PrepareRecoveryDrill publishes an independent writable copy alongside a
 // read-only checkpoint. The input is always a verified archive, not an
-// arbitrary database or a previously staged directory.
-func PrepareRecoveryDrill(ctx context.Context, path, digest, scratch string, decrypt ArchiveDecrypt) (RecoveryArchiveReport, error) {
-	return processRecoveryArchive(ctx, path, digest, scratch, decrypt, prepareDrill)
+// arbitrary database or a previously staged directory. Docker selects the
+// fixed Compose path for the new markers, never a host output location.
+func PrepareRecoveryDrill(ctx context.Context, path, digest, scratch string, docker bool, decrypt ArchiveDecrypt) (RecoveryArchiveReport, error) {
+	mode := prepareDrill
+	if docker {
+		mode = prepareDockerDrill
+	}
+	return processRecoveryArchive(ctx, path, digest, scratch, decrypt, mode)
 }
 
 const drillDatabase = "homebox.sqlite"
@@ -71,7 +76,7 @@ func copyDrillMember(ctx context.Context, src, dst *os.File, name, digest string
 	return openedPrivateFileIdentity(output)
 }
 
-func buildRecoveryDrill(ctx context.Context, tx *sql.Tx, checkpoint, source *os.File, base, scratch, digest string) (finalErr error) {
+func buildRecoveryDrill(ctx context.Context, tx *sql.Tx, checkpoint, source *os.File, base, scratch, digest string, docker bool) (finalErr error) {
 	instance, err := mediaInstance(ctx, tx)
 	if err != nil {
 		return err
@@ -85,9 +90,12 @@ func buildRecoveryDrill(ctx context.Context, tx *sql.Tx, checkpoint, source *os.
 	if err != nil {
 		return err
 	}
-	// The parent will be renamed once, without replacement, on this filesystem.
-	// Bind fresh markers to that final absolute path and the new inode only.
+	// Bind only the newly created inode to the exact path the service will
+	// open. All filesystem operations stay under the private workspace.
 	finalPath := filepath.Join(scratch, "recovered", "drill", drillDatabase)
+	if docker {
+		finalPath = "/data/" + drillDatabase
+	}
 	root, err := newRecoveryDirectory(dir, drillDatabase+".media")
 	if err != nil {
 		return err

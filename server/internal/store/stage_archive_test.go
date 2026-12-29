@@ -153,7 +153,7 @@ func TestStageArchivePreservesCompetingTargetAndWithholdsPartialCopies(t *testin
 			case "counts":
 				report.Links++
 			}
-			err = stageVerifiedCopy(work, root, dir, tar.NewReader(bytes.NewReader(data)), report, true)
+			err = stageVerifiedCopy(work, root, dir, tar.NewReader(bytes.NewReader(data)), report, prepareDrill)
 			if err == nil {
 				t.Fatal("published incomplete or conflicting copy")
 			}
@@ -166,5 +166,28 @@ func TestStageArchivePreservesCompetingTargetAndWithholdsPartialCopies(t *testin
 				t.Fatal("partial copy published", err)
 			}
 		})
+	}
+}
+
+func checkDockerDrillBinding(t *testing.T, ctx context.Context, path string) {
+	t.Helper()
+	db, err := Open(ctx, Config{Path: path})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+	instance, err := mediaInstance(ctx, db.db)
+	if err != nil {
+		t.Fatal(err)
+	}
+	root := path + ".media"
+	for role, dir := range map[string]string{"root": root, "objects": filepath.Join(root, "objects"), "staging": filepath.Join(root, "staging")} {
+		marker, err := os.ReadFile(filepath.Join(dir, mediaOwnerName))
+		if err != nil || !bytes.Equal(marker, mediaOwnerBytes(instance, "/data/homebox.sqlite", db.fileID, role)) {
+			t.Fatalf("incorrect Docker %s binding: %v", role, err)
+		}
+	}
+	if storage, err := db.openMediaStorage(ctx); !errors.Is(err, ErrUnsafePath) || storage != nil {
+		t.Fatal("Docker-bound storage must not open at the host path", err)
 	}
 }

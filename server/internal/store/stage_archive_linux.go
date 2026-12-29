@@ -54,7 +54,7 @@ func writeRecoveryMember(ctx context.Context, dir *os.File, name string, src io.
 
 // The first pass already compared the complete canonical archive. Replay only
 // the anonymous verified bytes, never a reopened input or operator pathname.
-func stageVerifiedCopy(ctx context.Context, scratch string, root *os.File, reader *tar.Reader, expected RecoveryArchiveReport, drill bool) (finalErr error) {
+func stageVerifiedCopy(ctx context.Context, scratch string, root *os.File, reader *tar.Reader, expected RecoveryArchiveReport, mode archiveMode) (finalErr error) {
 	if err := requireMediaDirectoryBinding(scratch, root); err != nil {
 		return err
 	}
@@ -129,8 +129,8 @@ func stageVerifiedCopy(ctx context.Context, scratch string, root *os.File, reade
 		if err != nil || inventory != expected.Inventory {
 			return errors.Join(ErrDomainState, err)
 		}
-		if drill {
-			return buildRecoveryDrill(ctx, tx, dir, objects, base, scratch, digest)
+		if mode.writableDrill() {
+			return buildRecoveryDrill(ctx, tx, dir, objects, base, scratch, digest, mode == prepareDockerDrill)
 		}
 		return nil
 	})

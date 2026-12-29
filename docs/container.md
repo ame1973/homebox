@@ -112,3 +112,32 @@ The test mounts a new disposable `.gallerygo` directory at `/data`. It seeds one
 On 2026-12-29 the single-image photo drill passed on the same development engine using the `ecf3369` runtime described above. The separate two-image rollback drill ran without the photo fixture. Neither test proves recovery on another host or automatic rebinding after moving a database.
 
 The test creates a random Compose project and private temporary directories with synthetic data and a short-lived test certificate. It binds HTTPS to loopback, stops its own container, and removes its own project network and temporary files. It does not push an image or test other hosts. The test's `docker compose down` is scoped to the random project and does not request volume deletion. Inspect the test and local Docker configuration before running it; Docker privileges are security-sensitive.
+
+### Rehearse encrypted recovery in Docker
+
+Use a separate disposable Compose project, a matching local image and offline CLI, and a private loopback HTTPS origin. Do not reuse a live project, origin, data directory, browser profile or TLS directory. Follow the [writable drill prerequisites](database.md#prepare-a-writable-recovery-drill) including the empty private `.gallerygo` workspace, 64 MiB database limit, space checks and separately trusted ciphertext digest. With GnuPG on the maintenance host, run as the same non-root UID used by Compose:
+
+```sh
+./bin/homebox db prepare-drill --docker --archive "$ARCHIVE" --sha256 "$EXPECTED_SHA256" \
+  --key-file "$KEY_FILE" --scratch "$STAGE" --confirm PREPARE_WRITABLE_DRILL --timeout 10m
+```
+
+1. Require success, `archive_verified`, `unencrypted_copy_staged`, `writable_drill_prepared` and `docker_media_binding` all true. Check the reported inventory and media counts. Recheck the read-only checkpoint with `db verify-media` as in [Database Operations](database.md). Both copies are sensitive plaintext.
+2. In a clean shell, use the [local configuration](#local-configuration) with a unique unused project name, a free loopback port and matching trusted origin. Set `HOMEBOX_DATA_DIR` to the absolute **`$STAGE/recovered/drill`** directory only. Never mount its parent, the key, archive, source installation or checkpoint. Check the resolved configuration and exact local image before starting. The mount must expose the same database device and inode at `/data/homebox.sqlite`. A healthy server alone cannot prove this.
+3. Run the following with `DRILL_PROJECT` set to that unused name. Stop on any error. Require the expected schema, integrity `ok`, foreign keys enabled and WAL mode. Do **not** migrate or bootstrap the restored database.
+
+```sh
+docker compose -p "$DRILL_PROJECT" config -q
+docker compose -p "$DRILL_PROJECT" run --rm -T --no-deps --pull never homebox db check --database /data/homebox.sqlite
+docker compose -p "$DRILL_PROJECT" up -d --no-build --pull never homebox
+```
+
+4. Verify actual mounts, non-root identity and health. Sign in afresh, compare locations, balances and linked photos including the actual bytes, make a reviewed test movement, restart and check again. Stop the drill project and repeat `db verify-media` on the untouched checkpoint. If any check fails, isolate the workspace; never replace markers or bypass storage checks. Do not merge test writes into live data.
+
+For an automated synthetic run with a trusted matching CLI and local image:
+
+```sh
+.venv/bin/python -I tests/container_smoke.py --recovery /absolute/path/to/homebox UNIQUE_LOCAL_IMAGE_TAG
+```
+
+The test stops its own fixture, snapshots it, encrypts the snapshot and referenced PNG, copies the ciphertext with `db copy-archive` and moves the stopped source aside. It uses the original digest, checks rejection of the pre-backup session on the same test origin, signs in again and verifies the Item link, exact PNG, stock transfer and restart. On 2026-12-29 this passed on local Linux amd64 using offline host-built binaries and the unchanged `ecf3369` frontend in a scratch image. This is not a standard multi-stage build, an upload, independent key custody, off-host recovery or a production cutover.

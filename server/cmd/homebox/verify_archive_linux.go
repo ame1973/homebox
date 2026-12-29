@@ -31,7 +31,10 @@ func verifyArchiveCommand(ctx context.Context, verb string, args []string, stdou
 	digest := flags.String("sha256", "", "Trusted archive_sha256 saved separately at creation")
 	keyFile := flags.String("key-file", "", "Separate private archive key file")
 	scratch := flags.String("scratch", "", "Empty private .gallerygo in a disposable local source")
-	var rehearse bool
+	var rehearse, docker bool
+	if drill {
+		flags.BoolVar(&docker, "docker", false, "Bind new drill media to the Compose database at /data/homebox.sqlite")
+	}
 	if !stage {
 		flags.BoolVar(&rehearse, "rehearse-access", false, "Rehearse session revocation and epoch rotation in memory (database up to 64 MiB)")
 	}
@@ -69,7 +72,7 @@ func verifyArchiveCommand(ctx context.Context, verb string, args []string, stdou
 	}
 	var report store.RecoveryArchiveReport
 	if drill {
-		report, err = store.PrepareRecoveryDrill(ctx, path, *digest, *scratch, decrypt)
+		report, err = store.PrepareRecoveryDrill(ctx, path, *digest, *scratch, docker, decrypt)
 	} else if stage {
 		report, err = store.StageRecoveryArchive(ctx, path, *digest, *scratch, decrypt)
 	} else {
@@ -89,6 +92,7 @@ func verifyArchiveCommand(ctx context.Context, verb string, args []string, stdou
 		AccessRehearsed bool `json:"access_reset_rehearsed,omitempty"`
 		Staged          bool `json:"unencrypted_copy_staged,omitempty"`
 		Drill           bool `json:"writable_drill_prepared,omitempty"`
+		Docker          bool `json:"docker_media_binding,omitempty"`
 		store.RecoveryArchiveReport
-	}{true, rehearse, stage, drill, report})
+	}{true, rehearse, stage, drill, docker, report})
 }

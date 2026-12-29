@@ -47,7 +47,12 @@ const (
 	rehearseOnly
 	stageCheckpoint
 	prepareDrill
+	prepareDockerDrill
 )
+
+func (mode archiveMode) writableDrill() bool {
+	return mode == prepareDrill || mode == prepareDockerDrill
+}
 
 func processRecoveryArchive(ctx context.Context, path, digest, scratch string, decrypt ArchiveDecrypt, mode archiveMode) (report RecoveryArchiveReport, finalErr error) {
 	if err := ctx.Err(); err != nil {
@@ -97,7 +102,7 @@ func processRecoveryArchive(ctx context.Context, path, digest, scratch string, d
 	}
 	// Keep extra headroom for the independent writable database and objects.
 	factor := uint64(2)
-	if mode == prepareDrill {
+	if mode.writableDrill() {
 		factor++
 	}
 	if err = requireSpace(scratch, uint64(size)*factor, defaultReserveBytes); err != nil {
@@ -135,8 +140,8 @@ func processRecoveryArchive(ctx context.Context, path, digest, scratch string, d
 		return report, err
 	}
 	reader := tar.NewReader(io.NewSectionReader(plain, 0, info.Size()))
-	if mode == stageCheckpoint || mode == prepareDrill {
-		err = stageVerifiedCopy(ctx, scratch, dir, reader, report, mode == prepareDrill)
+	if mode == stageCheckpoint || mode.writableDrill() {
+		err = stageVerifiedCopy(ctx, scratch, dir, reader, report, mode)
 	} else if mode == rehearseOnly {
 		err = resetArchiveCopy(ctx, reader, report.Inventory, nil)
 	}

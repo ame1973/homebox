@@ -3,6 +3,7 @@
 
 Pass one local image, or two (previous then candidate) for a same-schema round trip.
 Use --photo only with images supporting authenticated original reads.
+Use --recovery with an absolute trusted CLI path and one matching image.
 This never uses the repository's data directory or an existing Compose project.
 """
 
@@ -12,6 +13,7 @@ import http.cookiejar
 import json
 import os
 from pathlib import Path
+import secrets
 import shutil
 import socket
 import sqlite3
@@ -143,7 +145,64 @@ def seed_photo(data):
     return png
 
 
-def main(image, candidate=None, *, photo=False):
+def prepare_recovery(binary, root, source):
+    # Host maintenance only. Keep the key, GnuPG home, encrypted copy and
+    # read-only checkpoint outside both service mounts.
+    home, keys, destination = root / "gnupg", root / "keys", root / "copy"
+    workspace = root / "restore" / ".gallerygo"
+    for folder in (home, keys, destination, workspace.parent, workspace):
+        folder.mkdir(mode=0o700)
+    key = keys / "drill.key"
+    key.touch(mode=0o600, exist_ok=False)
+    key.write_text(secrets.token_hex(32), encoding="ascii")
+
+    def offline(verb, *args):
+        try:
+            result = run([binary, "db", verb, *args, "--timeout", "15s"],
+                         env={"GNUPGHOME": str(home)}, timeout=20)
+            return json.loads(result.stdout)
+        except (OSError, RuntimeError, subprocess.TimeoutExpired, ValueError):
+            raise RuntimeError(f"private recovery fixture failed at db {verb}") from None
+
+    def check_media(report):
+        expect(report["original_references"] == 1 and report["owner_links"] == 1
+               and report["thumbnail_references"] == 0, "unexpected recovery media claims")
+
+    snapshot = offline("snapshot", "--database", source / "homebox.sqlite", "--confirm", "DATABASE_ONLY")
+    expect(snapshot["media_rows"] == 1 and snapshot["pending_media_objects"] == 0, "unexpected snapshot")
+    archive = offline("archive", "--snapshot", snapshot["snapshot_path"], "--objects", source / "homebox.sqlite.media/objects",
+                      "--key-file", key, "--confirm", "ENCRYPT_PRIVATE_DATA")
+    expect(archive["stream_round_trip"] is True, "archive readback failed")
+    digest = archive["archive_sha256"]
+    copied = offline("copy-archive", "--archive", archive["archive_path"], "--sha256", digest,
+                     "--destination", destination, "--confirm", "COPY_CIPHERTEXT")
+    expect(copied["copy_verified"] is True and copied["archive_sha256"] == digest, "handoff failed")
+    # Move only this stopped synthetic installation, including its snapshot
+    # and first ciphertext. Recover using the copy and original digest alone.
+    (root / "offline").mkdir(mode=0o700)
+    source.rename(root / "offline" / ".gallerygo")
+    report = offline("prepare-drill", "--docker", "--archive", destination / "recovery.tar.gpg", "--sha256", digest,
+                     "--key-file", key, "--scratch", workspace, "--confirm", "PREPARE_WRITABLE_DRILL")
+    expect(all(report[field] is True for field in ("archive_verified", "unencrypted_copy_staged",
+               "writable_drill_prepared", "docker_media_binding")), "missing Docker drill proof")
+    check_media(report)
+    base = workspace / "recovered"
+    marker = base / "homebox.sqlite.sha256"
+    original_marker = marker.read_bytes()
+
+    def verify_checkpoint():
+        check_media(offline("verify-media", "--snapshot", base / "homebox.sqlite", "--objects", base / "objects"))
+        expect(marker.read_bytes() == original_marker, "recovery checkpoint changed")
+
+    verify_checkpoint()
+    return base / "drill", verify_checkpoint
+
+
+def main(image, candidate=None, *, photo=False, recovery=None):
+    if recovery is not None:
+        expect(candidate is None and Path(recovery).is_absolute() and os.access(recovery, os.X_OK),
+               "recovery requires an absolute trusted CLI path and one matching image")
+        photo = True
     if os.geteuid() <= 0 or os.getegid() <= 0:
         raise RuntimeError("run the smoke test as a non-root user and group")
     project = "homebox-smoke-" + uuid.uuid4().hex
@@ -203,12 +262,12 @@ def main(image, candidate=None, *, photo=False):
             migrated = json.loads(run([*cli, "db", "migrate", *database], env=env, timeout=120).stdout)
             schema = migrated["migration"]["to_version"]
             check_database(migrated["database"], schema)
-            original_db = database_identity(data)
+            mounted_db = database_identity(data)
             png = seed_photo(data) if photo else None
 
             def verify_storage(details):
                 check_mounts(details["Mounts"], data, tls)
-                expect(database_identity(data) == original_db, "mounted database identity changed")
+                expect(database_identity(data) == mounted_db, "mounted database identity changed")
 
             if candidate is not None:
                 reject_newer_schema(cli, env, data, schema)
@@ -332,11 +391,15 @@ def main(image, candidate=None, *, photo=False):
                                csrf=csrf, revision=media["revision"])
                 request("GET", content, request_origin="https://example.invalid", expected_status=403)
                 verify_photo()
-            run([*compose, "restart", "homebox"], env=env, timeout=90)
-            wait_healthy()
-            verify_storage(inspect())
-            if photo:
-                verify_photo()
+
+            def restart():
+                run([*compose, "restart", "homebox"], env=env, timeout=90)
+                wait_healthy()
+                verify_storage(inspect())
+                if photo:
+                    verify_photo()
+
+            restart()
 
             def verify_holdings(expected):
                 current = request("GET", f"/api/v1/items/{item['id']}")
@@ -352,25 +415,41 @@ def main(image, candidate=None, *, photo=False):
             original_revision = verify_holdings(original)
             print("PASS: explicit migration, non-root private HTTPS, session, CSRF/origin, nested inventory and restart")
 
-            def replace(identity):
-                select(identity)
+            def stop():
                 expect_locked()
                 run(["docker", "stop", "--time", "15", container_id], env=env, timeout=30)
                 expect(inspect()["State"]["ExitCode"] == 0, "unclean server shutdown")
+
+            def replace(identity, *, restore=False):
+                nonlocal data, mounted_db
+                select(identity)
+                stop()
+                verify_checkpoint = None
+                if restore:
+                    data, verify_checkpoint = prepare_recovery(recovery, root, data)
+                    env["HOMEBOX_DATA_DIR"] = str(data)
+                    recovered_db = database_identity(data)
+                    expect(recovered_db != mounted_db, "recovery reused the source database")
+                    mounted_db = recovered_db
                 # Never migrate an existing database in this same-schema drill.
                 checked = run([*cli, "db", "check", *database], env=env)
                 check_database(json.loads(checked.stdout), schema)
                 start(identity)
+                if restore:
+                    expect(any(cookie.name == "homebox_session" for cookie in cookies), "missing pre-backup session")
+                    require_anonymous_rejection()
                 cookies.clear()
                 require_anonymous_rejection()
                 request("POST", "/api/v1/auth/login", payload={"username": "fixture-owner", "password": "fixture-new-password"})
                 if photo:
+                    request("GET", content, request_origin="https://example.invalid", expected_status=403)
                     verify_photo()
-                return request("GET", "/api/v1/auth/csrf")["token"]
+                return request("GET", "/api/v1/auth/csrf")["token"], verify_checkpoint
 
-            if candidate is not None:
-                csrf = replace(candidate)
+            if candidate is not None or recovery is not None:
+                csrf, checkpoint = replace(candidate or previous, restore=recovery is not None)
                 revision = verify_holdings(original)
+                expect(revision == original_revision, "replacement changed the Item revision")
                 request("POST", "/api/v1/stock/transfer", payload={
                     "item_id": item["id"], "source_location_id": box["id"],
                     "target_location_id": room["id"], "quantity_base": 500,
@@ -378,20 +457,30 @@ def main(image, candidate=None, *, photo=False):
                 moved = {box["id"]: 1000, room["id"]: 500}
                 changed = verify_holdings(moved)
                 expect(changed > revision, "transfer did not advance the Item revision")
-                replace(previous)
-                expect(verify_holdings(moved) == changed, "rollback lost the candidate Item revision")
-                print(f"PASS: distinct local images, schema {schema}, offline checks, transfer and image-only rollback")
+                if recovery is not None:
+                    restart()
+                    expect(verify_holdings(moved) == changed, "recovered transfer lost on restart")
+                    stop()
+                    checkpoint()
+                    print("PASS: local encrypted copy, Docker drill, old session rejection, fresh login, transfer, restart and unchanged checkpoint")
+                    print("NOT VERIFIED: image upgrade or rollback")
+                else:
+                    replace(previous)
+                    expect(verify_holdings(moved) == changed, "rollback lost the candidate Item revision")
+                    print(f"PASS: distinct local images, schema {schema}, offline checks, transfer and image-only rollback")
             else:
                 replace(previous)
                 expect(verify_holdings(original) == original_revision, "recreation changed the Item revision")
                 print("PASS: same-image recreation, offline database check and fresh login with persistent inventory")
                 print("NOT VERIFIED: image upgrade or rollback")
-            print("PASS: expected writable data and read-only TLS bind mounts, same private database inode")
+            print("PASS: expected writable data and read-only TLS bind mounts, stable database inode per installation")
             if photo:
                 print("PASS: synthetic private PNG and Item link persisted; anonymous and cross-origin reads rejected")
             else:
                 print("NOT VERIFIED: private photo persistence (use --photo with a compatible image)")
-            print("NOT VERIFIED: schema changes, other Docker hosts, external HTTPS, upload, backup/restore and physical devices")
+            if recovery is None:
+                print("NOT VERIFIED: encrypted recovery (use --recovery with a matching host CLI)")
+            print("NOT VERIFIED: schema changes, other Docker hosts, external HTTPS, upload, off-host recovery, cutover and physical devices")
         finally:
             if container_id:
                 run(["docker", "stop", "--time", "15", container_id], env=env, timeout=30, expected=None)
@@ -402,9 +491,13 @@ def main(image, candidate=None, *, photo=False):
 
 if __name__ == "__main__":
     args = sys.argv[1:]
+    recovery = None
+    if args[:1] == ["--recovery"] and len(args) == 3:
+        recovery, args = args[1], args[2:]
     photo = args[:1] == ["--photo"]
     if photo:
         args = args[1:]
     if len(args) not in (1, 2) or any(arg.startswith("-") for arg in args):
-        raise SystemExit("usage: python tests/container_smoke.py [--photo] LOCAL_IMAGE [LOCAL_CANDIDATE]")
-    main(*args, photo=photo)
+        raise SystemExit("usage: python tests/container_smoke.py [--photo] LOCAL_IMAGE [LOCAL_CANDIDATE]"
+                         " | --recovery ABSOLUTE_CLI LOCAL_IMAGE")
+    main(*args, photo=photo, recovery=recovery)
