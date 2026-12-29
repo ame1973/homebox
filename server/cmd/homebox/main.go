@@ -37,6 +37,8 @@ Usage:
   homebox db verify-media --snapshot PATH --objects DIR [--timeout DURATION]
   homebox db archive --snapshot PATH --objects DIR --key-file PRIVATE_FILE
                      --confirm ENCRYPT_PRIVATE_DATA [--timeout DURATION]
+  homebox db copy-archive --archive PATH --sha256 TRUSTED_DIGEST --destination EMPTY_PRIVATE_DIR
+                          --confirm COPY_CIPHERTEXT [--timeout DURATION]
   homebox db verify-archive --archive PATH --sha256 TRUSTED_DIGEST --key-file PRIVATE_FILE
                             --scratch EMPTY_PRIVATE_DIR --confirm VERIFY_PRIVATE_DATA [--rehearse-access] [--timeout DURATION]
   homebox db stage-archive --archive PATH --sha256 TRUSTED_DIGEST --key-file PRIVATE_FILE
@@ -88,6 +90,9 @@ func run(ctx context.Context, args []string, stdout, stderr io.Writer) (finalErr
 	verb := args[1]
 	if verb == "verify-archive" || verb == "stage-archive" || verb == "prepare-drill" {
 		return verifyArchiveCommand(ctx, verb, args[2:], stdout, stderr)
+	}
+	if verb == "copy-archive" {
+		return copyArchiveCommand(ctx, args[2:], stdout, stderr)
 	}
 	if verb == "archive" {
 		return archiveCommand(ctx, args[2:], stdout, stderr)

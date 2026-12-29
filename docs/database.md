@@ -178,6 +178,21 @@ Format 1 contains `db/homebox.sqlite`, its regenerated `db/homebox.sqlite.sha256
 
 Do not directly extract a received archive into a live data directory or reuse restored sessions. This command neither transfers a copy off-host nor performs a restore.
 
+## Copy an encrypted archive for handoff
+
+Use `db copy-archive` on a trusted Linux host to prepare one ciphertext file for transport or to copy a returned file into private local storage. Set `ARCHIVE` to the absolute path of the `.tar.gpg` file and `EXPECTED_SHA256` to the original `archive_sha256` recorded independently after successful `db archive` creation. **Never supply a checksum calculated from an untrusted file.** This keyless operation checks byte equality, not whether an arbitrary input is encrypted or recoverable.
+
+Set `DESTINATION` to the absolute path of a new, empty, owner-only `0700` directory outside the checkout, public frontend, source data and key directories. Use stable, canonical paths without symlinks or concurrent writers. The input must be a single-link regular file owned by the operator, mode `0400` or `0600`, at most 64 GiB. The destination needs local locking, `O_TMPFILE`, no-replace linking, file and directory sync, and free space of at least twice the file size plus 16 MiB. Confirm the intended volume is mounted first; an ordinary directory on the source disk is not independent storage.
+
+```sh
+./bin/homebox db copy-archive --archive "$ARCHIVE" --sha256 "$EXPECTED_SHA256" \
+  --destination "$DESTINATION" --confirm COPY_CIPHERTEXT --timeout 10m
+```
+
+The command checks the source before copying, syncs and hashes the full temporary copy, then publishes `recovery.tar.gpg` with mode `0600` without replacing an existing name. It does not open the decryption key, copy neighboring files or contact another host. Require a zero exit status, `copy_verified: true` and the expected `archive_sha256`. A late sync or reporting failure can leave a named file: preserve it, investigate, and use a new directory for any retry. Keep the previous verified backup.
+
+Transfer only `recovery.tar.gpg` through an approved channel to independent storage. Keep the trusted digest and key separately. Retrieve a fresh copy from that storage and follow the verification and isolated drill below. A local readback is not evidence of off-host delivery, retention, independent key custody or successful recovery.
+
 ## Verify a returned encrypted recovery set
 
 Use a trusted host and the matching binary. Copy the encrypted file to a private local directory as an owner-only, single-link `0400` or `0600` file. Set `ARCHIVE` to that copy and `EXPECTED_SHA256` to the **original, separately protected** `archive_sha256`. Never compute the expected value from a received file or trust a checksum delivered alongside it. If there is no trusted record, do not run this procedure on an unknown archive. Use the separate original `KEY_FILE` as above.

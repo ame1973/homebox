@@ -75,10 +75,9 @@ func processRecoveryArchive(ctx context.Context, path, digest, scratch string, d
 			report = RecoveryArchiveReport{}
 		}
 	}()
-	var st unix.Stat_t
-	if err = unix.Fstat(int(input.Fd()), &st); err != nil || st.Mode&unix.S_IFMT != unix.S_IFREG || st.Nlink != 1 || st.Uid != uint32(os.Geteuid()) ||
-		(st.Mode&0o7777 != 0o400 && st.Mode&0o7777 != 0o600) || st.Size <= 0 || st.Size > maxArchiveBytes {
-		return report, ErrUnsafePath
+	st, err := archiveInputStat(input)
+	if err != nil {
+		return report, err
 	}
 	size := st.Size
 	dir, err := openPrivateMediaDirectory(scratch)
@@ -142,6 +141,15 @@ func processRecoveryArchive(ctx context.Context, path, digest, scratch string, d
 		err = resetArchiveCopy(ctx, reader, report.Inventory, nil)
 	}
 	return report, err
+}
+
+func archiveInputStat(input *os.File) (unix.Stat_t, error) {
+	var st unix.Stat_t
+	if err := unix.Fstat(int(input.Fd()), &st); err != nil || st.Mode&unix.S_IFMT != unix.S_IFREG || st.Nlink != 1 || st.Uid != uint32(os.Geteuid()) ||
+		(st.Mode&0o7777 != 0o400 && st.Mode&0o7777 != 0o600) || st.Size <= 0 || st.Size > maxArchiveBytes {
+		return unix.Stat_t{}, ErrUnsafePath
+	}
+	return st, nil
 }
 
 func copyArchiveBytes(ctx context.Context, dst io.Writer, src io.Reader, size int64) error {

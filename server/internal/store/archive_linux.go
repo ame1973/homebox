@@ -21,7 +21,12 @@ import (
 // PublishRecoveryArchive makes only verified ciphertext visible, with no
 // replace or unlink of an existing name, even if encryption is interrupted.
 func PublishRecoveryArchive(ctx context.Context, snapshot string, encrypt func(*os.File) error) (finalErr error) {
-	parent := filepath.Dir(snapshot)
+	return publishArchive(ctx, filepath.Dir(snapshot), filepath.Base(snapshot)+".tar.gpg", func(_ *os.File, file *os.File) error {
+		return encrypt(file)
+	})
+}
+
+func publishArchive(ctx context.Context, parent, name string, write func(dir, file *os.File) error) (finalErr error) {
 	resolved, err := filepath.EvalSymlinks(parent)
 	if err != nil || resolved != parent {
 		return ErrUnsafePath
@@ -36,7 +41,6 @@ func PublishRecoveryArchive(ctx context.Context, snapshot string, encrypt func(*
 	if err = unix.Fstat(fd, &st); err != nil || st.Mode&0o7777 != 0o700 || st.Uid != uint32(os.Geteuid()) {
 		return ErrUnsafePath
 	}
-	name := filepath.Base(snapshot) + ".tar.gpg"
 	if err = unix.Fstatat(fd, name, &st, unix.AT_SYMLINK_NOFOLLOW); !errors.Is(err, unix.ENOENT) {
 		return os.ErrExist
 	}
@@ -46,7 +50,7 @@ func PublishRecoveryArchive(ctx context.Context, snapshot string, encrypt func(*
 	}
 	file := os.NewFile(uintptr(tmp), "encrypted-archive")
 	defer func() { finalErr = errors.Join(finalErr, file.Close()) }()
-	if err = encrypt(file); err != nil {
+	if err = write(dir, file); err != nil {
 		return err
 	}
 	if err = unix.Fstat(tmp, &st); err != nil || st.Nlink != 0 || st.Size <= 0 || st.Mode&0o7777 != 0o600 {
@@ -61,7 +65,17 @@ func PublishRecoveryArchive(ctx context.Context, snapshot string, encrypt func(*
 	if err = linkAnonymousMediaFD(file, dir, name); err != nil {
 		return err
 	}
-	return dir.Sync()
+	if err = dir.Sync(); err != nil {
+		return err
+	}
+	var published unix.Stat_t
+	if err = unix.Fstat(tmp, &published); err != nil || published.Nlink != 1 || published.Size != st.Size || published.Mode != st.Mode || published.Uid != uint32(os.Geteuid()) {
+		return ErrUnsafePath
+	}
+	if err = requireRecoveryName(dir, name, &published); err != nil {
+		return err
+	}
+	return requireMediaDirectoryBinding(parent, dir)
 }
 
 type archiveEntry struct {

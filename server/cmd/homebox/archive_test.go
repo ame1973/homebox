@@ -58,6 +58,36 @@ func randBytes(t *testing.T) []byte {
 	return b
 }
 
+func TestCopyArchiveCommandRequiresExplicitHandoff(t *testing.T) {
+	source := filepath.Join(privateDirectory(t), "source.tar.gpg")
+	destination := privateDirectory(t)
+	data := []byte("fixture")
+	if err := os.WriteFile(source, data, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	sum := sha256.Sum256(data)
+	args := []string{"db", "copy-archive", "--archive", source, "--sha256", hex.EncodeToString(sum[:]), "--destination", destination, "--confirm", "COPY_CIPHERTEXT"}
+	for _, extra := range [][]string{{"--timeout", "0s"}, {"--key-file", "unused"}, {"extra"}, {"--confirm", "ENCRYPT_PRIVATE_DATA"}} {
+		if _, err := invoke(t, append(args, extra...)...); err == nil {
+			t.Fatal("invalid arguments accepted")
+		}
+	}
+	if _, err := invoke(t, args[:8]...); err == nil {
+		t.Fatal("missing consent accepted")
+	}
+	if err := run(t.Context(), args, failedOutput{}, io.Discard); !errors.Is(err, io.ErrClosedPipe) {
+		t.Fatal("lost report ignored", err)
+	}
+	var out, diagnostic bytes.Buffer
+	err := run(t.Context(), args, &out, &diagnostic)
+	if err == nil || out.Len() != 0 || diagnostic.Len() != 0 || bytes.Contains([]byte(err.Error()), []byte(destination)) {
+		t.Fatal("repeat copy returned success or private diagnostic")
+	}
+	if saved, err := os.ReadFile(filepath.Join(destination, "recovery.tar.gpg")); err != nil || !bytes.Equal(saved, data) {
+		t.Fatal("lost report must not remove or replace the copy", err)
+	}
+}
+
 func TestArchiveEncryptedRoundTrip(t *testing.T) {
 	if _, err := os.Stat("/usr/bin/gpg"); errors.Is(err, os.ErrNotExist) {
 		t.Skip("GnuPG not installed")

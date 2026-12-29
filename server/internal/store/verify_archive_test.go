@@ -272,7 +272,8 @@ func TestVerifyArchiveMediaCLI(t *testing.T) {
 		}
 		return result
 	}
-	copyPath := filepath.Join(privateTempDir(t), "returned.tar.gpg")
+	destination := privateTempDir(t)
+	copyPath := filepath.Join(destination, "recovery.tar.gpg")
 	var sourceObjects, sourceSnapshot, databaseDigest, archiveDigest string
 	// Let the subtest's temporary directories expire before recovery. Only
 	// the encrypted copy, key and trusted digests survive outside the source.
@@ -281,12 +282,10 @@ func TestVerifyArchiveMediaCLI(t *testing.T) {
 		sourceObjects, sourceSnapshot, databaseDigest = objects, snapshot.Path, snapshot.SHA256
 		archive := run(t, "db", "archive", "--snapshot", snapshot.Path, "--objects", objects, "--key-file", key, "--confirm", "ENCRYPT_PRIVATE_DATA")
 		archiveDigest = archive["archive_sha256"].(string)
-		ciphertext, err := os.ReadFile(archive["archive_path"].(string))
-		if err != nil {
-			t.Fatal(err)
-		}
-		if err := os.WriteFile(copyPath, ciphertext, 0o400); err != nil {
-			t.Fatal(err)
+		copied := run(t, "db", "copy-archive", "--archive", archive["archive_path"].(string), "--sha256", archiveDigest,
+			"--destination", destination, "--confirm", "COPY_CIPHERTEXT")
+		if len(copied) != 2 || copied["copy_verified"] != true || copied["archive_sha256"] != archiveDigest {
+			t.Fatal("unexpected handoff report")
 		}
 		if err := VerifySnapshot(ctx, snapshot.Path); err != nil {
 			t.Fatal(err)
