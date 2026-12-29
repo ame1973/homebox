@@ -191,6 +191,10 @@ public HTTP admission and browser integration are separate unfinished work.
 
 ## Exact Unit identifier discovery
 
+On `/scan`, choose **用個體代碼或序號查詢** instead of product barcode search. Enter the complete Unit asset code or serial, then choose **查詢個體**. For embedded carriage returns or other special characters, enable JSON string input and include the quotes. Compare all matches by evidence, Item and Unit ID, not just by name. Open a Unit explicitly to read its current location and ancestry. A lookup never triggers a move. After a confirmed move or service restart, use the same code to find the Unit again.
+
+The screen requests 20 rows at a time. Next and previous read live pages; submitting the form starts over. Editing clears results and continuations. Clearing, switching modes, going offline, hiding or leaving the page, or receiving a session-clear signal discards the local lookup. Neither the input nor the cursor is passed to the detail route. An unaddressable legacy Unit ID is shown without a link.
+
 The protected `POST /api/v1/search/unit-identifiers` route and
 `fetchUnitIdentifierPage` stateless browser reader expose one compact live page
 of exact asset-code or serial matches. Send the exact 1–10,000-code-point `value`,
@@ -259,8 +263,8 @@ rows; a separate unique asset-code index already exists. The two equality scans
 exclude duplicate dual-field matches. The compact service reads each ancestor
 for each matching Unit, and its per-Unit path IDs, source reads and SQLite
 allocations still grow with location depth. Page size does not provide a hard
-memory or runtime bound; deployment costs are unmeasured. There is not yet a search
-screen or the merged/ranked search described by the full specification.
+memory or runtime bound; deployment costs are unmeasured. This dedicated lookup
+is separate from merged or ranked search.
 
 ## Verification
 

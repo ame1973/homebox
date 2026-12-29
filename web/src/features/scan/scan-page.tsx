@@ -28,6 +28,8 @@ import { CatalogError } from '@/features/catalog/catalog-error'
 import { catalogDisplay } from '@/features/catalog/display'
 import { readBarcodeChoices } from './barcode-model'
 import { ScanCamera } from './scan-camera'
+import { UnitLookup } from './unit-lookup'
+import { unitLookup } from './unit-lookup-messages'
 
 const text = messages.scan, catalog = messages.catalog
 
@@ -65,6 +67,7 @@ function inputValue(raw: string, format: 'plain' | 'json'): string | undefined {
 export default function ScanPage() {
   const location = useLocation(), navigate = useNavigate(), client = useQueryClient(), online = useOnline()
   const validRoute = !location.search && !location.hash
+  const [identifiers, setIdentifiers] = useState(false)
   const [raw, setRaw] = useState(''), [format, setFormat] = useState<'plain' | 'json'>('plain'), [symbology, setSymbology] = useState('')
   const [scope, setScope] = useState<Scope>(), [trail, setTrail] = useState<VisitedPage[]>([]), [error, setError] = useState(false)
   const [blocked, setBlocked] = useState(false), [transitioning, setTransitioning] = useState(false)
@@ -93,7 +96,7 @@ export default function ScanPage() {
     client.removeQueries({ queryKey: ['catalog', 'barcode-choices'] })
   }), [client])
   useEffect(() => {
-    const offline = () => { setScope(undefined); setTrail([]) }
+    const offline = () => { setScope(undefined); setTrail([]); setIdentifiers(false) }
     window.addEventListener('offline', offline)
     return () => window.removeEventListener('offline', offline)
   }, [])
@@ -153,6 +156,12 @@ export default function ScanPage() {
   const destination = manualQR ? parseHomeboxQR(inputValue(raw, format), window.location.origin) : undefined
   const waiting = online && !blocked && (transitioning || denied || auth.isPending || auth.isFetching || !auth.isFetchedAfterMount && !auth.isError)
 
+  if (identifiers && enabled) return <div className="min-w-0 space-y-5 py-8 md:py-10">
+    <h1 className="text-3xl leading-snug font-semibold md:text-4xl">{unitLookup.title}</h1>
+    <Button type="button" variant="outline" className={control} onClick={() => setIdentifiers(false)}>{unitLookup.back}</Button>
+    <UnitLookup onDenied={sessionLost} />
+  </div>
+
   return <div className="min-w-0 space-y-7 py-8 md:py-10">
     <header className="min-w-0 space-y-3"><h1 className="text-3xl leading-snug font-semibold md:text-4xl">{text.title}</h1><p className="max-w-prose text-base leading-relaxed text-muted-foreground">{text.intro}</p></header>
     {!validRoute ? <Alert role="alert" className="p-4"><AlertDescription className="space-y-3 text-base"><p>{text.invalidRoute}</p><Button asChild variant="outline" className={control}><Link to="/scan">{text.title}</Link></Button></AlertDescription></Alert>
@@ -161,6 +170,9 @@ export default function ScanPage() {
           : auth.isError && online ? <div className="space-y-4"><CatalogError error={auth.error} /><Button type="button" variant="outline" className={control} onClick={() => { void auth.refetch() }}>{messages.auth.checkAgain}</Button></div>
             : <>
               {!online && <Alert role="status" className="p-4"><WifiOff aria-hidden="true" /><AlertTitle>{text.offline}</AlertTitle><AlertDescription className="text-base">{text.offlineHelp}</AlertDescription></Alert>}
+              <Button type="button" variant="outline" disabled={!enabled} className={control} onClick={() => {
+                clearResults(); setRaw(''); setFormat('plain'); setSymbology(''); setIdentifiers(true)
+              }}>{unitLookup.open}</Button>
               <ScanCamera sessionActive={cameraSessionActive} onUseCode={useDetectedCode} />
               <form noValidate onSubmit={submit} className="min-w-0 max-w-3xl space-y-5 rounded-lg border p-5 sm:p-6">
                 <div className="space-y-2"><label htmlFor="scan-format" className="block text-base font-medium">{text.inputFormat}</label><NativeSelect id="scan-format" value={format} onChange={(event) => { setFormat(event.target.value === 'json' ? 'json' : 'plain'); clearResults() }} className="w-full [&_select]:min-h-12 [&_select]:text-base"><NativeSelectOption value="plain">{text.plain}</NativeSelectOption><NativeSelectOption value="json">{text.json}</NativeSelectOption></NativeSelect><p className="text-sm leading-relaxed text-muted-foreground">{format === 'json' ? text.jsonHelp : text.inputHelp}</p></div>

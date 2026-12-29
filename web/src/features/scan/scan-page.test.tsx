@@ -15,8 +15,12 @@ import * as native from '@/lib/scan-native'
 import { quoteExactText } from '@/lib/text-literal'
 import { notifySessionCleared } from '@/lib/session-lifecycle'
 import * as model from './barcode-model'
+import { unitLookup } from './unit-lookup-messages'
+import { fetchUnitIdentifierPage, type UnitIdentifierMatch } from '@/lib/api/unit-identifiers'
 
-vi.mock('@/lib/api/auth', async (original) => ({ ...await original<typeof import('@/lib/api/auth')>(), fetchAdmin: vi.fn() }))
+vi.mock('@/lib/api/unit-identifiers', () => ({ fetchUnitIdentifierPage: vi.fn() }))
+
+vi.mock('@/lib/api/auth', async (original) => ({ ...await original<typeof import('@/lib/api/auth')>(), fetchAdmin: vi.fn(), fetchCSRF: vi.fn() }))
 vi.mock('./barcode-model', async (original) => ({ ...await original<typeof import('./barcode-model')>(), readBarcodeChoices: vi.fn() }))
 
 const text = messages.scan, catalog = messages.catalog
@@ -32,6 +36,8 @@ beforeEach(() => {
   Object.defineProperty(navigator, 'onLine', { configurable: true, value: true })
   vi.mocked(auth.fetchAdmin).mockReset().mockResolvedValue({ id: 'admin', username: 'owner', must_change_password: false, revision: 2 })
   vi.mocked(model.readBarcodeChoices).mockReset().mockResolvedValue({ matches: [], next_cursor: null })
+  vi.mocked(auth.fetchCSRF).mockReset().mockResolvedValue('C'.repeat(43))
+  vi.mocked(fetchUnitIdentifierPage).mockReset().mockResolvedValue({ data: [], next_cursor: null })
 })
 afterEach(() => { for (const dispose of disposers.splice(0)) dispose() })
 function mount(path = '/scan') {
@@ -50,6 +56,84 @@ async function search(value = '036000291452') {
   fireEvent.change(await ready(), { target: { value } })
   await userEvent.setup().click(screen.getByRole('button', { name: text.search }))
 }
+
+const match: UnitIdentifierMatch = { item_name: 'Matched owner', item_id: 'item', unit_id: 'a', item_status: 'active',
+  unit_status: 'stored', location_id: null, serial_number_match: true, asset_code_match: false }
+async function enterIdentifier(value: string) {
+  await ready()
+  fireEvent.click(screen.getByRole('button', { name: unitLookup.open }))
+  const input = screen.getByLabelText(unitLookup.input)
+  fireEvent.change(input, { target: { value } })
+  return { input, submit: screen.getByRole('button', { name: unitLookup.search }) }
+}
+
+it('keeps exact serial text private and reports both kinds of evidence without linking unsafe IDs', async () => {
+  const { router, client } = mount()
+  const value = ' 0001\r\nΩ '
+  const { input, submit } = await enterIdentifier(JSON.stringify(value))
+  fireEvent.click(screen.getByLabelText(unitLookup.json))
+  expect(auth.fetchCSRF).not.toHaveBeenCalled()
+  vi.mocked(fetchUnitIdentifierPage).mockResolvedValueOnce({ data: [{ ...match, unit_id: 'legacy/id', asset_code_match: true, unit_status: 'disposed' }], next_cursor: null })
+  fireEvent.click(submit)
+  expect(await screen.findByText(unitLookup.unavailable)).toBeVisible()
+  expect(screen.getByText(`${unitLookup.asset}、${unitLookup.serial}`)).toBeVisible()
+  expect(screen.getByText(/Matched owner/)).toBeVisible()
+  expect(screen.queryByRole('link', { name: new RegExp(text.nativeOpenUnit) })).not.toBeInTheDocument()
+  expect(fetchUnitIdentifierPage).toHaveBeenCalledWith({ value, limit: 20 }, expect.objectContaining({ csrfToken: 'C'.repeat(43) }))
+  expect(model.readBarcodeChoices).not.toHaveBeenCalled()
+  expect(JSON.stringify([router.state.location, client.getQueryCache().getAll().map(q => q.queryKey)])).not.toContain('0001')
+  act(() => { notifySessionCleared() })
+  expect(input).not.toBeInTheDocument()
+  expect(screen.queryByText(/Matched owner/)).not.toBeInTheDocument()
+})
+
+it('checks live page boundaries and never reuses a cursor after editing', async () => {
+  mount()
+  const { input, submit } = await enterIdentifier('001')
+  vi.mocked(fetchUnitIdentifierPage).mockResolvedValueOnce({ data: [match], next_cursor: 'cursor' })
+    .mockResolvedValueOnce({ data: [{ ...match, unit_id: 'b' }], next_cursor: null })
+    .mockResolvedValueOnce({ data: [match], next_cursor: 'cursor' })
+    .mockResolvedValueOnce({ data: [match], next_cursor: null })
+  fireEvent.click(submit)
+  fireEvent.click(await screen.findByText(unitLookup.next))
+  expect(await screen.findByRole('link', { name: `${text.nativeOpenUnit}："b"` })).toHaveAttribute('href', '/units/b')
+  fireEvent.click(screen.getByText(catalog.previousPage))
+  fireEvent.click(await screen.findByText(unitLookup.next))
+  expect(await screen.findByRole('alert')).toBeVisible()
+  expect(screen.queryByText(/Matched owner/)).not.toBeInTheDocument()
+  fireEvent.change(input, { target: { value: '002' } })
+  fireEvent.click(submit)
+  expect(await screen.findByText(unitLookup.empty)).toBeVisible()
+  expect(vi.mocked(fetchUnitIdentifierPage).mock.calls.map(([body]) => body.cursor)).toEqual([undefined, 'cursor', undefined, 'cursor', undefined])
+})
+
+it('rejects invalid identifiers locally and aborts late results when hidden', async () => {
+  mount()
+  const { input, submit } = await enterIdentifier('a'.repeat(10001))
+  fireEvent.click(submit)
+  expect(screen.getByText(unitLookup.invalid)).toBeVisible()
+  expect(auth.fetchCSRF).not.toHaveBeenCalled()
+  let finish!: () => void
+  vi.mocked(fetchUnitIdentifierPage).mockImplementationOnce(() => new Promise(resolve => { finish = () => resolve({ data: [match], next_cursor: null }) }))
+  fireEvent.change(input, { target: { value: 'secret' } })
+  fireEvent.click(submit)
+  await waitFor(() => expect(fetchUnitIdentifierPage).toHaveBeenCalledOnce())
+  const visibility = vi.spyOn(document, 'visibilityState', 'get').mockReturnValue('hidden')
+  try { fireEvent(document, new Event('visibilitychange')) } finally { visibility.mockRestore() }
+  expect(vi.mocked(fetchUnitIdentifierPage).mock.calls[0]![1].signal.aborted).toBe(true)
+  await act(async () => { finish() })
+  expect(input).toHaveValue('')
+  expect(screen.queryByText(/Matched owner/)).not.toBeInTheDocument()
+})
+
+it('returns only the scan route to login after a denied identifier read', async () => {
+  const { router } = mount()
+  const { submit } = await enterIdentifier('private identifier')
+  vi.mocked(fetchUnitIdentifierPage).mockRejectedValueOnce(new ApiError('AUTHENTICATION_REQUIRED', { status: 401 }))
+  fireEvent.click(submit)
+  await waitFor(() => expect(router.state.location.pathname).toBe('/login'))
+  expect(router.state.location.state).toEqual({ notice: 'expired', returnTo: '/scan' })
+})
 
 it('withholds the camera until a completed session and never opens it automatically', async () => {
   let finish!: (admin: auth.Admin) => void

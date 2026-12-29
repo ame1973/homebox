@@ -2,6 +2,7 @@ import AxeBuilder from '@axe-core/playwright'
 import type { Page } from '@playwright/test'
 import type { components } from '../../src/lib/api/schema.d.ts'
 import { messages } from '../../src/lib/messages.ts'
+import { unitLookup } from '../../src/features/scan/unit-lookup-messages.ts'
 import { test, expect } from './auth-fixture.ts'
 import { noOverflow, provision, watchDomainWrites, writeContext } from './domain-helpers.ts'
 
@@ -37,8 +38,87 @@ async function createFixture(page: Page, origin: string, quantity: boolean) {
     ? await page.request.post('/api/v1/stock/receive', { headers: await writeContext(page, origin, item.revision), data: { item_id: item.id, target_location_id: child.id, quantity_base: 1500 } })
     : await page.request.post(`/api/v1/items/${item.id}/units`, { headers: await writeContext(page, origin, item.revision), data: { location_id: child.id } })
   expect(holdingReply.status()).toBe(200)
-  return { item, child }
+  return { item, child, root }
 }
+
+test('distinguishes an asset code from a matching serial and finds the moved Unit after restart', async ({ page, application }) => {
+  await provision(page, application)
+  const { item, root, child } = await createFixture(page, application.url, false)
+  const units = `/api/v1/items/${item.id}/units`
+  const unit: components['schemas']['Unit'] = (await (await page.request.get(units)).json()).data[0]
+  const current: Item = await (await page.request.get(`/api/v1/items/${item.id}`)).json()
+  const siblingReply = await page.request.post(units, { headers: await writeContext(page, application.url, current.revision),
+    data: { location_id: child.id, serial_number: unit.asset_code } })
+  expect(siblingReply.status()).toBe(200)
+  const sibling: components['schemas']['Unit'] = await siblingReply.json()
+  const writes = watchDomainWrites(page, ['/api/v1/items', '/api/v1/units', '/api/v1/stock'])
+  const lookups = watchDomainWrites(page, ['/api/v1/search/'])
+  const open = page.getByRole('link', { name: `${scan.nativeOpenUnit}："${unit.id}"` })
+  async function find() {
+    await page.goto('/scan')
+    await page.getByRole('button', { name: unitLookup.open }).click()
+    await page.getByLabel(unitLookup.input).fill(unit.asset_code)
+    await page.getByRole('button', { name: unitLookup.search }).click()
+    await expect(open).toHaveAttribute('href', `/units/${unit.id}`)
+    const rows = page.getByRole('region', { name: unitLookup.results }).getByRole('listitem')
+    await expect(rows).toHaveCount(2)
+    await expect(rows.filter({ has: open })).toContainText(unitLookup.asset)
+    await expect(rows.filter({ hasText: sibling.id })).toContainText(unitLookup.serial)
+    expect(await page.evaluate(() => JSON.stringify([location.href, history.state]))).not.toContain(unit.asset_code)
+    await noOverflow(page)
+    await open.click()
+    await expect(page).toHaveURL(`${application.url}/units/${unit.id}`)
+  }
+  await find()
+  await expect(page.getByText('"Fixture box"', { exact: true })).toBeVisible()
+  await page.getByRole('link', { name: holdings.moveUnit, exact: true }).click()
+  await page.getByRole('combobox', { name: holdings.fields.target_location_id }).selectOption(root.id)
+  await page.getByRole('button', { name: holdings.review, exact: true }).click()
+  const dialog = page.getByRole('alertdialog')
+  await expect(dialog).toContainText(child.code)
+  await expect(dialog).toContainText(root.code)
+  expect(writes).toEqual([])
+  await dialog.getByRole('button', { name: holdings.confirmMove }).click()
+  await expect(page.getByText(holdings.done, { exact: true })).toBeVisible()
+  await expect(page.getByText('"Fixture room"', { exact: true })).toBeVisible()
+  await application.restart()
+  await find()
+  await expect(page.getByText('"Fixture room"', { exact: true })).toBeVisible()
+  expect(writes).toHaveLength(1)
+  expect(writes[0]).toMatchObject({ path: `/api/v1/units/${unit.id}/move`, proof: `"${unit.revision}"` })
+  expect(lookups).toHaveLength(2)
+  for (const request of lookups) {
+    expect(request.path).toBe('/api/v1/search/unit-identifiers')
+    expect(JSON.parse(request.body!)).toEqual({ value: unit.asset_code, limit: 20 })
+  }
+  expect((await (await page.request.get(`/api/v1/units/${sibling.id}`)).json()).location_id).toBe(child.id)
+})
+
+test('clears the exact Unit search and private input on cross-tab logout', async ({ page, context, application }) => {
+  await provision(page, application)
+  const { item } = await createFixture(page, application.url, false)
+  const units = await page.request.get(`/api/v1/items/${item.id}/units`)
+  const unit: components['schemas']['Unit'] = (await units.json()).data[0]
+  const other = await context.newPage()
+  await other.goto('/settings/account')
+  await page.goto('/scan')
+  await page.getByRole('button', { name: unitLookup.open }).click()
+  const input = page.getByLabel(unitLookup.input)
+  await input.fill(unit.asset_code)
+  await page.getByRole('button', { name: unitLookup.search }).click()
+  await expect(page.getByText(unitLookup.asset)).toBeVisible()
+  await page.setViewportSize({ width: 320, height: 568 })
+  await page.locator('html').evaluate(element => { element.style.fontSize = '200%' })
+  await noOverflow(page)
+  expect((await new AxeBuilder({ page }).withTags(['wcag2a', 'wcag2aa', 'wcag21aa', 'wcag22aa']).analyze()).violations).toEqual([])
+  await other.getByRole('button', { name: messages.auth.logout, exact: true }).click()
+  await other.getByRole('alertdialog').getByRole('button', { name: messages.auth.logout, exact: true }).click()
+  await expect(other.getByText(messages.auth.logoutDone)).toBeVisible()
+  await expect(page.getByText(scan.sessionClearedHelp)).toBeVisible()
+  await expect(input).toHaveCount(0)
+  await expect(page.getByText(unitLookup.asset)).toHaveCount(0)
+  await expect(page.getByText(`"${item.name}"`, { exact: true })).toHaveCount(0)
+})
 
 async function search(page: Page) {
   await page.goto('/scan')
