@@ -122,8 +122,81 @@ async function createLocations(page, origin) {
   }
 
   const room = await create('Fixture room', 'ROOM', 'room')
-  await create('Fixture box', 'BOX', 'box', room)
+  const box = await create('Fixture box', 'BOX', 'box', room)
   assert.notEqual(writes[0].headers()['idempotency-key'], writes[1].headers()['idempotency-key'])
+  return box
+}
+
+async function receiveFirstStock(page, origin, box) {
+  const catalog = messages.catalog
+  const field = label => page.getByLabel(new RegExp(`^${label}`))
+  const link = name => page.getByRole('link', { name, exact: true })
+  const button = name => page.getByRole('button', { name, exact: true })
+  const dialog = page.getByRole('alertdialog')
+  const creates = `${origin}/api/v1/items`, receipts = `${origin}/api/v1/stock/receive`
+  const writes = []
+  page.on('request', request => {
+    const url = new URL(request.url())
+    if (url.origin === origin && /^\/api\/v1\/(items|units|stock)(\/|$)/.test(url.pathname) && request.method() !== 'GET') writes.push(request)
+  })
+  stage = 'item review'
+  await link(catalog.nav).click()
+  await expect(button(catalog.refresh)).toBeEnabled()
+  await link(catalog.create).click()
+  const metadata = { name: 'Fixture item', tracking_mode: 'quantity', unit_code: 'kg', base_unit: 'g', scale_factor: 1000 }
+  await field(catalog.fields.name).fill(metadata.name)
+  await field(catalog.fields.tracking_mode).selectOption(metadata.tracking_mode)
+  for (const key of ['unit_code', 'base_unit', 'scale_factor']) await field(catalog.fields[key]).fill(String(metadata[key]))
+  await button(catalog.review).click()
+  for (const value of [metadata.name, catalog.quantity, metadata.unit_code, metadata.base_unit, metadata.scale_factor]) {
+    await expect(dialog.getByText(`${catalog.proposed}：${value}`, { exact: true })).toBeVisible()
+  }
+  assert.equal(writes.length, 0)
+  stage = 'item confirmation'
+  const created = page.waitForResponse(response => response.url() === creates && response.request().method() === 'POST')
+  await dialog.getByRole('button', { name: catalog.confirmCreate, exact: true }).click()
+  const reply = await created
+  assert.equal(reply.status(), 200)
+  const item = await reply.json()
+  await expect(link(holdings.actions.receive)).toHaveAttribute('href', `/items/${item.id}/stock/receive`)
+  assert.equal(writes.length, 1)
+  const [create] = writes
+  assert.equal(create.headers()['if-match'], undefined)
+  assert(create.headers()['idempotency-key'])
+  assert.equal(item.revision, 1)
+  const body = create.postDataJSON()
+  for (const [key, value] of Object.entries(metadata)) {
+    assert.equal(body[key], value)
+    assert.equal(item[key], value)
+  }
+
+  stage = 'initial receipt review'
+  await link(holdings.actions.receive).click()
+  const destination = page.getByRole('combobox', { name: holdings.fields.target_location_id, exact: true })
+  await expect(destination).toHaveValue('')
+  await destination.selectOption(box.id)
+  await field(holdings.fields.quantity_base).fill('1500')
+  await button(holdings.review).click()
+  await expect(dialog).toContainText(item.id)
+  await expect(dialog).toContainText(`${holdings.ownerProof}${item.revision}`)
+  await expect(dialog).toContainText(`"${box.name}" ("${box.code}")`)
+  await expect(dialog).toContainText('1,500 "g"')
+  const key = await dialog.getByText(holdings.requestKey).innerText()
+  assert.equal(writes.length, 1)
+  stage = 'initial receipt confirmation'
+  await dialog.getByRole('button', { name: holdings.confirms.receive, exact: true }).click()
+  await expect(page.getByText(holdings.done, { exact: true })).toBeVisible()
+  await expect(page).toHaveURL(`${origin}/items/${item.id}/holdings`)
+  const row = page.locator('li').filter({ has: page.getByRole('heading', { name: JSON.stringify(box.name), exact: true }) })
+  await expect(row.getByText('1,500 "g"', { exact: true })).toBeVisible()
+  assert.equal(writes.length, 2)
+  const receipt = writes[1]
+  assert.equal(receipt.url(), receipts)
+  assert.equal(receipt.method(), 'POST')
+  assert.equal(receipt.headers()['if-match'], JSON.stringify(String(item.revision)))
+  assert.equal(key, `${holdings.requestKey}：${receipt.headers()['idempotency-key']}`)
+  assert.notEqual(receipt.headers()['idempotency-key'], create.headers()['idempotency-key'])
+  assert.deepEqual(receipt.postDataJSON(), { item_id: item.id, target_location_id: box.id, quantity_base: 1500, note: '' })
 }
 
 async function verifyPhoto(page, origin, item, photo, reads) {
@@ -186,7 +259,8 @@ async function exercise({ port, certificate, setup, item, box, room, revision, t
     page.setDefaultTimeout(8000)
     if (setup !== undefined) {
       await setupAdmin(page, origin, setup)
-      await createLocations(page, origin)
+      const destination = await createLocations(page, origin)
+      await receiveFirstStock(page, origin, destination)
       await context.close()
       return
     }

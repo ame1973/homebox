@@ -288,6 +288,23 @@ def verify_shell(port, ca, item_id, build_id):
         connection.close()
 
 
+def verification_delay(method, status, retry_after):
+    if method != "GET" or status != 429:
+        return None
+    expect(re.fullmatch(r"[1-9]|[1-5][0-9]|60", retry_after or ""), "invalid verification Retry-After")
+    return int(retry_after)
+
+
+def browser_item(page):
+    rows = page["data"]
+    expect(page["next_cursor"] is None and len(rows) == 1, "expected one browser-created Item")
+    item = rows[0]
+    expect(item["name"] == "Fixture item" and item["status"] == "active" and item["tracking_mode"] == "quantity"
+           and item["unit_code"] == "kg" and item["base_unit"] == "g" and item["scale_factor"] == 1000
+           and item["revision"] == 2, "unexpected Item after the initial receipt")
+    return item
+
+
 def browser_locations(page):
     """Resolve the browser-created pair independently without exporting browser state."""
     rows = page["data"]
@@ -428,7 +445,10 @@ def main(image, candidate=None, *, photo=False, recovery=None, shell=False, brow
             cookies = http.cookiejar.CookieJar()
             opener = urllib.request.build_opener(urllib.request.ProxyHandler({}), urllib.request.HTTPSHandler(context=ca), urllib.request.HTTPCookieProcessor(cookies))
 
+            read_wait_available = browser
+
             def request(method, path, *, payload=None, csrf=None, revision=None, request_origin=origin, expected_status=200):
+                nonlocal read_wait_available
                 headers = {"Origin": request_origin}
                 body = None
                 if payload is not None:
@@ -439,10 +459,19 @@ def main(image, candidate=None, *, photo=False, recovery=None, shell=False, brow
                 if revision is not None:
                     headers["If-Match"] = json.dumps(str(revision))
                 req = urllib.request.Request(origin + path, data=body, headers=headers, method=method)
-                try:
-                    response = opener.open(req, timeout=8)
-                except urllib.error.HTTPError as error:
-                    response = error
+                while True:
+                    try:
+                        response = opener.open(req, timeout=8)
+                        break
+                    except urllib.error.HTTPError as error:
+                        response = error
+                    if not read_wait_available or method != "GET" or response.status != 429:
+                        break
+                    with response:
+                        delay = verification_delay(method, response.status, response.headers.get("Retry-After"))
+                    read_wait_available = False
+                    print(f"HTTP 429: waiting {delay}s before repeating one verification GET")
+                    time.sleep(delay)
                 with response:
                     raw = response.read()
                     expect(response.status == expected_status, f"{method} {path} returned {response.status}, expected {expected_status}")
@@ -493,11 +522,13 @@ def main(image, candidate=None, *, photo=False, recovery=None, shell=False, brow
             if browser:
                 room, box = browser_locations(request("GET", "/api/v1/locations/tree"))
                 print("PASS: reviewed browser room and child box, parent revision and independent hierarchy read")
+                item = browser_item(request("GET", "/api/v1/items"))
+                print("PASS: browser Item creation and reviewed 1500 g receipt with independent Item revision check")
             else:
                 room = request("POST", "/api/v1/locations", payload={"name": "Fixture room", "code": "ROOM"}, csrf=csrf)
                 box = request("POST", "/api/v1/locations", payload={"name": "Fixture box", "code": "BOX", "parent_id": room["id"]}, csrf=csrf, revision=room["revision"])
-            item = request("POST", "/api/v1/items", payload={"name": "Fixture item", "tracking_mode": "quantity", "unit_code": "kg", "base_unit": "g", "scale_factor": 1000}, csrf=csrf)
-            request("POST", "/api/v1/stock/receive", payload={"item_id": item["id"], "target_location_id": box["id"], "quantity_base": 1500}, csrf=csrf, revision=item["revision"])
+                item = request("POST", "/api/v1/items", payload={"name": "Fixture item", "tracking_mode": "quantity", "unit_code": "kg", "base_unit": "g", "scale_factor": 1000}, csrf=csrf)
+                request("POST", "/api/v1/stock/receive", payload={"item_id": item["id"], "target_location_id": box["id"], "quantity_base": 1500}, csrf=csrf, revision=item["revision"])
 
             def verify_photo():
                 links = request("GET", membership)

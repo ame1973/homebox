@@ -5,7 +5,38 @@ from pathlib import Path
 import tempfile
 import unittest
 
-from tests.container_smoke import PUBLIC_FILES, browser_locations, check_mounts, check_shell_html, database_identity, seed_photo, shell_entries
+from tests.container_smoke import (
+    PUBLIC_FILES, browser_item, browser_locations, check_mounts, check_shell_html, database_identity,
+    seed_photo, shell_entries, verification_delay,
+)
+
+
+class VerificationDelayTests(unittest.TestCase):
+    def test_only_bounded_throttled_reads_can_wait(self):
+        for seconds in (1, 9, 10, 59, 60):
+            self.assertEqual(verification_delay("GET", 429, str(seconds)), seconds)
+        for value in (None, "", "0", "-1", "61", "1.5", "1, 2", "1\n"):
+            with self.subTest(value=value), self.assertRaises(AssertionError):
+                verification_delay("GET", 429, value)
+        for method in ("POST", "PATCH", "DELETE"):
+            self.assertIsNone(verification_delay(method, 429, "30"))
+        for status in (200, 401, 403, 503):
+            self.assertIsNone(verification_delay("GET", status, "30"))
+
+
+class BrowserItemTests(unittest.TestCase):
+    def test_only_one_reviewed_quantity_item_after_receipt(self):
+        item = dict(id="item", name="Fixture item", status="active", tracking_mode="quantity",
+                    unit_code="kg", base_unit="g", scale_factor=1000, revision=2)
+        page = dict(data=[item], next_cursor=None)
+        self.assertEqual(browser_item(page), item)
+        for change in (dict(revision=1), dict(revision=3), dict(tracking_mode="individual"), dict(status="archived"),
+                       dict(unit_code="lb"), dict(base_unit="oz"), dict(scale_factor=1)):
+            with self.subTest(change=change), self.assertRaises(AssertionError):
+                browser_item(dict(page, data=[dict(item, **change)]))
+        for invalid in (dict(page, data=[]), dict(page, data=[item, item]), dict(page, next_cursor="more")):
+            with self.assertRaises(AssertionError):
+                browser_item(invalid)
 
 
 class BrowserLocationTests(unittest.TestCase):
