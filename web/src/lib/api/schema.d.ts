@@ -4582,6 +4582,8 @@ export interface components {
             headers: {
                 /** @description Protected API data is never cached by the service worker. */
                 readonly "Cache-Control"?: "no-store";
+                /** @description Wait this many seconds before an explicit retry. Do not automatically replay writes. */
+                readonly "Retry-After": string;
                 readonly [name: string]: unknown;
             };
             content: {
@@ -4593,6 +4595,8 @@ export interface components {
             headers: {
                 /** @description Protected API data is never cached by the service worker. */
                 readonly "Cache-Control"?: "no-store";
+                /** @description Optional delay in seconds when known. Do not assume every unavailable resource supplies a delay. */
+                readonly "Retry-After"?: string;
                 readonly [name: string]: unknown;
             };
             content: {

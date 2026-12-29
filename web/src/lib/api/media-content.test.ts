@@ -31,6 +31,20 @@ it.each(['ab', 'abcd', 'abd'])('withholds truncated, oversized or mismatched byt
   await expect(fetchMediaContent(image, signal())).rejects.toMatchObject({ code: 'INVALID_RESPONSE' })
 })
 
+it.each([
+  [429, 'RATE_LIMITED', '60', 60],
+  [503, 'SERVICE_UNAVAILABLE', '1', 1],
+  [503, 'SERVICE_UNAVAILABLE', undefined, undefined],
+  [503, 'SERVICE_UNAVAILABLE', '1, 2', undefined],
+] as const)('reads a %i delay without retrying the original (%s, %s)', async (status, code, header, retryAfterSeconds) => {
+  const { fetchMediaContent } = await import('./media-content')
+  fetchMock.mockResolvedValue(Response.json({ error: { code } }, {
+    status, headers: header === undefined ? {} : { 'Retry-After': header },
+  }))
+  await expect(fetchMediaContent(image, signal())).rejects.toMatchObject({ code, status, retryAfterSeconds })
+  expect(fetchMock).toHaveBeenCalledTimes(1)
+})
+
 it('withholds invalid sources and never retries on session loss', async () => {
   const { fetchMediaContent } = await import('./media-content')
   for (const invalid of [{ verification: 'unverified' as const }, { id: '..' }, { id: 'a/b' }, { bytes: 33 << 20 }, { width: 16385 }, { mime_type: 'image/webp' }]) {

@@ -18439,6 +18439,12 @@ components:
           schema:
             $ref: '#/components/schemas/Error'
       headers:
+        Retry-After:
+          description: Wait this many seconds before an explicit retry. Do not automatically replay writes.
+          required: true
+          schema: &retryDelaySeconds
+            type: string
+            pattern: '^(?:[1-9]|[1-5][0-9]|60)$'
         Cache-Control:
           schema:
             const: no-store
@@ -18450,6 +18456,9 @@ components:
           schema:
             $ref: '#/components/schemas/Error'
       headers:
+        Retry-After:
+          description: Optional delay in seconds when known. Do not assume every unavailable resource supplies a delay.
+          schema: *retryDelaySeconds
         Cache-Control:
           schema:
             const: no-store

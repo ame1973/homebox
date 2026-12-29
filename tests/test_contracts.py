@@ -185,6 +185,22 @@ class OpenAPIContractTests(unittest.TestCase):
         self.assertEqual({"id", "revision", "username", "must_change_password"}, set(SCHEMAS["Admin"]["properties"]))
         self.assertNotIn("session_token", SCHEMAS["ReauthResult"]["properties"])
 
+    def test_retry_delay_is_required_only_for_throttling(self):
+        for status, required in [("429", True), ("503", False)]:
+            response = API["components"]["responses"]["Error" + status]
+            self.assertIn("Retry-After", response["headers"])
+            delay = response["headers"]["Retry-After"]
+            self.assertIs(delay.get("required", False), required)
+            seconds = Draft202012Validator(delay["schema"])
+            for value in range(1, 61):
+                seconds.validate(str(value))
+            for invalid in ["", "0", "-1", "61", "1.5", "1, 2", "1s", 1, None]:
+                with self.subTest(status=status, value=invalid):
+                    self.assertFalse(seconds.is_valid(invalid))
+            for path, method in [("/auth/login", "post"), ("/auth/logout", "post"), ("/media/{id}/content", "get")]:
+                self.assertEqual("#/components/responses/Error" + status,
+                                 API["paths"][path][method]["responses"][status]["$ref"])
+
     def test_all_responses_are_network_only_and_errors_are_structured(self):
         for path, methods in API["paths"].items():
             for method, op in methods.items():

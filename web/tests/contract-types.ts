@@ -24,6 +24,17 @@ const missingRevision: Record = { entity_type: 'item', entity_id: 'item-1', oper
 const invalidQuantity: Record = { ...stock, payload: { ...stock.payload, quantity_base: '250' } }
 
 type AuthHeaders = operations['post_auth_password']['parameters']['header']
+type RateHeaders = operations['get_media_id_content']['responses'][429]['headers']
+type UnavailableHeaders = operations['post_auth_login']['responses'][503]['headers']
+const rateDelay = { 'Retry-After': '60' } satisfies RateHeaders
+// @ts-expect-error The rate limiter always specifies a delay.
+const missingDelay: RateHeaders = {}
+const unavailableWithoutDelay = {} satisfies UnavailableHeaders
+const unavailableWithDelay = { 'Retry-After': '1' } satisfies UnavailableHeaders
+// @ts-expect-error The raw HTTP header is text, not a parsed number.
+const invalidDelay: UnavailableHeaders = { 'Retry-After': 1 }
+void [rateDelay, missingDelay, unavailableWithoutDelay, unavailableWithDelay, invalidDelay]
+
 const authHeaders = {
   Origin: 'https://homebox.example.internal', 'X-CSRF-Token': 'csrf-fixture',
   'Idempotency-Key': 'explicit-fixture-key', 'X-HomeBox-Client-Version': '0.1.0-dev',
