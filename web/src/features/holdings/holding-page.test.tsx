@@ -109,6 +109,18 @@ async function refresh(work: ReturnType<typeof mount>) { await act(async () => {
 function fill(label: string, value: string) { fireEvent.change(field(label), { target: { value } }) }
 function select(label: string, value: string) { fireEvent.change(screen.getByRole('combobox', { name: label }), { target: { value } }) }
 
+it.each(['item', 'quantity'])('opens photos for the exact holdings owner %s without requesting a write', async (id) => {
+  mount(`/items/${id}/holdings`)
+  const photos = await screen.findByRole('link', { name: messages.media.nav })
+  expect(photos).toHaveAttribute('href', `/photos?owner_type=item&owner_id=${id}`)
+  expect(auth.fetchCSRF).not.toHaveBeenCalled()
+})
+
+it('keeps Unit photos distinct from the parent Item photos', async () => {
+  mount('/units/unit')
+  expect(await screen.findByRole('link', { name: messages.media.nav })).toHaveAttribute('href', '/photos?owner_type=unit&owner_id=unit')
+})
+
 it('opens an individual Unit QR only after explicitly checking its actual source', async () => {
   const user = userEvent.setup()
   mount('/units/unit')

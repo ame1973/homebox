@@ -22,6 +22,8 @@ Sign in, finish the required initial password change, then open an actual catalo
 
 Stock action routes accept only one optional `location=ID` prefill, for the source or target appropriate to that action. They do not accept quantity, price, proof or command data in a URL. Imported `new`/`tree` IDs remain identities, not invented creation aliases. Invalid/duplicate/external return paths are rejected rather than repaired. The validated catalog filter/cursor return survives normal maintenance and a login round-trip; only that safe navigation context travels, never credentials or unsent form data.
 
+On an Item's holdings page, choose **照片關聯** to open photos linked to the Item, whether it tracks individual Units or quantity Stock. For a specific Unit's photos, open that Unit first. The holdings page does not download originals. Choose a photo to [preview it](media.md) after the destination checks your session and loads the current links.
+
 ### Individual Units
 
 Choose **Add Unit**, explicitly select a known active destination or the unknown-location option, and review its serial/notes and initial status. The server assigns the immutable Unit ID/asset code. The serial-provided checkbox distinguishes null from supplied-empty text; text areas retain exact whitespace, Unicode and newlines rather than silently shortening a legacy value. Creation does not create a purchase, price or asset basis.

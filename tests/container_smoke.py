@@ -549,6 +549,8 @@ def main(image, candidate=None, *, photo=False, recovery=None, shell=False, brow
             def browser_holdings(transfer):
                 fixture = {"port": port, "certificate": (tls / "ca.pem").read_text(), "transfer": transfer,
                            "item": item["id"], "box": box["id"], "room": room["id"], "revision": original_revision}
+                if photo:
+                    fixture["photo"] = {"link": link["id"], "digest": hashlib.sha256(png).hexdigest()}
                 browser_env = {key: env[key] for key in ("HOME", "PATH", "PLAYWRIGHT_BROWSERS_PATH") if key in env}
                 result = subprocess.run(["node", str(ROOT / "web/tests/container-browser.mjs")],
                                         input=json.dumps(fixture), capture_output=True, text=True,
@@ -579,6 +581,8 @@ def main(image, candidate=None, *, photo=False, recovery=None, shell=False, brow
                     if browser:
                         browser_holdings(False)
                         print("PASS: fresh Chromium logins, reviewed mobile transfer and desktop balances after restart")
+                        if photo:
+                            print("PASS: explicit Item photo decode, digest, cross-tab logout and 401 in both browsers")
                     if recovery is not None:
                         stop()
                         checkpoint()

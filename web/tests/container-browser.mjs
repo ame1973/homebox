@@ -9,7 +9,47 @@ import { messages } from '../src/lib/messages.ts'
 const { auth, holdings } = messages
 let stage = 'inputs'
 
-async function exercise({ port, certificate, item, box, room, revision, transfer }) {
+async function verifyPhoto(page, origin, item, photo, reads) {
+  const text = messages.media
+  const content = `${origin}/api/v1/media/photo/content`
+  stage = 'item photo link'
+  const photos = page.getByRole('link', { name: text.nav, exact: true })
+  const route = `/photos?owner_type=item&owner_id=${item}`
+  await expect(photos).toHaveAttribute('href', route)
+  await photos.click()
+  await expect(page).toHaveURL(origin + route)
+  const open = page.getByRole('button', { name: `${text.preview} ${JSON.stringify(photo.link)}`, exact: true })
+  const image = page.getByRole('img', { name: text.previewAlt, exact: true })
+  await expect(open).toBeEnabled()
+  await expect(image).toHaveCount(0)
+  assert.deepEqual(reads, [])
+  stage = 'private original'
+  const response = page.waitForResponse(content)
+  await open.click()
+  const reply = await response
+  assert.equal(reply.status(), 200)
+  assert.equal(reply.headers()['cache-control'], 'no-store')
+  assert.equal(createHash('sha256').update(await reply.body()).digest('hex'), photo.digest)
+  await expect(image).toBeVisible()
+  await expect(image).toHaveAttribute('src', /^blob:/)
+  assert.deepEqual(await image.evaluate(async img => {
+    await img.decode()
+    return [img.naturalWidth, img.naturalHeight]
+  }), [64, 48])
+  stage = 'photo logout'
+  const other = await page.context().newPage()
+  await other.goto('/settings/account')
+  await other.getByRole('button', { name: auth.logout, exact: true }).click()
+  await other.getByRole('alertdialog').getByRole('button', { name: auth.logout, exact: true }).click()
+  await expect(other.getByText(auth.logoutDone)).toBeVisible()
+  await expect(page.getByText(text.sessionClearedHelp)).toBeVisible()
+  await expect(page.locator('img')).toHaveCount(0)
+  await expect(open).toHaveCount(0)
+  assert.deepEqual(reads, ['/api/v1/media/photo/content'])
+  assert.equal(await page.evaluate(async url => (await fetch(url, { cache: 'no-store' })).status, content), 401)
+}
+
+async function exercise({ port, certificate, item, box, room, revision, transfer, photo }) {
   assert.equal(process.versions.node, readFileSync(new URL('../../.node-version', import.meta.url), 'utf8').trim())
   assert(Number.isInteger(port) && port > 0 && port <= 65535)
   assert.match(item, /^[a-zA-Z0-9_-]+$/)
@@ -29,10 +69,12 @@ async function exercise({ port, certificate, item, box, room, revision, transfer
       isMobile: transfer, hasTouch: transfer })
     const page = await context.newPage()
     page.setDefaultTimeout(8000)
-    const writes = []
+    const writes = [], photoReads = []
     page.on('request', request => {
       const url = new URL(request.url())
-      if (url.origin === origin && url.pathname.startsWith('/api/v1/stock/') && request.method() !== 'GET') writes.push(request)
+      if (url.origin !== origin) return
+      if (url.pathname.startsWith('/api/v1/media/') && url.pathname.endsWith('/content')) photoReads.push(url.pathname)
+      if (/^\/api\/v1\/(stock|media)\//.test(url.pathname) && request.method() !== 'GET') writes.push(request)
     })
     stage = 'anonymous deep link'
     await page.goto(route)
@@ -78,6 +120,7 @@ async function exercise({ port, certificate, item, box, room, revision, transfer
     await expect(source.getByText('1,000 "g"', { exact: true })).toBeVisible()
     await expect(row('Fixture room').getByText('500 "g"', { exact: true })).toBeVisible()
     assert(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth))
+    if (photo) await verifyPhoto(page, origin, item, photo, photoReads)
     assert.equal(writes.length, transfer ? 1 : 0)
     await context.close()
   } finally {
