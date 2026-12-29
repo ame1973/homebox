@@ -13,9 +13,20 @@ import (
 
 const mediaUploadBodyLimit = mediaimage.MaxInputBytes + (64 << 10)
 
-// readMediaUpload preserves the raw file and normalized declared MIME. It does
-// not authorize, decode, sanitize, stage or publish an image. A future handler
-// must hold bounded admission for the entire read and processing lifecycle.
+// processMediaUpload is not a route or an authorization check. Call only after
+// admission, including source authorization. The consumer must finish all work
+// with the file before returning and must not retain it or queue a background job.
+func processMediaUpload(w http.ResponseWriter, r *http.Request, requestID string, consume func([]byte, string)) {
+	withImageSlot(w, requestID, func() {
+		file, mime, ok := readMediaUpload(w, r, requestID)
+		if ok {
+			consume(file, mime)
+		}
+	})
+}
+
+// readMediaUpload is the parser only. Use processMediaUpload for the full
+// lifetime, from before the first application read through publication.
 func readMediaUpload(w http.ResponseWriter, r *http.Request, requestID string) ([]byte, string, bool) {
 	unsupported := func() ([]byte, string, bool) {
 		writeError(w, http.StatusUnsupportedMediaType, "UNSUPPORTED_MEDIA_TYPE", "Send one unencoded JPEG, PNG or WebP multipart file.", requestID)

@@ -337,14 +337,70 @@ func TestMediaUploadMultipartRejectsDeclaredSizeReadFailureAndCancellation(t *te
 	}
 }
 
+func expectUploadBusy(t *testing.T) {
+	t.Helper()
+	counter := &uploadCountingReader{}
+	r := uploadStreamRequest(1, 0)
+	r.Body = io.NopCloser(counter)
+	w := uploadRecorder()
+	processMediaUpload(w, r, "request", func([]byte, string) { t.Fatal("busy request reached processing") })
+	expectError(t, w, http.StatusServiceUnavailable, "SERVICE_UNAVAILABLE")
+	if counter.reads != 0 {
+		t.Fatal("busy request read file data")
+	}
+}
+
+type admissionProbeReader struct {
+	io.Reader
+	probe func()
+}
+
+func (r admissionProbeReader) Read(p []byte) (int, error) {
+	r.probe()
+	return r.Reader.Read(p)
+}
+
+func TestMediaUploadAdmissionCoversReadingAndCanceledProcessing(t *testing.T) {
+	ctx, cancel := context.WithCancel(t.Context())
+	defer cancel()
+	r := uploadStreamRequest(3, 0).WithContext(ctx)
+	r.Body = io.NopCloser(admissionProbeReader{r.Body, func() { expectUploadBusy(t) }})
+	processed := false
+	processMediaUpload(uploadRecorder(), r, "request", func(file []byte, mime string) {
+		if string(file) != "xxx" || mime != "image/jpeg" {
+			t.Fatal("processing received different input")
+		}
+		processed = true
+		cancel()
+		expectUploadBusy(t)
+	})
+	if !processed {
+		t.Fatal("valid request did not reach processing")
+	}
+
+	for _, rejected := range []*http.Request{uploadStreamRequest(1, 0).WithContext(ctx), uploadStreamRequest(0, 0)} {
+		w := uploadRecorder()
+		processMediaUpload(w, rejected, "request", func([]byte, string) { t.Fatal("invalid request reached processing") })
+		if rejected.Context().Err() != nil {
+			expectError(t, w, http.StatusBadRequest, "INVALID_BODY")
+		} else {
+			expectError(t, w, http.StatusUnprocessableEntity, "VALIDATION_ERROR")
+		}
+	}
+	processed = false
+	processMediaUpload(uploadRecorder(), uploadStreamRequest(1, 0), "request", func([]byte, string) { processed = true })
+	if !processed {
+		t.Fatal("failed parsing retained the processing slot")
+	}
+}
+
 func TestMediaUploadMultipartReadsActualChunkedHTTP(t *testing.T) {
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("X-Request-ID", "request")
-		file, kind, ok := readMediaUpload(w, r, "request")
-		if ok {
+		processMediaUpload(w, r, "request", func(file []byte, kind string) {
 			w.Header().Set("X-Test-MIME", kind)
 			_, _ = w.Write(file)
-		}
+		})
 	}))
 	defer server.Close()
 	request, err := http.NewRequest(http.MethodPost, server.URL, uploadStream(3, 0))

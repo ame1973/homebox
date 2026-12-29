@@ -38,11 +38,25 @@ func stageLinkedWebP(t *testing.T, handler http.Handler, files *store.MediaFiles
 	request.Header.Set("Content-Type", multipart.Header.Get("Content-Type"))
 	expectError(t, respond(handler, request), http.StatusNotFound, "NOT_FOUND")
 
-	file, mime, ok := readMediaUpload(uploadRecorder(), uploadRequest(t, part), "request")
-	if !ok || mime != "image/webp" || !bytes.Equal(file, part.body) {
-		t.Fatal("valid WebP multipart body was not preserved")
+	upload := func(input uploadTestPart) (store.Media, error) {
+		t.Helper()
+		r := uploadRequest(t, input)
+		var result store.Media
+		var err error
+		processed := false
+		processMediaUpload(uploadRecorder(), r, "request", func(file []byte, mime string) {
+			if mime != "image/webp" || !bytes.Equal(file, input.body) {
+				t.Fatal("WebP multipart body was not preserved")
+			}
+			processed = true
+			result, err = files.Upload(r.Context(), cookie.Value, key, mime, file)
+		})
+		if !processed {
+			t.Fatal("valid multipart request was not admitted")
+		}
+		return result, err
 	}
-	media, err := files.Upload(t.Context(), cookie.Value, key, mime, file)
+	media, err := upload(part)
 	if err != nil || media.ID == "" || media.Revision != 1 || media.Verification != "verified" || media.MIMEType != "image/png" || media.Width != 2 || media.Height != 3 {
 		t.Fatal("managed WebP ingestion did not publish a verified PNG", err)
 	}
@@ -63,16 +77,27 @@ func stageLinkedWebP(t *testing.T, handler http.Handler, files *store.MediaFiles
 		return link
 	}
 	link := attach()
-	if replay, err := files.Upload(t.Context(), cookie.Value, key, mime, file); err != nil || replay != media {
+	if replay, err := upload(part); err != nil || replay != media {
 		t.Fatal("upload did not replay its frozen response", err)
 	}
 	if attach() != link {
 		t.Fatal("attachment replay changed the link")
 	}
-	if _, err := files.Upload(t.Context(), cookie.Value, key, mime, file[:len(file)-1]); !errors.Is(err, store.ErrIdempotencyConflict) {
+	part.body = part.body[:len(part.body)-1]
+	if _, err := upload(part); !errors.Is(err, store.ErrIdempotencyConflict) {
 		t.Fatal("changed input reused an upload key", err)
 	}
 	return media, link
+}
+
+type contentProbeWriter struct {
+	http.ResponseWriter
+	probe func()
+}
+
+func (w contentProbeWriter) Write(p []byte) (int, error) {
+	w.probe()
+	return w.ResponseWriter.Write(p)
 }
 
 func TestMediaContentThroughTLSAfterReopen(t *testing.T) {
@@ -153,11 +178,27 @@ func TestMediaContentThroughTLSAfterReopen(t *testing.T) {
 	get := func(suffix string, status int) { read(media, suffix, status) }
 	get("", 200)
 	get("?id=other", 400)
-	func() {
-		originalSlot <- struct{}{}
-		defer func() { <-originalSlot }()
+	// Exercise both directions without sleeps or a deliberately slow client.
+	response := httptest.NewRecorder()
+	probed := false
+	writer := contentProbeWriter{response, func() {
+		probed = true
+		expectUploadBusy(t)
+	}}
+	request := domainRequest(http.MethodGet, "/api/v1/media/"+media.ID+"/content", "", cookie, "", "", "")
+	recoveryHTTPHandler(t, auth, nil).ServeHTTP(writer, request)
+	if !probed || response.Code != http.StatusOK {
+		t.Fatal("original delivery did not reach the response writer")
+	}
+	processed := false
+	processMediaUpload(uploadRecorder(), uploadStreamRequest(1, 0), "request", func([]byte, string) {
+		processed = true
 		get("", 503)
-	}()
+	})
+	if !processed {
+		t.Fatal("multipart consumer did not run")
+	}
+	get("", 200)
 	objects := filepath.Join(path+".media", "objects")
 	file := filepath.Join(objects, "sha256-"+media.SHA256)
 	alias := filepath.Join(objects, "alias")
