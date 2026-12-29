@@ -150,7 +150,8 @@ export default function App() {
           <Button variant="outline" asChild className="min-h-11 h-auto gap-2 whitespace-normal text-base aria-[current=page]:border-primary aria-[current=page]:bg-muted"><NavLink to="/items"><Package className="size-4" aria-hidden="true" />{messages.catalog.nav}</NavLink></Button>
           <Button variant="outline" asChild className="min-h-11 h-auto gap-2 whitespace-normal text-base aria-[current=page]:border-primary aria-[current=page]:bg-muted"><NavLink to="/purchases"><ReceiptText className="size-4" aria-hidden="true" />{messages.purchases.nav}</NavLink></Button>
           <Button variant="outline" asChild className="min-h-11 h-auto gap-2 whitespace-normal text-base aria-[current=page]:border-primary aria-[current=page]:bg-muted"><NavLink to="/assets"><NotebookTabs className="size-4" aria-hidden="true" />{messages.assets.nav}</NavLink></Button>
-          <Button variant="outline" asChild className="min-h-11 gap-2 text-base"><Link to="/login"><UserRound className="size-4" aria-hidden="true" />{messages.app.account}</Link></Button>
+          {/* This is a routing hint only. The account page checks the session on entry. */}
+          <Button variant="outline" asChild className="min-h-11 gap-2 text-base"><Link to={client.getQueryData(['auth', 'me']) ? '/settings/account' : '/login'}><UserRound className="size-4" aria-hidden="true" />{messages.app.account}</Link></Button>
           <Button variant="outline" asChild className="min-h-11 h-auto gap-2 whitespace-normal text-base aria-[current=page]:border-primary aria-[current=page]:bg-muted"><NavLink to="/settings"><Settings className="size-4" aria-hidden="true" />{messages.settings.nav}</NavLink></Button>
           <ThemeMenu />
         </nav>

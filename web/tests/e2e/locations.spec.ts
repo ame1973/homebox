@@ -31,6 +31,23 @@ function mutationRequests(page: Page) {
   return watchDomainWrites(page, ['/api/v1/locations'])
 }
 
+test('rechecks login on the blank Item shortcut without passing location context', async ({ page, application }) => {
+  await provision(page, application)
+  const location = await seed(page, application.url, 'Private shelf', 'PRIVATE-SHELF')
+  await page.goto(`/locations/${location.id}`)
+  const shortcut = page.getByRole('link', { name: messages.catalog.create, exact: true })
+  await expect(shortcut).toHaveAttribute('href', '/items/new')
+  await expect(page.getByText(text.summaryDirectUnits, { exact: true })).toBeVisible()
+  const writes = watchDomainWrites(page, ['/api/v1/locations', '/api/v1/items', '/api/v1/units', '/api/v1/stock'])
+  expect((await page.request.post('/api/v1/auth/logout', { headers: await writeContext(page, application.url) })).status()).toBe(200)
+  await shortcut.click()
+  await expect(page).toHaveURL(`${application.url}/login`)
+  const state = await page.evaluate(() => history.state.usr)
+  expect(state.returnTo).toBe('/items/new')
+  for (const value of [location.id, location.name, location.code]) expect(JSON.stringify(state)).not.toContain(value)
+  expect(writes).toEqual([])
+})
+
 // Separate private stores keep each workflow within the unchanged production
 // rate budget. These are actual HTTP mutations, never direct SQL/test endpoints.
 test('creates, edits and moves actual locations only after review', async ({ page, application }, info) => {

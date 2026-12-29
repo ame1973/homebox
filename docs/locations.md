@@ -17,6 +17,10 @@ Sign in and complete any mandatory password change first. The same routes and co
 
 Supported imported IDs matching the reserved create segment `new` (including case variants) use `/locations/ID/view` for detail, without rewriting their stored identity. Ordinary links and aliases choose this route automatically. URLs preserve only whitelisted relative location destinations across login; they cannot redirect to another host or carry arbitrary query data. The local QR label is separate from the unfinished server SVG endpoint.
 
+### Add an Item without opening the catalog list
+
+On the detail page for an active location with an active parent path, choose **新增物品資料** to open the blank Item form directly. This skips loading the catalog list, not the fresh session check or duplicate review. The shortcut does not reserve or preselect a location. After confirming the Item, explicitly add a Unit or receive stock, choose the destination and review the placement before confirming.
+
 ### Generate, print or download a local QR label
 
 On Location detail, choose **Generate QR label**. The browser checks the completed session and actual Location, creates a bounded matrix locally in a same-origin worker, then rechecks the session and source before displaying it. If the selected source changed during generation, refresh the Location before trying again. The displayed QR contains the current application origin and stable Location ID, not a credential; the destination still requires authentication. Moving or renaming a Location does not change its ID. A later deletion can make its existing link unavailable.

@@ -79,7 +79,7 @@ export default function AccountPage({ mode }: { mode: 'login' | 'setup' | 'accou
     if (!query.data && mode === 'account') return <Navigate to="/login" replace state={location.state} />
   }
 
-  const waitingForSession = transitioning || query.isPending || query.isFetching && (query.data ? mode !== 'account' : mode === 'account')
+  const waitingForSession = transitioning || query.isPending || mode === 'account' && !query.isFetchedAfterMount || query.isFetching && (query.data ? mode !== 'account' : mode === 'account')
   const title = mode === 'login' ? text.loginTitle : mode === 'setup' ? text.setupTitle : text.accountTitle
   const intro = mode === 'login' ? text.loginIntro : mode === 'setup' ? text.setupIntro : text.accountIntro
   const heading = mode === 'login' ? text.loginHeading : mode === 'setup' ? text.setupHeading : text.passwordHeading
@@ -90,7 +90,7 @@ export default function AccountPage({ mode }: { mode: 'login' | 'setup' | 'accou
         <p className="max-w-prose text-base leading-relaxed text-muted-foreground">{intro}</p>
         <p className="flex items-start gap-3 text-sm leading-relaxed text-muted-foreground"><ShieldCheck className="mt-0.5 size-5 shrink-0" aria-hidden="true" />{text.privacy}</p>
         <Button variant="outline" asChild className={control}><Link to="/">{text.connection}</Link></Button>
-        {query.data && mode === 'account' && <div className="space-y-4 rounded-lg border p-5">
+        {query.data && mode === 'account' && !waitingForSession && !query.isError && <div className="space-y-4 rounded-lg border p-5">
           <p className="text-sm text-muted-foreground">{text.loggedIn}</p><p className="break-words text-lg font-semibold [overflow-wrap:anywhere]">{query.data.username}</p>
           <AlertDialog open={logoutOpen} onOpenChange={setLogoutOpen}>
             <AlertDialogTrigger asChild><Button variant="outline" disabled={operation.isPending} className={`${control} w-full gap-2`}><LogOut aria-hidden="true" />{operation.pendingKind === 'logout' ? text.logoutPending : text.logout}</Button></AlertDialogTrigger>

@@ -132,6 +132,9 @@ function LocationsPageContent({ mode, restored = false, initialContentsScope = '
       </div>
       <div className="flex max-w-full flex-wrap gap-2">
         {mode === 'list' && (canWrite ? <Button asChild className={`${control} gap-2`}><Link to="/locations/new"><Plus aria-hidden="true" />{text.create}</Link></Button> : <Button disabled className={control}>{text.create}</Button>)}
+        {mode === 'detail' && canWrite && record?.status === 'active' && tree?.canReceive.get(record.id) &&
+          auth.isFetchedAfterMount && recordQuery.isFetchedAfterMount && treeQuery.isFetchedAfterMount &&
+          <Button asChild className={`${control} gap-2`}><Link to="/items/new"><Plus aria-hidden="true" />{messages.catalog.create}</Link></Button>}
         {mode !== 'list' && <Button asChild variant="outline" className={control}><Link to="/locations">{text.back}</Link></Button>}
         <Button type="button" variant="outline" disabled={!online || isReading || transitioning} className={`${control} max-w-full gap-2 [overflow-wrap:anywhere]`} onClick={() => { void readCurrent() }}><RefreshCw className={`size-4 ${isReading ? 'animate-spin motion-reduce:animate-none' : ''}`} aria-hidden="true" />{text.refresh}</Button>
       </div>

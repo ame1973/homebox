@@ -40,8 +40,9 @@ beforeEach(() => {
 })
 afterEach(() => { for (const dispose of disposers.splice(0)) dispose() })
 
-function mount(path = '/login') {
+function mount(path = '/login', cached?: api.Admin) {
   const client = createQueryClient()
+  if (cached) client.setQueryData(['auth', 'me'], cached)
   const router = createMemoryRouter([{ path: '*', element: <App /> }], { initialEntries: [path] })
   const view = render(<QueryClientProvider client={client}><RouterProvider router={router} /></QueryClientProvider>)
   disposers.push(() => { view.unmount(); router.dispose(); client.clear() })
@@ -64,6 +65,7 @@ async function login(user: ReturnType<typeof userEvent.setup>) {
   await pasteField(user, text.password, secret)
   await user.click(screen.getByRole('button', { name: text.login }))
   await screen.findByRole('heading', { name: text.passwordHeading })
+  await screen.findByRole('button', { name: text.logout })
 }
 
 it('provides real setup, fresh login, forced rotation, and authenticated account state', async () => {
@@ -164,6 +166,28 @@ it('warns before hard reload while dirty but does not intercept an untouched for
   const dirty = new Event('beforeunload', { cancelable: true })
   window.dispatchEvent(dirty)
   expect(dirty.defaultPrevented).toBe(true)
+})
+
+it('uses a cached session only for routing and withholds the account until a fresh check', async () => {
+  let finish!: (admin: api.Admin) => void
+  vi.mocked(api.fetchAdmin).mockImplementationOnce(() => new Promise(resolve => { finish = resolve }))
+  mount('/settings/account', { ...initial, username: 'cached private name' })
+  expect(await screen.findByText(text.checking)).toBeVisible()
+  expect(screen.getByRole('link', { name: messages.app.account })).toHaveAttribute('href', '/settings/account')
+  expect(screen.queryByText('cached private name')).not.toBeInTheDocument()
+  expect(screen.queryByRole('button', { name: text.logout })).not.toBeInTheDocument()
+  expect(screen.queryByLabelText(new RegExp(`^${text.oldPassword}`))).not.toBeInTheDocument()
+  await act(async () => { finish({ ...initial, username: 'checked owner' }) })
+  expect(await screen.findByText('checked owner')).toBeVisible()
+  expect(api.fetchAdmin).toHaveBeenCalledTimes(1)
+})
+
+it('withholds cached account controls after a failed check', async () => {
+  vi.mocked(api.fetchAdmin).mockRejectedValueOnce(new api.ApiError('SERVICE_UNAVAILABLE', { status: 503 }))
+  mount('/settings/account', { ...initial, username: 'cached private name' })
+  expect(await screen.findByRole('button', { name: text.checkAgain })).toBeVisible()
+  expect(screen.queryByText('cached private name')).not.toBeInTheDocument()
+  expect(screen.queryByRole('button', { name: text.logout })).not.toBeInTheDocument()
 })
 
 it('confirms logout, clears session caches, and preserves the theme preference', async () => {

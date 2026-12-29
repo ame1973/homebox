@@ -85,9 +85,14 @@ for (const quantity of [false, true]) {
     const room = await createPlace(page, 'room', '書房')
     const box = await createPlace(page, 'box', '收納箱')
     expect(JSON.parse(writes[1]!.body!).parent_id).toBe(room)
-    await link(page, catalog.nav).click()
-    await expect(button(page, catalog.refresh)).toBeEnabled()
+    // Cover the direct Location shortcut as well as the regular catalog path.
+    if (!quantity) {
+      await link(page, catalog.nav).click()
+      await expect(button(page, catalog.refresh)).toBeEnabled()
+    }
     await link(page, catalog.create).click()
+    await expect(page).toHaveURL(`${application.url}/items/new`)
+    if (quantity) expect(await page.evaluate(() => history.state.usr)).toBeFalsy()
     const name = quantity ? '測試咖啡豆' : '測試相機'
     await field(page, catalog.fields.name).fill(name)
     if (quantity) {
@@ -117,9 +122,9 @@ for (const quantity of [false, true]) {
     // Rapid setup through movement can exhaust the real one-minute read
     // window. Respect Retry-After and explicitly refresh, never retry a write.
     await expect(button(page, holdings.refresh)).toBeEnabled()
-    // Count emitted requests, including credential actions and the connectivity
-    // probe. The outgoing pages previously started 66 before the move.
-    expect(requests).toBeLessThanOrEqual(58)
+    // The Location shortcut skips four catalog-list requests, not the
+    // destination session check or the aggregate reads around holdings.
+    expect(requests).toBeLessThanOrEqual(quantity ? 54 : 58)
     if (retryAt) {
       await expect(button(page, holdings.review)).toBeDisabled()
       await refreshAfterLimit()
@@ -138,10 +143,21 @@ for (const quantity of [false, true]) {
     if (retryAt) await refreshAfterLimit()
     await expect(page.getByText(quantity ? '500 "g"' : '"書房"', { exact: true })).toBeVisible()
     expect(writes).toHaveLength(5)
+    const beforeAccount = requests
     await link(page, messages.app.account).click()
+    await expect(button(page, auth.logout)).toBeEnabled()
+    expect(requests - beforeAccount).toBe(1)
     await button(page, auth.logout).click()
     await page.getByRole('alertdialog').getByRole('button', { name: auth.logout, exact: true }).click()
     await expect(page.getByText(auth.logoutDone)).toBeVisible()
+    // A rapid journey can still throttle the signed-out login page's GET.
+    // It must preserve the confirmed logout and offer an explicit recheck.
+    await expect(page.getByText(auth.checking, { exact: true })).toHaveCount(0)
+    if (retryAt) {
+      await expect(button(page, auth.checkAgain)).toBeEnabled()
+      await expect(page.getByText(new RegExp(`^${auth.seconds}`))).toBeVisible()
+      await expect(page.getByText(auth.logoutDone)).toBeVisible()
+    }
     await page.goto('about:blank')
     await application.restart()
     await page.goto('/login')

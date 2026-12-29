@@ -128,6 +128,26 @@ it.each([
   expect(JSON.stringify(work.router.state.location.state)).not.toContain('private')
 })
 
+it('links a checked active location to blank Item creation without carrying location data', async () => {
+  records.set(child.id, child)
+  mount('/locations/box')
+  const action = await screen.findByRole('link', { name: messages.catalog.create })
+  expect(action).toHaveAttribute('href', '/items/new')
+  expect(auth.fetchCSRF).not.toHaveBeenCalled()
+  act(() => { notifyPageSuspended() })
+  expect(screen.queryByRole('link', { name: messages.catalog.create })).not.toBeInTheDocument()
+})
+
+it.each(['archived', 'ancestor', 'inconsistent'])('withholds the Item shortcut for a location with %s context', async (reason) => {
+  records.set(child.id, { ...child, status: reason === 'archived' ? 'archived' : 'active' })
+  if (reason === 'ancestor') records.set(root.id, { ...root, status: 'archived' })
+  if (reason === 'inconsistent') vi.mocked(api.fetchLocation).mockResolvedValueOnce({ ...child, revision: 2 })
+  mount('/locations/box')
+  await screen.findByRole('heading', { name: child.name, level: 1 })
+  await waitFor(() => expect(screen.getByRole('button', { name: text.refresh })).toBeEnabled())
+  expect(screen.queryByRole('link', { name: messages.catalog.create })).not.toBeInTheDocument()
+})
+
 it('opens a retained deleted owner from the location list without treating the live tree as its authority', async () => {
   const id = 'deleted/location\0😀', user = userEvent.setup()
   vi.mocked(api.fetchLocationMovements).mockResolvedValueOnce({ revision: 5, value: { location_id: id, deleted: true, data: [], next_cursor: null } })

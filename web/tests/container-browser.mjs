@@ -140,9 +140,9 @@ async function receiveFirstStock(page, origin, box) {
     if (url.origin === origin && /^\/api\/v1\/(items|units|stock)(\/|$)/.test(url.pathname) && request.method() !== 'GET') writes.push(request)
   })
   stage = 'item review'
-  await link(catalog.nav).click()
-  await expect(button(catalog.refresh)).toBeEnabled()
+  await expect(link(catalog.create)).toHaveAttribute('href', '/items/new')
   await link(catalog.create).click()
+  await expect(page).toHaveURL(`${origin}/items/new`)
   const metadata = { name: 'Fixture item', tracking_mode: 'quantity', unit_code: 'kg', base_unit: 'g', scale_factor: 1000 }
   await field(catalog.fields.name).fill(metadata.name)
   await field(catalog.fields.tracking_mode).selectOption(metadata.tracking_mode)

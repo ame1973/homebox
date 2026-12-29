@@ -111,6 +111,8 @@ Do not automatically retry/resume paused writes. After a failed/uncertain respon
 
 Authentication JSON is unencoded `application/json` (optional UTF-8 charset), capped at 16 KiB before parsing. Field names are case-sensitive. Duplicate names, invalid UTF-8, lone escaped surrogates, malformed JSON, and trailing documents are rejected rather than silently repaired. Unknown/missing fields, nonstring/null values, and field bounds are validation errors. Password whitespace/Unicode is preserved. Logout accepts no body.
 
+The account link can lead directly to `/settings/account` when this tab has a sign-in hint, avoiding an intermediate login-page read. The account page still checks the session on entry before showing the username or account controls. A throttled logout is not a confirmed logout: keep the device private and explicitly retry after the indicated delay.
+
 Process-local one-minute fixed windows apply before credential work:
 
 | Request class | Per effective peer | Global |
