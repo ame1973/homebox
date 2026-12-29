@@ -3,7 +3,7 @@ import { Link, useLocation, useNavigate } from 'react-router'
 import { useQuery, useQueryClient } from '@tanstack/react-query'
 import { LoaderCircle, LockKeyhole, RefreshCw, WifiOff } from 'lucide-react'
 import { SessionClearBoundary } from '@/features/catalog/session-clear-boundary'
-import { supportsMediaContent } from '@/lib/api/media-content'
+import { PhotoPreview } from './photo-preview'
 import { usePhotoPreview } from './use-photo-preview'
 import { Alert, AlertDescription, AlertTitle } from '@/components/ui/alert'
 import { Button } from '@/components/ui/button'
@@ -116,8 +116,8 @@ function MediaPageContent({ mode }: { mode: MediaMode }) {
   const canLookup = permitted && validPath && !auth.isFetching && !data.isFetching && !data.isError && !!current
   const canWrite = permitted && validPath && !reading && !readError && !!current
   const command = operation.command
-  const canPreview = mode === 'list' && canLookup && auth.isFetchedAfterMount && !command
-  const photo = usePhotoPreview(canPreview ? current ?? undefined : undefined, pickerSessionLost)
+  const previewSource = mode === 'list' && canLookup ? current : mode === 'attach' && canWrite ? currentMembership : undefined
+  const photo = usePhotoPreview(auth.isFetchedAfterMount && !command ? previewSource ?? undefined : undefined, pickerSessionLost)
   const reviewCommand = command && command.kind !== 'attach' ? command : undefined
   const reviewed = reviewCommand?.source.links.find((link) => link.id === reviewCommand.linkID)
   const selected = current?.links.find((link) => link.id === reviewCommand?.linkID)
@@ -149,7 +149,7 @@ function MediaPageContent({ mode }: { mode: MediaMode }) {
             {missingLink && <Alert role="alert" className="p-4"><AlertTitle>{text.linkMissing}</AlertTitle><AlertDescription className="text-base">{text.linkMissingHelp}</AlertDescription></Alert>}
             <section className="min-w-0 space-y-2"><p className="text-sm font-medium text-muted-foreground">{text.owner}：{text.ownerKinds[source.owner.kind]}</p><h2 className="whitespace-pre-wrap text-xl font-semibold [overflow-wrap:anywhere]">{ownerName(source)}</h2><p className="text-sm text-muted-foreground [overflow-wrap:anywhere]">{JSON.stringify(source.owner.value.id)}；{text.version}：{source.owner.value.revision}</p></section>
             {mode === 'edit' ? initialEdit && editing && <MediaLinkEditor initial={initialEdit} current={current} linkID={editing.linkID} operation={operation} online={online} canWrite={canWrite && !missingLink} />
-              : mode === 'attach' ? <MediaAttachEditor current={current} membership={currentMembership} selectedID={selectedMediaID} onLookup={lookupMedia} onSessionLost={pickerSessionLost} operation={operation} online={online} canLookup={canLookup} canWrite={canWrite} loading={membership.isFetching} />
+              : mode === 'attach' ? <MediaAttachEditor photo={photo} current={current} membership={currentMembership} selectedID={selectedMediaID} onLookup={lookupMedia} onSessionLost={pickerSessionLost} operation={operation} online={online} canLookup={canLookup} canWrite={canWrite} loading={membership.isFetching} />
               : <div className="grid min-w-0 items-start gap-8 lg:grid-cols-[minmax(0,2fr)_minmax(15rem,1fr)]">
               <section className="min-w-0 space-y-4" aria-labelledby="media-list-title"><div className="flex flex-wrap items-baseline justify-between gap-2"><h2 id="media-list-title" className="text-xl font-semibold">{text.list}</h2><p className="text-sm text-muted-foreground">{text.total}{links.length}</p></div>
                 <div className="flex flex-wrap gap-2">{scope && canWrite && operation.phase !== 'pending' && operation.phase !== 'uncertain' ? <Button asChild variant="outline" className={control}><Link to={mediaAttachRoute(scope)} state={navigationState}>{text.attach}</Link></Button> : <Button type="button" variant="outline" disabled className={control}>{text.attach}</Button>}
@@ -157,19 +157,10 @@ function MediaPageContent({ mode }: { mode: MediaMode }) {
                 {links.length === 0 ? <div className="space-y-2 border-y py-6"><h3 className="text-lg font-semibold">{text.empty}</h3><p className="text-base text-muted-foreground">{text.emptyHelp}</p></div>
                   : <ul aria-label={text.list} className="divide-y border-y">{links.map((link) => {
                     const editable = !!scope && canWrite && operation.phase !== 'pending' && operation.phase !== 'uncertain'
-                    const preview = photo.preview?.link === link ? photo.preview : undefined
-                    const toggle = preview ? text.closePreview : text.preview
                     return <li key={link.id} className="min-w-0 space-y-4 py-5 [content-visibility:auto] [contain-intrinsic-size:auto_18rem]"><div className="flex min-w-0 flex-wrap items-start justify-between gap-3"><div className="min-w-0 space-y-2"><p className="text-base font-medium">{link.media.verification === 'verified' ? text.verified : text.unverified}</p>{link.is_cover && <p className="inline-block rounded-md bg-muted px-2 py-1 text-sm font-medium">{text.cover}</p>}</div>
                       <div className="flex flex-wrap gap-2">{editable && scope ? <Button asChild variant="outline" className={control}><Link to={mediaEditRoute({ ...scope, linkID: link.id })} state={navigationState} aria-label={`${text.edit} ${JSON.stringify(link.id)}`}>{text.edit}</Link></Button> : <Button type="button" variant="outline" disabled aria-label={`${text.edit} ${JSON.stringify(link.id)}`} className={control}>{text.edit}</Button>}
                         <Button type="button" variant="outline" aria-label={`${text.remove} ${JSON.stringify(link.id)}`} disabled={!canWrite || operation.phase === 'pending' || operation.phase === 'uncertain'} className={control} onClick={() => unlink(link.id)}>{text.remove}</Button></div></div>
-                      {supportsMediaContent(link.media) ? <div className="min-w-0 space-y-3">
-                        <Button type="button" className={control} variant={preview ? 'outline' : 'default'} disabled={!canPreview} aria-expanded={!!preview} aria-label={`${toggle} ${JSON.stringify(link.id)}`} onClick={() => { if (preview) photo.close(); else void photo.open(link) }}>{toggle}</Button>
-                        {preview && (preview.failed ? <p role="alert" className="text-base text-destructive">{text.previewFailed}</p>
-                          : preview.url ? <figure className="min-w-0 overflow-hidden rounded-lg bg-muted">
-                            <img className="mx-auto max-h-[60dvh] max-w-full object-contain" src={preview.url} alt={link.description.trim() || text.previewAlt} draggable={false} onError={() => photo.failed(preview.url!)} />
-                            <figcaption className="px-3 py-2 text-sm text-muted-foreground tabular-nums">{link.media.width} × {link.media.height} px</figcaption>
-                          </figure> : <p role="status">{text.loadingPreview}</p>)}
-                      </div> : link.media.verification === 'verified' && <p className="text-sm text-muted-foreground">{text.previewUnavailable}</p>}
+                      <PhotoPreview photo={photo} target={link} />
                       <dl className="grid min-w-0 gap-3 sm:grid-cols-2">{[[text.order, String(link.sort_order)], [text.description, JSON.stringify(link.description)], [text.linkID, JSON.stringify(link.id)], [text.mediaID, JSON.stringify(link.media_id)], [text.linkVersion, String(link.revision)], [text.mediaVersion, String(link.media.revision)]]
                         .map(([label, value]) => <div key={label} className="min-w-0 space-y-1"><dt className="text-sm text-muted-foreground">{label}</dt><dd className="whitespace-pre-wrap text-base [overflow-wrap:anywhere]">{value}</dd></div>)}</dl></li>
                   })}</ul>}

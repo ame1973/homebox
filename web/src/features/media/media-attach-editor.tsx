@@ -16,6 +16,7 @@ import { mediaScopesConsistent } from './commands'
 import { mediaLinkCreateBody, mediaLinkDefaults, type MediaLinkValues } from './form'
 import { MediaError } from './media-error'
 import { MediaPicker } from './media-picker'
+import { PhotoPreview, type PhotoController } from './photo-preview'
 import { sameMediaMembership, sameOwnerMedia, type MediaMembership, type OwnerMedia } from './model'
 import type { useMediaMutation } from './use-media-mutation'
 
@@ -38,7 +39,8 @@ function mediaID(value: string, format: 'json' | 'text'): string | undefined {
   } catch { return undefined }
 }
 
-export function MediaAttachEditor({ current, membership, selectedID, onLookup, onSessionLost, operation, online, canLookup, canWrite, loading }: {
+export function MediaAttachEditor({ current, membership, selectedID, photo, onLookup, onSessionLost, operation, online, canLookup, canWrite, loading }: {
+  photo: PhotoController
   current: OwnerMedia | null | undefined; membership: MediaMembership | null | undefined; selectedID: string | undefined
   onLookup: (id: string) => void; onSessionLost: (mandatory: boolean) => void; operation: ReturnType<typeof useMediaMutation>; online: boolean; canLookup: boolean; canWrite: boolean; loading: boolean
 }) {
@@ -77,10 +79,10 @@ export function MediaAttachEditor({ current, membership, selectedID, onLookup, o
     <form noValidate aria-busy={operation.phase === 'pending'} onSubmit={form.handleSubmit(submit)} className="min-w-0 max-w-3xl space-y-6">
       <FieldSet disabled={locked} className="min-w-0"><FieldLegend className="text-xl">{text.attach}</FieldLegend><FieldGroup className="min-w-0">
         <MediaPicker enabled={canLookup} locked={locked} selectedID={selectedID} loading={loading} onSelect={select} onSessionLost={onSessionLost} />
-        <Field><FieldLabel htmlFor={`${prefix}-format`} className="text-base">{text.mediaIDFormat}</FieldLabel><NativeSelect id={`${prefix}-format`} value={format} aria-describedby={`${prefix}-media-help`} onChange={(event) => { setFormat(event.target.value === 'text' ? 'text' : 'json'); setInvalidID(false) }} className="w-full [&_select]:h-auto [&_select]:min-h-12 [&_select]:py-3 [&_select]:text-base">
+        <Field><FieldLabel htmlFor={`${prefix}-format`} className="text-base">{text.mediaIDFormat}</FieldLabel><NativeSelect id={`${prefix}-format`} value={format} aria-describedby={`${prefix}-media-help`} onChange={(event) => { photo.close(); setFormat(event.target.value === 'text' ? 'text' : 'json'); setInvalidID(false) }} className="w-full [&_select]:h-auto [&_select]:min-h-12 [&_select]:py-3 [&_select]:text-base">
           <NativeSelectOption value="json">{text.mediaIDJSON}</NativeSelectOption><NativeSelectOption value="text">{text.mediaIDText}</NativeSelectOption></NativeSelect></Field>
         <Field data-invalid={invalidID}><FieldLabel htmlFor={`${prefix}-media`} className="text-base">{text.mediaID}</FieldLabel>
-          <Textarea id={`${prefix}-media`} value={input} onChange={(event) => { setInput(event.target.value); setInvalidID(false) }} rows={2} maxLength={2048} autoComplete="off" spellCheck={false}
+          <Textarea id={`${prefix}-media`} value={input} onChange={(event) => { photo.close(); setInput(event.target.value); setInvalidID(false) }} rows={2} maxLength={2048} autoComplete="off" spellCheck={false}
             aria-invalid={invalidID} aria-describedby={`${prefix}-media-help ${prefix}-media-error`} className="min-h-16 text-base md:text-base" />
           <FieldDescription id={`${prefix}-media-help`} className="text-base">{text.mediaLookupHelp}</FieldDescription><div id={`${prefix}-media-error`}><FieldError errors={invalidID ? [{ message: text.mediaIDError }] : []} /></div>
           <Button type="button" variant="outline" disabled={!online || !canLookup || locked || loading && id === selectedID} className={`${control} w-full sm:w-auto`} onClick={lookup}>{text.lookupMedia}</Button>
@@ -92,6 +94,7 @@ export function MediaAttachEditor({ current, membership, selectedID, onLookup, o
           <dl className="grid min-w-0 gap-3 sm:grid-cols-2">{[[text.mediaID, JSON.stringify(membership.media.id)], [text.mediaVersion, String(membership.media.revision)],
             [text.mediaClaims, `${JSON.stringify(membership.media.mime_type)}；${membership.media.width} × ${membership.media.height}；${membership.media.bytes} 位元組`]]
             .map(([label, value]) => <div key={label} className="min-w-0 space-y-1"><dt className="text-sm text-muted-foreground">{label}</dt><dd className="whitespace-pre-wrap [overflow-wrap:anywhere]">{value}</dd></div>)}</dl>
+          {consistent && sameTarget && !changed && <PhotoPreview photo={photo} target={membership.media} />}
           {current && <p>{text.ownerLinkCount}{current.links.length}</p>}<p>{text.membershipCount}{membership.links.length}</p>
           {consistent && current?.links.some((link) => link.media_id === membership.media.id) && <Alert className="p-4"><AlertDescription className="text-base">{text.alreadyLinked}</AlertDescription></Alert>}
           {membership.links.length > 0 && <details className="min-w-0"><summary className="min-h-12 cursor-pointer rounded-sm py-3 font-medium focus-visible:outline-2 focus-visible:outline-ring">{text.membershipList}</summary>

@@ -301,7 +301,7 @@ export const messages = {
     unverified: '未驗證的舊紀錄', verified: '已標記為驗證的紀錄', verificationHelp: '這個狀態不保證檔案目前存在或可安全讀取。',
     cover: '封面', order: '排序', description: '說明', linkID: '關聯識別碼', mediaID: '照片識別碼', linkVersion: '關聯版本：', mediaVersion: '照片版本：',
     attach: '關聯既有照片', capture: '拍攝暫存照片', attachTitle: '關聯既有照片', attachIntro: '選擇已有的照片紀錄，檢查所屬資料與照片目前的關聯，再確認新增一筆連結。',
-    picker: '瀏覽既有照片', pickerHelp: '清單包含尚未關聯的照片紀錄，分頁會隨資料變動。選擇後會重新讀取照片與完整關聯；不會載入或驗證檔案。',
+    picker: '瀏覽既有照片', pickerHelp: '清單包含尚未關聯的照片紀錄，分頁會隨資料變動。選擇後會重新讀取紀錄與完整關聯。若支援預覽，按「查看照片」才會載入圖片。',
     pickerUnavailable: '目前無法讀取清單，請先重新確認所屬資料與連線。', pickerLoading: '正在讀取照片清單…', pickerEmpty: '這一頁沒有照片紀錄。',
     pickerList: '可選的照片紀錄', pickerChoose: '選擇這筆照片', pickerPagination: '照片清單分頁', pickerRefresh: '重新讀取此頁',
     lookupMedia: '讀取照片紀錄', mediaIDFormat: '識別碼輸入方式', mediaIDJSON: '清單格式', mediaIDText: '原始文字',

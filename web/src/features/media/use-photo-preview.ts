@@ -1,19 +1,20 @@
 import { useCallback, useLayoutEffect, useRef, useState } from 'react'
 import { flushSync } from 'react-dom'
 import { ApiError } from '@/lib/api/client'
-import type { MediaLinkView } from '@/lib/api/media'
+import type { Media, MediaLinkView } from '@/lib/api/media'
 import { fetchMediaContent } from '@/lib/api/media-content'
-import type { OwnerMedia } from './model'
+import type { MediaMembership, OwnerMedia } from './model'
 
-type Preview = { link: MediaLinkView; url?: string; failed?: boolean }
+type Target = MediaLinkView | Media
+type Preview = { target: Target; url?: string; failed?: boolean }
 
-// A single foreground read belongs to this exact owner snapshot. Nothing in
-// the query cache or history can open it again without a new user action.
-export function usePhotoPreview(source: OwnerMedia | undefined, sessionLost: (mandatory: boolean) => void) {
+// Bind each foreground read to an exact owner list or selected membership.
+// Nothing in the query cache or history can reopen it without a user action.
+export function usePhotoPreview(source: OwnerMedia | MediaMembership | undefined, sessionLost: (mandatory: boolean) => void) {
   const active = useRef<{ controller: AbortController; url?: string } | undefined>(undefined)
   const [preview, setPreview] = useState<Preview>()
-  const [owner, setOwner] = useState(source)
-  if (owner !== source) { setOwner(source); setPreview(undefined) }
+  const [snapshot, setSnapshot] = useState(source)
+  if (snapshot !== source) { setSnapshot(source); setPreview(undefined) }
   const release = useCallback(() => {
     const old = active.current
     active.current = undefined
@@ -28,31 +29,33 @@ export function usePhotoPreview(source: OwnerMedia | undefined, sessionLost: (ma
     return () => { document.removeEventListener('visibilitychange', hide); release() }
   }, [source, close, release])
 
-  async function open(link: MediaLinkView) {
-    if (!source?.links.includes(link) || document.visibilityState !== 'visible') return
+  async function open(target: Target) {
+    if (!source || document.visibilityState !== 'visible') return
+    const belongs = 'media' in source ? source.media === target : 'media' in target && source.links.includes(target)
+    if (!belongs) return
     release()
     const controller = new AbortController()
     active.current = { controller }
-    setPreview({ link })
+    setPreview({ target })
     try {
-      const blob = await fetchMediaContent(link.media, controller.signal)
+      const blob = await fetchMediaContent('media' in target ? target.media : target, controller.signal)
       if (active.current?.controller !== controller || document.visibilityState !== 'visible') return
       const url = URL.createObjectURL(blob)
       active.current.url = url
-      setPreview({ link, url })
+      setPreview({ target, url })
     } catch (error) {
       if (active.current?.controller !== controller) return
       release()
       if (error instanceof ApiError && (error.status === 401 || error.code === 'PASSWORD_CHANGE_REQUIRED')) {
         setPreview(undefined)
         sessionLost(error.code === 'PASSWORD_CHANGE_REQUIRED')
-      } else setPreview({ link, failed: true })
+      } else setPreview({ target, failed: true })
     }
   }
   function failed(url: string) {
     if (active.current?.url !== url || !preview) return
     release()
-    setPreview({ link: preview.link, failed: true })
+    setPreview({ target: preview.target, failed: true })
   }
-  return { preview: source ? preview : undefined, open, close, failed }
+  return { enabled: !!source, preview: source ? preview : undefined, open, close, failed }
 }

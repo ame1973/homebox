@@ -8,6 +8,7 @@ import App from '@/App'
 import * as auth from '@/lib/api/auth'
 import { ApiError } from '@/lib/api/client'
 import * as media from '@/lib/api/media'
+import { fetchMediaContent } from '@/lib/api/media-content'
 import { mediaAttachRoute, mediaOwnerRoute } from '@/lib/media-navigation'
 import { messages } from '@/lib/messages'
 import { createQueryClient } from '@/lib/query'
@@ -15,6 +16,7 @@ import { sendMediaCommand } from './commands'
 import { readMediaMembership, readOwnerMedia, type MediaMembership, type OwnerMedia } from './model'
 
 vi.mock('@/lib/api/auth', async (original) => ({ ...await original<typeof import('@/lib/api/auth')>(), fetchAdmin: vi.fn(), fetchCSRF: vi.fn() }))
+vi.mock('@/lib/api/media-content', async (original) => ({ ...await original<typeof import('@/lib/api/media-content')>(), fetchMediaContent: vi.fn() }))
 vi.mock('@/lib/api/media', async (original) => ({ ...await original<typeof import('@/lib/api/media')>(), fetchMediaPage: vi.fn() }))
 vi.mock('./commands', async (original) => ({ ...await original<typeof import('./commands')>(), sendMediaCommand: vi.fn() }))
 vi.mock('./model', async (original) => ({ ...await original<typeof import('./model')>(), readOwnerMedia: vi.fn(), readMediaMembership: vi.fn() }))
@@ -72,6 +74,49 @@ async function lookup(id: string = image.id) {
   await screen.findByText(text.selectedMedia, { exact: true })
 }
 
+const verified = { ...image, verification: 'verified', mime_type: 'image/png' } as const
+const previewButton = () => screen.findByRole('button', { name: `${text.preview} ${JSON.stringify(image.id)}` })
+
+it.each(['ID edit', 'refresh', 'review', 'offline'] as const)('discards a pending selection preview on %s without changing the draft', async (action) => {
+  membership = { media: verified, links: [] }
+  let finish!: (blob: Blob) => void
+  vi.mocked(fetchMediaContent).mockReset().mockImplementationOnce(() => new Promise((resolve) => { finish = resolve }))
+  mount(); await ready(); await lookup()
+  const user = userEvent.setup(), description = screen.getByRole('textbox', { name: text.description })
+  await user.type(description, 'Draft')
+  expect(fetchMediaContent).not.toHaveBeenCalled()
+  await user.click(await previewButton())
+  expect(fetchMediaContent).toHaveBeenCalledExactlyOnceWith(verified, expect.any(AbortSignal))
+  const signal = vi.mocked(fetchMediaContent).mock.calls[0]![1]
+  expect(screen.getByText(text.loadingPreview)).toBeVisible()
+  if (action === 'ID edit') await user.clear(screen.getByRole('textbox', { name: text.mediaID }))
+  else if (action === 'refresh') await user.click(screen.getByRole('button', { name: text.refresh }))
+  else if (action === 'review') await user.click(screen.getByRole('button', { name: text.reviewAttach }))
+  else {
+    Object.defineProperty(navigator, 'onLine', { configurable: true, value: false })
+    await act(async () => { window.dispatchEvent(new Event('offline')) })
+  }
+  await waitFor(() => expect(signal.aborted).toBe(true))
+  await act(async () => { finish(new Blob(['late'])) })
+  expect(document.querySelector('img')).toBeNull()
+  expect(description).toHaveValue('Draft')
+  expect(sendMediaCommand).not.toHaveBeenCalled()
+})
+
+it('discards the attachment draft and selection if the preview loses authorization', async () => {
+  membership = { media: verified, links: [] }
+  vi.mocked(fetchMediaContent).mockReset().mockRejectedValueOnce(new ApiError('AUTHENTICATION_REQUIRED', { status: 401 }))
+  const { router } = mount(); await ready(); await lookup()
+  const user = userEvent.setup()
+  await user.type(screen.getByRole('textbox', { name: text.description }), 'Private draft')
+  await user.click(await previewButton())
+  await waitFor(() => expect(router.state.location.pathname).toBe('/login'))
+  expect(router.state.location.state).toMatchObject({ returnTo: path })
+  expect(JSON.stringify(router.state.location.state)).not.toContain('Private draft')
+  expect(screen.queryByText(text.selectedMedia)).not.toBeInTheDocument()
+  expect(sendMediaCommand).not.toHaveBeenCalled()
+})
+
 const discoveredRows = (prefix: string) => Array.from({ length: 20 }, (_, index) => ({ ...image, id: `${prefix}-${String(index).padStart(2, '0')}` }))
 const pickerTitle = text.picker, pickerChoose = text.pickerChoose, pickerNavigation = text.pickerPagination
 
@@ -98,6 +143,8 @@ it('discovers an exact Media ID across live pages and reviews freshly read indep
   expect(screen.getByText(pickerTitle, { exact: true })).toHaveFocus()
   await screen.findByRole('heading', { name: text.selectedMedia })
   expect(readMediaMembership).toHaveBeenCalledWith(exact, expect.any(AbortSignal))
+  expect(screen.queryByRole('button', { name: new RegExp(`^${text.preview} `) })).not.toBeInTheDocument()
+  expect(fetchMediaContent).not.toHaveBeenCalled()
   expect(vi.mocked(readOwnerMedia).mock.calls.length).toBeGreaterThan(1)
   await user.click(screen.getByRole('button', { name: text.reviewAttach }))
   const dialog = screen.getByRole('alertdialog')

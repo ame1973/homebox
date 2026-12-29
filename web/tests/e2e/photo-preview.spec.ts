@@ -72,6 +72,49 @@ function fixtureWriter(page: Page, origin: string) {
   }
 }
 
+test('previews an unlinked original before confirming attachment and reopens it after restart', async ({ page, application }) => {
+  await provision(page, application)
+  const owner = await fixtureWriter(page, application.url)('items', { name: '相機' })
+  const writes = watchDomainWrites(page, ['/api/v1/media', '/api/v1/items'])
+  let reads = 0
+  page.on('request', (request) => { if (new URL(request.url()).pathname === '/api/v1/media/photo/content') reads++ })
+  const list = `/photos?owner_type=item&owner_id=${owner.id}`
+  await page.goto(list)
+  await page.getByRole('link', { name: text.attach, exact: true }).click()
+  await page.getByText(text.picker, { exact: true }).click()
+  await page.getByRole('button', { name: `${text.pickerChoose}："photo"` }).click()
+  const preview = page.getByRole('button', { name: `${text.preview} "photo"`, exact: true })
+  await expect(preview).toBeEnabled()
+  expect(reads).toBe(0)
+  await preview.click()
+  const image = page.getByRole('img', { name: text.previewAlt })
+  await expect(image).toBeVisible()
+  expect(await image.evaluate(async (img: HTMLImageElement) => { await img.decode(); return [img.naturalWidth, img.naturalHeight] })).toEqual([64, 48])
+  await noOverflow(page)
+  await page.getByRole('textbox', { name: text.description }).fill(caption)
+  await page.getByRole('button', { name: text.reviewAttach }).click()
+  const review = page.getByRole('alertdialog')
+  await expect(review).toContainText(caption)
+  await expect(page.locator('img')).toHaveCount(0)
+  expect(writes).toEqual([])
+  expect(reads).toBe(1)
+  await review.getByRole('button', { name: text.confirmAttach }).click()
+  await expect(page).toHaveURL(list)
+  await expect(page.getByText(text.done, { exact: true })).toBeVisible()
+  expect(writes[0]).toMatchObject({ method: 'POST', path: '/api/v1/media/photo/links', proof: '"1"' })
+  expect(JSON.parse(writes[0]!.body!)).toMatchObject({ item_id: owner.id, owner_revision: owner.revision, description: caption })
+  await page.goto('about:blank')
+  await application.restart()
+  await page.goto(list)
+  const reopen = page.getByRole('button', { name: new RegExp(`^${text.preview} `) })
+  await expect(reopen).toBeEnabled()
+  expect(reads).toBe(1)
+  await reopen.click()
+  await expect(page.getByRole('img', { name: caption })).toBeVisible()
+  expect(reads).toBe(2)
+  expect(writes).toHaveLength(1)
+})
+
 for (const mode of ['attach', 'edit'] as const) {
   for (const expired of [false, true]) {
     test(`redacts the ${mode} review on pagehide and requires ${expired ? 'sign-in' : 'explicit continuation'} after BFCache`, async ({ page, application }) => {
