@@ -13,6 +13,7 @@ import shutil
 import socket
 import sqlite3
 import ssl
+import stat
 import subprocess
 import sys
 import tempfile
@@ -41,6 +42,29 @@ def local_image_id(image, env):
     identity = result.stdout.strip()
     expect(identity.startswith("sha256:") and len(identity) == 71, "expected one local image ID")
     return identity
+
+
+def database_identity(data):
+    info = (data / "homebox.sqlite").lstat()
+    expect(stat.S_ISREG(info.st_mode) and info.st_nlink == 1 and info.st_uid == os.geteuid()
+           and stat.S_IMODE(info.st_mode) == 0o600 and info.st_size > 0,
+           "expected a private database owned by the service user on the data mount")
+    return info.st_dev, info.st_ino
+
+
+def check_mounts(mounts, data, tls):
+    # Engines can report /tmp separately in HostConfig.Tmpfs. No additional
+    # bind, volume or nested mount should shadow either operator directory.
+    required = {"/data": (str(data), True), "/tls": (str(tls), False)}
+    for mount in mounts:
+        target = mount["Destination"]
+        if target == "/tmp" and mount["Type"] == "tmpfs":
+            continue
+        expect(target in required and mount["Type"] == "bind", "unexpected container mount")
+        source, writable = required.pop(target)
+        expect(mount["Source"] == source and mount["RW"] is writable,
+               f"unexpected source or access mode for {target}")
+    expect(not required, "missing data or TLS bind mount")
 
 
 def check_database(health, schema):
@@ -133,6 +157,12 @@ def main(image, candidate=None):
             migrated = json.loads(run([*cli, "db", "migrate", *database], env=env, timeout=120).stdout)
             schema = migrated["migration"]["to_version"]
             check_database(migrated["database"], schema)
+            original_db = database_identity(data)
+
+            def verify_storage(details):
+                check_mounts(details["Mounts"], data, tls)
+                expect(database_identity(data) == original_db, "mounted database identity changed")
+
             if candidate is not None:
                 reject_newer_schema(cli, env, data, schema)
                 print("PASS: prior image rejected a synthetic newer ledger without downgrading it")
@@ -163,6 +193,7 @@ def main(image, candidate=None):
                 container_id = current
                 wait_healthy()
                 details = inspect()
+                verify_storage(details)
                 expect(details["Image"] == identity, "unexpected image after replacement")
                 host = details["HostConfig"]
                 expect(details["Config"]["User"] == f"{os.geteuid()}:{os.getegid()}", "unexpected container identity")
@@ -219,6 +250,8 @@ def main(image, candidate=None):
             request("POST", "/api/v1/stock/receive", payload={"item_id": item["id"], "target_location_id": box["id"], "quantity_base": 1500}, csrf=csrf, revision=item["revision"])
             run([*compose, "restart", "homebox"], env=env, timeout=90)
             wait_healthy()
+            verify_storage(inspect())
+
             def verify_holdings(expected):
                 current = request("GET", f"/api/v1/items/{item['id']}")
                 expect(current["name"] == "Fixture item", "item did not persist")
@@ -230,23 +263,24 @@ def main(image, candidate=None):
                 return current["revision"]
 
             original = {box["id"]: 1500}
-            verify_holdings(original)
+            original_revision = verify_holdings(original)
             print("PASS: explicit migration, non-root private HTTPS, session, CSRF/origin, nested inventory and restart")
-            if candidate is not None:
-                def replace(identity):
-                    select(identity)
-                    expect_locked()
-                    run(["docker", "stop", "--time", "15", container_id], env=env, timeout=30)
-                    expect(inspect()["State"]["ExitCode"] == 0, "unclean server shutdown")
-                    # Never migrate an existing database in this same-schema drill.
-                    checked = run([*cli, "db", "check", *database], env=env)
-                    check_database(json.loads(checked.stdout), schema)
-                    start(identity)
-                    cookies.clear()
-                    request("GET", "/api/v1/items", expected_status=401)
-                    request("POST", "/api/v1/auth/login", payload={"username": "fixture-owner", "password": "fixture-new-password"})
-                    return request("GET", "/api/v1/auth/csrf")["token"]
 
+            def replace(identity):
+                select(identity)
+                expect_locked()
+                run(["docker", "stop", "--time", "15", container_id], env=env, timeout=30)
+                expect(inspect()["State"]["ExitCode"] == 0, "unclean server shutdown")
+                # Never migrate an existing database in this same-schema drill.
+                checked = run([*cli, "db", "check", *database], env=env)
+                check_database(json.loads(checked.stdout), schema)
+                start(identity)
+                cookies.clear()
+                request("GET", "/api/v1/items", expected_status=401)
+                request("POST", "/api/v1/auth/login", payload={"username": "fixture-owner", "password": "fixture-new-password"})
+                return request("GET", "/api/v1/auth/csrf")["token"]
+
+            if candidate is not None:
                 csrf = replace(candidate)
                 revision = verify_holdings(original)
                 request("POST", "/api/v1/stock/transfer", payload={
@@ -260,7 +294,11 @@ def main(image, candidate=None):
                 expect(verify_holdings(moved) == changed, "rollback lost the candidate Item revision")
                 print(f"PASS: distinct local images, schema {schema}, offline checks, transfer and image-only rollback")
             else:
-                print("NOT VERIFIED: image replacement or rollback")
+                replace(previous)
+                expect(verify_holdings(original) == original_revision, "recreation changed the Item revision")
+                print("PASS: same-image recreation, offline database check and fresh login with persistent inventory")
+                print("NOT VERIFIED: image upgrade or rollback")
+            print("PASS: expected writable data and read-only TLS bind mounts, same private database inode")
             print("NOT VERIFIED: schema changes, other Docker hosts, external HTTPS, media, backup/restore and physical devices")
         finally:
             if container_id:

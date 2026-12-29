@@ -95,4 +95,8 @@ Build a uniquely tagged local image from a clean, reviewed context, then run:
 .venv/bin/python -I tests/container_smoke.py UNIQUE_LOCAL_IMAGE_TAG
 ```
 
+The single-image test restarts the service, then stops it, runs an offline `db check` and recreates the container from the same image. It verifies the new container ID, requires a fresh login after clearing the test client's cookies, and checks the Item revision, nested locations and stock. For both single- and two-image tests, the engine must report exactly the intended writable `/data` and read-only `/tls` bind mounts, apart from the optional `/tmp` tmpfs entry. The host database must remain the same single-link, service-owned `0600` regular file (device and inode). Use the local Docker engine with direct host paths for this test; a VM that translates bind source names may need independent mount verification.
+
+On 2026-12-29 both drills passed on the development machine with Docker Engine 29.5.3, Compose 5.1.4 and Linux amd64. The candidate used clean `ecf3369` sources built offline with Go 1.27.5 and Node 26.15.0, then packaged in the scratch runtime. This did not test the standard multi-stage build, external trust, cross-schema rollback, private photo persistence or off-host recovery.
+
 The test creates a random Compose project and private temporary directories with synthetic data and a short-lived test certificate. It binds HTTPS to loopback, stops its own container, and removes its own project network and temporary files. It does not push an image or test other hosts. The test's `docker compose down` is scoped to the random project and does not request volume deletion. Inspect the test and local Docker configuration before running it; Docker privileges are security-sensitive.
