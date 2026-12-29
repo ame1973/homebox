@@ -2,9 +2,12 @@
 """Opt-in local container smoke test using only disposable synthetic data.
 
 Pass one local image, or two (previous then candidate) for a same-schema round trip.
+Use --photo only with images supporting authenticated original reads.
 This never uses the repository's data directory or an existing Compose project.
 """
 
+import base64
+import hashlib
 import http.cookiejar
 import json
 import os
@@ -97,13 +100,56 @@ def reject_newer_schema(cli, env, data, schema):
         db.close()
 
 
-def main(image, candidate=None):
+def seed_photo(data):
+    # Offline synthetic fixture only. The application—not the host path—sees
+    # /data/homebox.sqlite. Do not rebind any existing object store.
+    expect(data.name == ".gallerygo", "expected a disposable private workspace")
+    device, inode = database_identity(data)
+    directory = data / "homebox.sqlite.media"
+    objects = directory / "objects"
+    directory.mkdir(mode=0o700)
+    objects.mkdir(mode=0o700)
+    # Same synthetic 64x48 PNG as the browser preview fixture.
+    png = base64.b64decode(
+        "iVBORw0KGgoAAAANSUhEUgAAAEAAAAAwCAIAAAAuKetIAAAAS0lEQVR4nO3PMQ0AMAgAMHxMFyomY/LmAiVY4OFrUgONk3fVq78q"
+        "BAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBASmGmnmQw96+knMAAAAAElFTkSuQmCC", validate=True)
+    digest = hashlib.sha256(png).hexdigest()
+    stamp = "2026-12-29T00:00:00Z"
+    payload = {"id": "photo", "sha256": digest, "thumb_url": None, "width": 64, "height": 48,
+               "thumb_sha256": None, "mime_type": "image/png", "bytes": len(png), "perceptual_hash": None}
+    db = sqlite3.connect((data / "homebox.sqlite").as_uri() + "?mode=rw", uri=True)
+    try:
+        db.execute("PRAGMA foreign_keys=ON")
+        db.execute("BEGIN IMMEDIATE")
+        instance = db.execute("SELECT server_instance_id FROM sync_state WHERE singleton=1").fetchone()[0]
+        binding = hashlib.sha256(b"/data/homebox.sqlite").hexdigest()
+        for scope, role in ((directory, "root"), (objects, "objects")):
+            marker = scope / ".homebox-owner"
+            with marker.open("x", encoding="ascii") as stream:
+                stream.write(f"homebox-media-v2\n{instance}\n{device}:{inode}\n{binding}\n{role}\n")
+            marker.chmod(0o400)
+        original = objects / ("sha256-" + digest)
+        with original.open("xb") as stream:
+            stream.write(png)
+        original.chmod(0o400)
+        db.execute("INSERT INTO media(id,storage_key,sha256,mime_type,width,height,bytes,created_at,verification) "
+                   "VALUES('photo',?,?,'image/png',64,48,?,?,'verified')", (original.name, digest, len(png), stamp))
+        db.execute("INSERT INTO projection_revisions(entity_type,entity_id,revision) VALUES('media','photo',1)")
+        db.execute("INSERT INTO current_projections(entity_type,entity_id,entity_revision,payload_json,updated_at) "
+                   "VALUES('media','photo',1,?,?)", (json.dumps(payload, separators=(",", ":")), stamp))
+        db.commit()
+    finally:
+        db.close()
+    return png
+
+
+def main(image, candidate=None, *, photo=False):
     if os.geteuid() <= 0 or os.getegid() <= 0:
         raise RuntimeError("run the smoke test as a non-root user and group")
     project = "homebox-smoke-" + uuid.uuid4().hex
     with tempfile.TemporaryDirectory(prefix="homebox-container-smoke-") as directory:
         root = Path(directory)
-        data, tls = root / "data", root / "tls"
+        data, tls = root / (".gallerygo" if photo else "data"), root / "tls"
         data.mkdir(mode=0o700)
         tls.mkdir(mode=0o700)
         env = os.environ.copy()
@@ -158,6 +204,7 @@ def main(image, candidate=None):
             schema = migrated["migration"]["to_version"]
             check_database(migrated["database"], schema)
             original_db = database_identity(data)
+            png = seed_photo(data) if photo else None
 
             def verify_storage(details):
                 check_mounts(details["Mounts"], data, tls)
@@ -234,9 +281,27 @@ def main(image, candidate=None):
                 with response:
                     raw = response.read()
                     expect(response.status == expected_status, f"{method} {path} returned {response.status}, expected {expected_status}")
+                    if path == content and expected_status == 200:
+                        expect(response.headers.get("Content-Type") == "image/png" and
+                               response.headers.get("Content-Length") == str(len(png)) and raw == png,
+                               "unexpected original bytes or type")
+                        expect(response.headers.get("Cache-Control") == "no-store" and
+                               response.headers.get("X-Content-Type-Options") == "nosniff" and
+                               response.headers.get("Cross-Origin-Resource-Policy") == "same-origin",
+                               "private photo response policy changed")
+                        return response.headers.get("ETag")
                     return json.loads(raw) if raw else None
 
-            request("GET", "/api/v1/items", expected_status=401)
+            content = "/api/v1/media/photo/content"
+            membership = "/api/v1/media/photo/links"
+
+            def require_anonymous_rejection():
+                request("GET", "/api/v1/items", expected_status=401)
+                if photo:
+                    request("GET", content, expected_status=401)
+                    request("GET", membership, expected_status=401)
+
+            require_anonymous_rejection()
             request("POST", "/api/v1/auth/setup", payload={"bootstrap_token": token, "username": "fixture-owner", "password": "fixture-initial-password"})
             request("POST", "/api/v1/auth/login", payload={"username": "fixture-owner", "password": "fixture-initial-password"})
             csrf = request("GET", "/api/v1/auth/csrf")["token"]
@@ -248,9 +313,30 @@ def main(image, candidate=None):
             box = request("POST", "/api/v1/locations", payload={"name": "Fixture box", "code": "BOX", "parent_id": room["id"]}, csrf=csrf, revision=room["revision"])
             item = request("POST", "/api/v1/items", payload={"name": "Fixture item", "tracking_mode": "quantity", "unit_code": "kg", "base_unit": "g", "scale_factor": 1000}, csrf=csrf)
             request("POST", "/api/v1/stock/receive", payload={"item_id": item["id"], "target_location_id": box["id"], "quantity_base": 1500}, csrf=csrf, revision=item["revision"])
+
+            def verify_photo():
+                links = request("GET", membership)
+                expect(links["next_cursor"] is None and len(links["data"]) == 1, "unexpected photo membership")
+                row = links["data"][0]
+                expect(row["id"] == link["id"] and row["revision"] == link["revision"]
+                       and row["owner_type"] == "item" and row["owner_id"] == item["id"]
+                       and row["media_id"] == "photo" and row["media"]["revision"] == media["revision"] + 1
+                       and row["media"]["sha256"] == hashlib.sha256(png).hexdigest(),
+                       "photo or Item link changed")
+                expect(request("GET", content) == json.dumps(str(row["media"]["revision"])), "photo revision mismatch")
+
+            if photo:
+                current = request("GET", f"/api/v1/items/{item['id']}")
+                media = request("GET", "/api/v1/media/photo")
+                link = request("POST", membership, payload={"item_id": item["id"], "owner_revision": current["revision"]},
+                               csrf=csrf, revision=media["revision"])
+                request("GET", content, request_origin="https://example.invalid", expected_status=403)
+                verify_photo()
             run([*compose, "restart", "homebox"], env=env, timeout=90)
             wait_healthy()
             verify_storage(inspect())
+            if photo:
+                verify_photo()
 
             def verify_holdings(expected):
                 current = request("GET", f"/api/v1/items/{item['id']}")
@@ -276,8 +362,10 @@ def main(image, candidate=None):
                 check_database(json.loads(checked.stdout), schema)
                 start(identity)
                 cookies.clear()
-                request("GET", "/api/v1/items", expected_status=401)
+                require_anonymous_rejection()
                 request("POST", "/api/v1/auth/login", payload={"username": "fixture-owner", "password": "fixture-new-password"})
+                if photo:
+                    verify_photo()
                 return request("GET", "/api/v1/auth/csrf")["token"]
 
             if candidate is not None:
@@ -299,7 +387,11 @@ def main(image, candidate=None):
                 print("PASS: same-image recreation, offline database check and fresh login with persistent inventory")
                 print("NOT VERIFIED: image upgrade or rollback")
             print("PASS: expected writable data and read-only TLS bind mounts, same private database inode")
-            print("NOT VERIFIED: schema changes, other Docker hosts, external HTTPS, media, backup/restore and physical devices")
+            if photo:
+                print("PASS: synthetic private PNG and Item link persisted; anonymous and cross-origin reads rejected")
+            else:
+                print("NOT VERIFIED: private photo persistence (use --photo with a compatible image)")
+            print("NOT VERIFIED: schema changes, other Docker hosts, external HTTPS, upload, backup/restore and physical devices")
         finally:
             if container_id:
                 run(["docker", "stop", "--time", "15", container_id], env=env, timeout=30, expected=None)
@@ -309,6 +401,10 @@ def main(image, candidate=None):
 
 
 if __name__ == "__main__":
-    if len(sys.argv) not in (2, 3):
-        raise SystemExit("usage: python tests/container_smoke.py LOCAL_IMAGE [LOCAL_CANDIDATE]")
-    main(*sys.argv[1:])
+    args = sys.argv[1:]
+    photo = args[:1] == ["--photo"]
+    if photo:
+        args = args[1:]
+    if len(args) not in (1, 2) or any(arg.startswith("-") for arg in args):
+        raise SystemExit("usage: python tests/container_smoke.py [--photo] LOCAL_IMAGE [LOCAL_CANDIDATE]")
+    main(*args, photo=photo)

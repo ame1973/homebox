@@ -99,4 +99,16 @@ The single-image test restarts the service, then stops it, runs an offline `db c
 
 On 2026-12-29 both drills passed on the development machine with Docker Engine 29.5.3, Compose 5.1.4 and Linux amd64. The candidate used clean `ecf3369` sources built offline with Go 1.27.5 and Node 26.15.0, then packaged in the scratch runtime. This did not test the standard multi-stage build, external trust, cross-schema rollback, private photo persistence or off-host recovery.
 
+### Check a private photo across recreation
+
+With a local image that supports authenticated original reads, opt into the photo fixture:
+
+```sh
+.venv/bin/python -I tests/container_smoke.py --photo UNIQUE_LOCAL_IMAGE_TAG
+```
+
+The test mounts a new disposable `.gallerygo` directory at `/data`. It seeds one synthetic PNG and its metadata offline, then creates an Item link through authenticated HTTPS. It checks anonymous rejection, cross-origin rejection, link identity, revisions, full image bytes, digest and private response headers. It repeats authorized reads after restart and after recreation with fresh login. The fixture requires a local bind mount exposing the same database device and inode to the host and container. Never generate or replace ownership markers in an existing installation. This is a test of retained content, not an upload or a procedure for importing photos.
+
+On 2026-12-29 the single-image photo drill passed on the same development engine using the `ecf3369` runtime described above. The separate two-image rollback drill ran without the photo fixture. Neither test proves recovery on another host or automatic rebinding after moving a database.
+
 The test creates a random Compose project and private temporary directories with synthetic data and a short-lived test certificate. It binds HTTPS to loopback, stops its own container, and removes its own project network and temporary files. It does not push an image or test other hosts. The test's `docker compose down` is scoped to the random project and does not request volume deletion. Inspect the test and local Docker configuration before running it; Docker privileges are security-sensitive.
