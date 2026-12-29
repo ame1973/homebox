@@ -1,6 +1,6 @@
 # Database Operations
 
-HomeBox currently provides a tested database-management CLI. The HTTP application, PWA, full encrypted media-backup workflow, and physical QNAP acceptance are not yet complete. Do not mistake a successful database migration for a production deployment.
+HomeBox currently provides a tested database-management CLI. The HTTP application, PWA, full encrypted media-backup workflow, and Docker release validation are not yet complete. Do not mistake a successful database migration for a production deployment.
 
 ## Build and initialize
 
@@ -25,7 +25,7 @@ The default command timeout is two minutes. Set a larger positive timeout when m
 
 - The data directory must be private: mode `0700`; database, WAL, shared-memory, lock, and snapshot files must not grant group/other access. New files use `0600`.
 - Existing permissive directories/files are rejected rather than silently changing ownership or permissions. Verify the intended path and correct its permissions as the operator before retrying.
-- Use a local POSIX filesystem. The Linux preflight rejects known SMB/CIFS/NFS filesystem types. This does not replace verification of the actual NAS storage configuration.
+- Use a local POSIX filesystem. The Linux preflight rejects known SMB/CIFS/NFS filesystem types. This does not replace verification of the actual Docker storage mounts.
 - A process-lifetime lock allows one HomeBox owner per database. Stop the owning process before using these offline maintenance commands. Do not bypass this lock with another SQLite writer.
 - The database uses WAL, `synchronous=FULL`, a 5-second busy timeout, foreign keys and recursive triggers on every connection. Write transactions begin immediately, before reads that validate a mutation.
 - Mandatory domain source timestamps, approved search/FTS materialization, current/outbox publication, reply/audit insertion and active-session activity updates must affect exactly one actual row. A nil driver error or stale insert identity cannot prove publication after a skipped write. Failure withholds the whole result and rolls back source/counters/publication/receipts, including no-op acknowledgements, reads and original-key replay. Revalidate the session after its activity write, and again after any cross-resource final checks before COMMIT, so revocation, mandatory password change, epoch changes or expiry cannot turn a stale authorization snapshot into success. Cache deletion for a retained tombstone may legitimately affect zero rows; it is not a missing required insert. Purchase header creation/correction additionally compares intended final fields/counters and exact stored immutable context before freezing success, including no-op context; ignored or rewritten storage cannot acknowledge a different decision.
@@ -145,7 +145,7 @@ The command takes the normal exclusive owner lock and checks schema history, int
 
 ## Verify snapshot media references
 
-With all writers stopped, use a **trusted, closed, current-schema snapshot** with its original checksum marker and a separate, stable private directory of content-addressed objects. Use the actual snapshot path and the existing object directory, not a NAS photo source, staging directory or public folder. Both inputs must remain under operator control throughout the check.
+With all writers stopped, use a **trusted, closed, current-schema snapshot** with its original checksum marker and a separate, stable private directory of content-addressed objects. Use the actual snapshot path and the existing object directory, not a source photo directory, staging directory or public folder. Both inputs must remain under operator control throughout the check.
 
 ```sh
 ./bin/homebox db verify-media --snapshot "$SNAPSHOT" --objects "$OBJECTS" --timeout 10m
@@ -161,7 +161,7 @@ This checks the supplied files against the supplied snapshot, not storage owners
 
 Run this **on a trusted Linux host**, not in the minimal server container. Use the matching HomeBox binary, a maintained `/usr/bin/gpg` (tested with GnuPG 2.4.8), and a local filesystem supporting anonymous `O_TMPFILE` and no-replace linking. No network destination is configured. This is a local packaging step, not a production restore procedure.
 
-1. Stop all writers and keep them stopped from snapshot creation through packaging. Create a fresh [database checkpoint](#operator-requested-database-snapshot) and identify its matching [private objects directory](#verify-snapshot-media-references). With no Media records, use a dedicated empty `0700` directory. Never point the command at NAS originals. Do not use an untrusted snapshot or treat the marker as proof of its origin.
+1. Stop all writers and keep them stopped from snapshot creation through packaging. Create a fresh [database checkpoint](#operator-requested-database-snapshot) and identify its matching [private objects directory](#verify-snapshot-media-references). With no Media records, use a dedicated empty `0700` directory. Never point the command at source originals. Do not use an untrusted snapshot or treat the marker as proof of its origin.
 2. Provision a **separate random key** using a trusted secret generator: exactly 32 cryptographically random bytes encoded as 64 hex digits, optionally followed by one LF. Preserve the exact case: GnuPG uses the hex text as its passphrase. Store it as an owner-only, single-link regular file (`0400` or `0600`) in a separate `0700` directory. Keep it outside source, snapshot, object, public, backup and Git trees. Keep an independent protected copy of the key; losing it loses access. The CLI validates format and permissions, not entropy. Never supply the secret itself on the command line.
 3. Allow room beside the snapshot for the database, distinct referenced objects, tar headers, manifest and encryption overhead. Set `SNAPSHOT`, `OBJECTS` and `KEY_FILE` to **paths only**. Acknowledge that the set includes sensitive authentication data and private media:
 
@@ -220,7 +220,7 @@ Neither mode changes the archive or live sessions, performs an external transfer
 
 ## Stage an isolated recovery checkpoint
 
-On a trusted Linux host, first run the verification above and check the expected counts. For a retained **unencrypted** copy, use a different, empty `0700` directory named `.gallerygo` in a dedicated disposable local workspace on encrypted storage. Set `STAGE` to that directory. The same path, key separation, locking and space rules apply. Do not use a NAS photo source, an existing application directory, a repository or a shared mount. Keep concurrent writers out. Protect swap, dumps and logs. Both the archived and access-reset database members must fit the 64 MiB limit; allow memory for several copies. The filesystem must support atomic no-replace directory rename.
+On a trusted Linux host, first run the verification above and check the expected counts. For a retained **unencrypted** copy, use a different, empty `0700` directory named `.gallerygo` in a dedicated disposable local workspace on encrypted storage. Set `STAGE` to that directory. The same path, key separation, locking and space rules apply. Do not use a source photo directory, an existing application directory, a repository or a shared mount. Keep concurrent writers out. Protect swap, dumps and logs. Both the archived and access-reset database members must fit the 64 MiB limit; allow memory for several copies. The filesystem must support atomic no-replace directory rename.
 
 ```sh
 ./bin/homebox db stage-archive --archive "$ARCHIVE" --sha256 "$EXPECTED_SHA256" \
@@ -319,4 +319,4 @@ make test-go-pure
 make build-linux
 ```
 
-`build-linux` produces CGO-free Linux amd64 and arm64 executables under `bin/`. Cross-compilation proves that the source builds for those architectures; it does not prove that a particular QNAP model, Container Station version, CPU, or filesystem has passed runtime acceptance.
+`build-linux` produces CGO-free Linux amd64 and arm64 executables under `bin/`. Cross-compilation proves that the source builds for those architectures; it does not prove that a particular Docker host, image, CPU, or mounted filesystem has passed runtime acceptance.

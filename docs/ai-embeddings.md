@@ -85,6 +85,6 @@ both candidate count and model dimension; interruption within a single cosine
 comparison is bounded by the 4,096-component vector limit. Merging photos by
 Item, exact barcode/text/hash evidence tiers, real ownership and location reads,
 coverage reporting, quantized vectors, persistent indexing, model installation,
-worker result validation and target-NAS performance testing remain unfinished. The separate
+worker result validation and deployment performance testing remain unfinished. The separate
 [perceptual image hash utility](ai-image-hash.md) uses pixel brightness differences
 rather than a model and is not an embedding or identity proof.

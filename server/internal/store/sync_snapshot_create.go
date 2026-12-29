@@ -212,7 +212,7 @@ func (a *Auth) createSyncSnapshot(ctx context.Context, token string, limits sync
 }
 
 // ponytail: stream records in key order and repeat the checks inside this one
-// transaction; batch further only if measured NAS snapshot latency needs it.
+// transaction; batch further only if measured snapshot latency needs it.
 func scanSyncSnapshotCurrent(ctx context.Context, tx *sql.Tx, limits syncSnapshotBuildLimits, visit func(int64, syncRecord) error) (syncSnapshotFingerprint, error) {
 	rows, err := tx.QueryContext(ctx, `SELECT
  CASE WHEN length(CAST(entity_type AS BLOB))<=32 THEN entity_type END,

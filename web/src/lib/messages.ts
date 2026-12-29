@@ -143,7 +143,7 @@ export const messages = {
   },
   deviceStorage: {
     title: '此瀏覽器的儲存空間',
-    intro: '這是此網站來源的整體估算，可能包含應用程式外殼及其他同來源資料；不是 NAS 容量，也不代表離線資料已完整。',
+    intro: '這是此網站來源的整體估算，可能包含應用程式外殼及其他同來源資料；不是伺服器的儲存容量，也不代表離線資料已完整。',
     usage: '已使用（估計）', quota: '儲存上限（估計）', persistence: '瀏覽器保留狀態',
     persistent: '瀏覽器回報已允許持續儲存', notPersistent: '瀏覽器尚未允許持續儲存', unknown: '無法取得',
     loading: '正在檢查瀏覽器儲存空間…', waiting: '正在等候瀏覽器回應…', refresh: '重新檢查', request: '要求持續儲存',

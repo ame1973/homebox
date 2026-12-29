@@ -115,5 +115,5 @@ transaction; late authorization or commit failures return no page.
 At most 101 job identities are selected per read, including lookahead. Existing
 Item and Media validators may read additional underlying metadata and SQLite may
 scan more rows for a filter; this limit is not a bound on total allocation or
-NAS latency. No target-NAS or physical-device performance acceptance has been
+storage latency. No deployment or physical-device performance acceptance has been
 performed.

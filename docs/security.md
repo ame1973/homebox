@@ -12,13 +12,13 @@ The initial configuration is 64 MiB, three iterations, and one lane. Supported t
 
 One process-wide KDF admission limit prevents simultaneous requests or accidentally duplicated service instances from multiplying the memory allocation. A busy caller receives an error rather than entering an unbounded password-work queue. The Argon2 library computation itself is not interruptible: cancellation discards its result after the bounded computation finishes. HTTP rate limits are still required in addition to this resource boundary.
 
-Before choosing deployment costs, benchmark on the actual NAS. From the repository root:
+Before choosing deployment costs, benchmark under the intended container resource limits. From the repository root:
 
 ```sh
 go -C server test ./internal/password -run '^$' -bench BenchmarkDefaultHash -benchtime=3x -count=1
 ```
 
-A development desktop measurement is not a QNAP performance guarantee. The CLI currently uses these default costs; tuning is available only through trusted internal configuration, not request parameters or public CLI tuning flags.
+A development desktop measurement is not a performance guarantee for other container configurations. The CLI currently uses these default costs; tuning is available only through trusted internal configuration, not request parameters or public CLI tuning flags.
 
 ## Verification
 

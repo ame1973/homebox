@@ -261,7 +261,7 @@ def main(image, candidate=None):
                 print(f"PASS: distinct local images, schema {schema}, offline checks, transfer and image-only rollback")
             else:
                 print("NOT VERIFIED: image replacement or rollback")
-            print("NOT VERIFIED: schema changes, QNAP, external HTTPS, media, backup/restore and physical devices")
+            print("NOT VERIFIED: schema changes, other Docker hosts, external HTTPS, media, backup/restore and physical devices")
         finally:
             if container_id:
                 run(["docker", "stop", "--time", "15", container_id], env=env, timeout=30, expected=None)

@@ -194,7 +194,7 @@ An invalid source or unexpected changed, inserted or removed current projection
 fails the decision and rolls it back. These
 checks do not prove historical classification completeness or detect every
 out-of-band rewrite before the original proof was obtained. Full Item membership,
-selected-Tag owner and Category-ancestor traversal, SQLite allocations and target-NAS
+selected-Tag owner and Category-ancestor traversal, SQLite allocations and deployment
 latency are not bounded by one page or measured here.
 
 The private mutation event and 30-day idempotent response contain the full review
@@ -206,7 +206,7 @@ not as a readable complete before-image. This is not proof
 that legacy states were human-approved or that a model or source image is genuine.
 The retained-history counter check relies on a truthful retention floor; cache
 checks do not certify FTS shadow-table integrity against unrestricted database
-or schema changes. Source aggregation and per-Unit checks have no measured NAS
+or schema changes. Source aggregation and per-Unit checks have no measured production
 resource bound.
 
 An exact original-key reconciliation returns its frozen response before checking
@@ -312,7 +312,7 @@ revision checks. The model does not render a selector, fetch images, persist dat
 automatically retry or dispatch a decision; a future screen must cancel and clear
 private sources on lost authority and preserve a sent command's original key.
 Complete pages and ancestry may require many requests and unbounded aggregate
-browser memory; target-NAS and physical-device performance are not established.
+browser memory; deployment and physical-device performance are not established.
 
 A reviewed command freezes copies of the selected Item, candidate, decision and
 one fresh key without credentials. It may also retain the complete selected
@@ -351,7 +351,7 @@ administrator may continue while the scope is valid.
 These live pages can change between requests. They do not certify complete
 review coverage or enable synchronization. ID, source-field and page-size limits
 do not bound SQLite's internal work or related source lookups, and do not impose
-an explicit JSON response-byte budget; target NAS performance has not been measured. Generated
+an explicit JSON response-byte budget; deployment host performance has not been measured. Generated
 TypeScript requires all response properties and the nullable continuation, but
 the generator does not encode the schema's state-dependent conditions; clients
 must also validate those conditions at runtime.

@@ -35,7 +35,7 @@ checked before processing, once per cell scanline, and before return. The caller
 must keep the supplied image unchanged during the call. The dimension limit does
 not bound the cost or memory of a custom `image.Image` implementation or of
 prior decoding; an image at the maximum limit requires scanning its pixels.
-Target-NAS latency and memory have not been measured.
+Deployment latency and memory have not been measured.
 
 ## Source, version and search limitations
 

@@ -141,7 +141,7 @@ The item list retains all contracted filters: `from`, `to`, `currency`, `categor
 - Purchase date, currency, and merchant filters must match the same associated purchase. Merchant names match exact stored text, including case and whitespace. Multiple matching lines do not duplicate an item. Civil date bounds are inclusive in the configured home timezone; do not match different purchases independently to fabricate a qualifying combination.
 - `q` is a trimmed, Unicode-lowercased literal substring, including single-character CJK queries; it is not SQL or FTS operator syntax. Stored text is never normalized or rewritten. Read only validated published search records, never raw/unreviewed OCR, private FTS cache rows, rejected candidates, or historical labels overwritten in source.
 
-The private `app_settings` entry `preferences.timezone` stores a JSON IANA timezone string. An absent entry defaults to UTC, never the server/phone's local timezone. Null, malformed, unknown and `Local` values fail closed instead of silently changing date semantics. A settings HTTP/UI writer remains separate work. The Go executable embeds the standard IANA database so a NAS need not provide host zone files; this is portable code, not physical NAS acceptance.
+The private `app_settings` entry `preferences.timezone` stores a JSON IANA timezone string. An absent entry defaults to UTC, never the server/phone's local timezone. Null, malformed, unknown and `Local` values fail closed instead of silently changing date semantics. A settings HTTP/UI writer remains separate work. The Go executable embeds the standard IANA database so the runtime container does not need host zone files.
 
 Classify each RFC3339 purchase instant into its actual local calendar date. Do not approximate a day as 24 hours or convert civil bounds through a nonexistent local midnight: spring/fall DST, repeated hours, nanosecond boundary events and skipped dates such as Pacific/Apia 2011-12-30 must retain their meaning. Unknown legacy date-only/invalid timestamps fail the date-filtered read instead of acquiring a guessed instant/timezone or returning a valid-looking prefix.
 
@@ -149,7 +149,7 @@ Derive text read-only from the same manual/realized/approved source fields as pu
 
 Signed continuations bind the administrator, dataset epoch, page size, every effective filter, home timezone, and a 15-minute validity window. Filter/settings hashes are bound through an independent MAC purpose, not exposed as raw query text in the token; the existing location/category/tag token spelling remains unchanged. A changed filter/timezone/page size, revoked/expired/mandatory session, restored epoch, wrong namespace/key or tampering cannot continue the old read. An explicitly fresh valid login for the same principal can. These are live pages, not frozen offline snapshots, and later deletion/editing may remove matches. Full 22-entity bootstrap/delta and ranked search remain separate implementation gates.
 
-Filtering streams candidates until a complete result page and lookahead are found, rather than filtering a raw first page and pretending nothing else exists. The first page includes the first source identity in its selected filter scope even if that identity is invalid and empty; such corruption fails the read without a partial result or automatic repair. A continuation begins after its valid signed identity and is not a full integrity check of earlier rows. Automated synthetic scans of 500/2,500/5,000 candidates cover both missing-materialization fallback and verification of present current rows, including completeness and absence of read-side publication. Their local timings are not a NAS/physical-phone performance guarantee or a 20,000-photo benchmark.
+Filtering streams candidates until a complete result page and lookahead are found, rather than filtering a raw first page and pretending nothing else exists. The first page includes the first source identity in its selected filter scope even if that identity is invalid and empty; such corruption fails the read without a partial result or automatic repair. A continuation begins after its valid signed identity and is not a full integrity check of earlier rows. Automated synthetic scans of 500/2,500/5,000 candidates cover both missing-materialization fallback and verification of present current rows, including completeness and absence of read-side publication. Their local timings are not a performance guarantee for other Docker hosts or physical phones or a 20,000-photo benchmark.
 
 ## Private Unit text-source search
 
@@ -185,7 +185,7 @@ sensitive text. Pages are live, not a frozen traversal, and may change between
 requests. The service scans actual Units and reconstructs approved source until
 it finds the requested page and lookahead; a page-size limit does not bound the
 number of scanned Units, related purchase reads, location depth, total response
-bytes or SQLite allocations. Target-NAS performance is unmeasured. Result
+bytes or SQLite allocations. Deployment performance is unmeasured. Result
 ranking, evidence labels, Item/Unit/Location result merging, remaining filters,
 public HTTP admission and browser integration are separate unfinished work.
 
@@ -259,7 +259,7 @@ rows; a separate unique asset-code index already exists. The two equality scans
 exclude duplicate dual-field matches. The compact service reads each ancestor
 for each matching Unit, and its per-Unit path IDs, source reads and SQLite
 allocations still grow with location depth. Page size does not provide a hard
-memory or runtime bound; target-NAS costs are unmeasured. There is not yet a search
+memory or runtime bound; deployment costs are unmeasured. There is not yet a search
 screen or the merged/ranked search described by the full specification.
 
 ## Verification

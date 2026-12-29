@@ -24,7 +24,7 @@ var (
 )
 
 // ponytail: one process-wide KDF bounds peak memory even across service instances.
-// Increase concurrency only after measuring the target NAS memory budget.
+// Increase concurrency only after measuring the deployment host memory budget.
 var work sync.Mutex
 
 // Params uses KiB, not bytes. Existing PHC hashes retain their own bounded costs.
@@ -34,7 +34,7 @@ type Params struct {
 	Parallelism uint8
 }
 
-// DefaultParams provides a conservative household-server starting point, not a NAS benchmark.
+// DefaultParams provides a conservative household-server starting point, not a deployment benchmark.
 func DefaultParams() Params { return Params{MemoryKiB: 64 * 1024, Iterations: 3, Parallelism: 1} }
 
 func (p Params) valid() bool {

@@ -1,6 +1,17 @@
-# Private Container Candidate
+# Docker deployment
 
-This is a **development candidate**, not a 1.0 release or a validated QNAP deployment. On 2026-12-21 a local Linux amd64 image built with Node 26.15.0/npm 11.21.3 and the current lockfile passed a smoke test using a synthetic self-signed certificate, explicit database migration and bootstrap, authenticated inventory writes, and persistence across a container restart. It does not establish trusted external deployment, NAS filesystem behavior, upgrade safety, media persistence, off-host backup/restore, or physical-device acceptance. The owner has deferred QNAP and physical-device acceptance until after 1.0; those checks remain not run.
+Docker is the deployment model for HomeBox. Use the same Compose service on a development machine or another compatible host. The host operating system and vendor are not the acceptance criteria: Docker must run the Linux image for the selected architecture and provide the required mounts, permissions and network isolation.
+
+| Host setting | Container path | Required access |
+| --- | --- | --- |
+| `HOMEBOX_DATA_DIR` | `/data` | Persistent, writable by the service UID. Holds `homebox.sqlite`, its sidecars and private application data. |
+| `HOMEBOX_TLS_DIR` | `/tls` | Read-only. Supply `fullchain.pem`, `key.pem` and `ca.pem` before starting. |
+
+The image supplies `/web`. Do not mount source photos, recovery keys or backups into the web root. Neither of the two application mounts designates a photo source. Protect original files on every host; image derivatives belong only in the owning source's `.gallerygo/` directory. This configuration does not enable uploads.
+
+## Validation status
+
+This is a **development candidate**, not a 1.0 release. On 2026-12-21 a local Linux amd64 image built with Node 26.15.0/npm 11.21.3 and the current lockfile passed a smoke test using a synthetic self-signed certificate, explicit database migration and bootstrap, authenticated inventory writes, and persistence across a container restart. It does not establish trusted external deployment, other mount configurations, upgrade safety, media persistence, off-host backup/restore, or physical-device acceptance. Physical-device checks are deferred.
 
 An authorized, anonymized npm audit on 2026-12-21 of the patched lockfile's dependency graph reported **no known advisories** in either production dependencies or the complete dependency tree. The earlier 2026-12-18 audit reported two critical and four moderate development-tool advisories; the lockfile now includes patched Vite, Rolldown, `cross-spawn` and `minimatch` versions. The audited copy used a generic root package identity and omitted scripts. An audit is a point-in-time check, not proof of security; a fresh authorized audit remains mandatory before release. The Node 26 container smoke used a clean tracked-source context with an anonymous root package identity and the current lockfile; it did not exercise unrelated uncommitted work or other architectures.
 
@@ -8,11 +19,11 @@ Local development, CI and the digest-pinned container frontend builder target No
 
 ## Boundaries and prerequisites
 
-- Use a Linux Docker/Compose installation with local POSIX-backed storage. The target QNAP architecture, QTS version, filesystem, permissions, bind-mount semantics, and resource limits still require testing on the actual device. Do not use an SMB/NFS mount for the SQLite directory.
-- Prepare a **new, dedicated, private** host data directory and a separate private TLS directory. The data directory and its parents must be accessible to the selected non-root UID/GID; the data directory must have mode `0700`. Do not point either mount at a NAS source-photo directory. Never put data, credentials, certificates or backups in the Git checkout or frontend directory.
+- Use Docker with Compose and a local POSIX-backed data mount. Verify numeric ownership, mode bits, locking and durable writes from inside the Linux container. On virtualized engines, check the filesystem actually presented to the container rather than assuming host paths have identical semantics. Do not use an SMB/NFS mount for the SQLite directory.
+- Prepare a **new, dedicated, private** host data directory and a separate private TLS directory. The data directory and its parents must be accessible to the selected non-root UID/GID; the data directory must have mode `0700`. Do not point either mount at a source photo directory. Never put data, credentials, certificates or backups in the Git checkout or frontend directory.
 - Provision `fullchain.pem` and `key.pem` for the exact browser origin, and a `ca.pem` trust anchor that validates that certificate. These are operator-supplied files; the private key must be readable only by its intended owner and must never be committed. The directories and files must already exist: Compose will not create missing bind-mount source paths. The application rejects a private key with unsafe hard links or a resolved path overlapping the frontend. Inside the container, the key target must belong to `HOMEBOX_UID` and have exactly `0400` or `0600` permissions. Both PEM files must be nonempty regular files, each at most 1 MiB. If a certificate manager supplies a group-readable key, provision a separate owner-only deployment copy through a trusted process; do not relax permissions or run HomeBox as root.
 - Keep the actual non-root UID and GID numeric and nonzero. The service includes `--require-non-root` and refuses root user or group at startup. Offline commands also run under the configured UID/GID; do not override them with root or silently change ownership of existing data.
-- The default port binding is `127.0.0.1` only. A LAN/VPN address requires an explicit `HOMEBOX_BIND_IP`, trusted HTTPS/DNS, and independent host/network firewall restrictions. Do not bind a wildcard address or rely on Docker port publishing alone as a firewall. This local smoke test did not verify a NAS or external network policy.
+- The default port binding is `127.0.0.1` only. A LAN/VPN address requires an explicit `HOMEBOX_BIND_IP`, trusted HTTPS/DNS, and independent host/network firewall restrictions. Do not bind a wildcard address or rely on Docker port publishing alone as a firewall. This local smoke test did not verify external network policy.
 - Review the Docker build context before building. `.dockerignore` excludes common private and generated paths, but the allowed source directories can still contain untracked or unexpectedly named private files. Build a reviewed, clean checkout; the image otherwise contains the current working-tree source. The build downloads pinned public Go/Node builder images and locked dependencies but does not submit an npm audit report during installation; a separate authorized audit is mandatory before release. The resulting `homebox:local` tag is local and is not a reviewed or published release digest.
 
 ## Local configuration
@@ -29,7 +40,7 @@ export HOMEBOX_PUBLIC_ORIGIN="https://127.0.0.1:8443"
 docker compose config -q
 ```
 
-`serve` refuses to start if the leaf in `fullchain.pem` is outside its validity period or its subject alternative names do not cover the host in `HOMEBOX_PUBLIC_ORIGIN`. Check the host clock and provision the correct DNS or IP certificate before restarting. The startup check does not establish CA trust; verify the certificate in the intended browser as well. A self-signed fixture in an automated test is not trusted-HTTPS deployment evidence. Review `homebox:local` before building: building this tag can replace an existing local tag. Do not publish the image or deploy it to a NAS from this candidate.
+`serve` refuses to start if the leaf in `fullchain.pem` is outside its validity period or its subject alternative names do not cover the host in `HOMEBOX_PUBLIC_ORIGIN`. Check the host clock and provision the correct DNS or IP certificate before restarting. The startup check does not establish CA trust; verify the certificate in the intended browser as well. A self-signed fixture in an automated test is not trusted-HTTPS deployment evidence. Review `homebox:local` before building: building this tag can replace an existing local tag. Do not publish this candidate image or rely on it for production data.
 
 ## Explicit initialization and startup
 
@@ -44,7 +55,7 @@ docker compose up -d --no-build homebox
 
 Migration is never automatic during serving. The bootstrap command refuses to overwrite an existing output file. Retrieve the token through a private trusted channel, open `/setup`, then sign in, rotate the initial password and sign in again as described in [HTTP Authentication](http-authentication.md). Do not put the token or passwords in a URL, Compose file, logs, screenshots, shell history or issue report.
 
-The service uses a read-only root filesystem, drops Linux capabilities, sets `no-new-privileges`, and mounts TLS read-only. Its local HTTPS health check uses `ca.pem` to verify the origin hostname and the certificate before calling the loopback liveness endpoint; a healthy result does **not** verify database integrity, media integrity or backup recoverability. Certificates are read by the server at startup, so coordinate certificate renewal and a deliberate restart. The 64-MiB `/tmp` limit and process limit are initial safety bounds, not tested target-NAS capacity guarantees.
+The service uses a read-only root filesystem, drops Linux capabilities, sets `no-new-privileges`, and mounts TLS read-only. Its local HTTPS health check uses `ca.pem` to verify the origin hostname and the certificate before calling the loopback liveness endpoint; a healthy result does **not** verify database integrity, media integrity or backup recoverability. Certificates are read by the server at startup, so coordinate certificate renewal and a deliberate restart. The 64-MiB `/tmp` limit and process limit are initial safety bounds, not capacity guarantees.
 
 The runtime image has no shell or Node runtime. Stop the service before any offline database command; the database owner lock must not be bypassed. A failed or uncertain write still requires original-key reconciliation; restarting is not proof that a write rolled back. Read [Database Operations](database.md) before migrations or recovery.
 
@@ -84,4 +95,4 @@ Build a uniquely tagged local image from a clean, reviewed context, then run:
 .venv/bin/python -I tests/container_smoke.py UNIQUE_LOCAL_IMAGE_TAG
 ```
 
-The test creates a random Compose project and private temporary directories with synthetic data and a short-lived test certificate. It binds HTTPS to loopback, stops its own container, and removes its own project network and temporary files. It does not push an image or test an actual NAS. The test's `docker compose down` is scoped to the random project and does not request volume deletion. Inspect the test and local Docker configuration before running it; Docker privileges are security-sensitive.
+The test creates a random Compose project and private temporary directories with synthetic data and a short-lived test certificate. It binds HTTPS to loopback, stops its own container, and removes its own project network and temporary files. It does not push an image or test other hosts. The test's `docker compose down` is scoped to the random project and does not request volume deletion. Inspect the test and local Docker configuration before running it; Docker privileges are security-sensitive.

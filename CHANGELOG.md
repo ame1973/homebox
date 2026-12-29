@@ -178,7 +178,7 @@
 
 - Stop admitting HTTP requests during server shutdown and wait for all already admitted handlers before closing SQLite, including handlers that remain active after their connections are canceled. The normal graceful window remains ten seconds; an uncooperative handler can extend the final wait.
 
-- Prepare private Media uploads in anonymous Linux inodes, commit their exact journal before naming them, and link/promote/publish within the same protected source mutation. A process exit before the journal leaves no named stage; an interrupted later step retains the journal for explicit reference-aware recovery. Filesystems without the required anonymous-file/link facilities fail closed. Legacy unknown files, automatic cleanup, the HTTP upload route and QNAP/power-loss acceptance remain unfinished.
+- Prepare private Media uploads in anonymous Linux inodes, commit their exact journal before naming them, and link/promote/publish within the same protected source mutation. A process exit before the journal leaves no named stage; an interrupted later step retains the journal for explicit reference-aware recovery. Filesystems without the required anonymous-file/link facilities fail closed. Legacy unknown files, automatic cleanup, the HTTP upload route and deployment filesystem and power-loss acceptance remain unfinished.
 
 - Keep the exact pending original/thumbnail journal rows and sealed stages through successful private Media publication, rather than removing their recovery proof before post-commit cleanup. Explicit reference-aware recovery can reconcile a committed source after producer exit or a partial stage unlink. Successful uploads retain these private records until cleanup; automatic scheduling and recovery of older unknown stages remain unfinished.
 
@@ -213,7 +213,7 @@
 
 - Locate current or missing Item/Unit search projections in private live pages with actual source, counter and lookahead validation. Scope continuations to the observed dataset and revisions; these pages do not certify full coverage or enable public sync.
 
-- Index retained search-change and snapshot revisions by exact search identity for the private single-source backfill. Existing frozen payloads and proof bytes remain unchanged; query-plan tests do not establish NAS performance.
+- Index retained search-change and snapshot revisions by exact search identity for the private single-source backfill. Existing frozen payloads and proof bytes remain unchanged; query-plan tests do not establish production performance.
 
 - Add an explicitly authorized, private single-Item or single-Unit search backfill for missing current projections. Validate retained counters and approved source, consume a session-bound reauthentication grant atomically, and leave valid existing projections unchanged; batch coverage and public sync remain unavailable.
 
@@ -673,5 +673,5 @@
 
 ### Acceptance status
 
-- No product release is claimed. Specification-level checks do not establish HTTP, PWA, or QNAP production readiness.
-- Physical QNAP, iPhone/Android, trusted HTTPS/VPN, and actual off-host backup acceptance require operator-supplied environments.
+- No product release is claimed. Specification-level checks do not establish HTTP, PWA, or Docker production readiness.
+- Validate Docker on a compatible host with the intended mounts. Trusted HTTPS/VPN and off-host recovery require an appropriate environment; physical mobile checks are separate.

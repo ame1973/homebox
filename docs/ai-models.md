@@ -27,7 +27,7 @@ not found only after authentication; an incomplete or revoked session receives n
 model source. The collection validates all selected rows in exact UTF-8 byte
 order and returns no partial prefix if any row is invalid or more than 500 rows
 exist. An empty registry is an explicit empty collection. At most 501 rows are
-selected, including the overflow check; SQLite allocations and NAS latency are
+selected, including the overflow check; SQLite allocations and storage latency are
 not bounded by this count alone. Session activity is written before the source
 is read, and late authorization or commit failure withholds the result. A read
 never repairs a registry row or publishes search, projections or a job. The HTTP
@@ -50,5 +50,5 @@ utility's L2 policy is not a fact recorded in this legacy registry.
 Model keys and labels are retained user-controlled text, not sanitized secret
 containers. Never put credentials, private paths or candidate text in them.
 Model installation, manifest history, artifact verification, worker
-credentials and scheduling remain unfinished; target-NAS cost and physical
+credentials and scheduling remain unfinished; deployment cost and physical
 device acceptance are unmeasured.

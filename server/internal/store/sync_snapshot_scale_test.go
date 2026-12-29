@@ -7,7 +7,7 @@ import (
 	"time"
 )
 
-// These are disposable SQL metadata claims, not 15,000 image files or a QNAP test.
+// These are disposable SQL metadata claims, not 15,000 image files or a deployment benchmark.
 func TestCreateSyncSnapshotScaleFiveThousandItemsFifteenThousandMedia(t *testing.T) {
 	if os.Getenv("HOMEBOX_SYNC_SCALE_DEFER") == "1" {
 		t.Skip("the make race target runs this case in its dedicated scale phase")

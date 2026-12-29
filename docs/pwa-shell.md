@@ -27,7 +27,7 @@ The completed-session `GET /api/v1/system/version` reports the actual dataset id
 
 ## Device storage status
 
-The **Settings** overview can show the browser's estimated usage and quota for the entire current origin, including shell caches and any other same-origin data. These figures are rounded estimates, not NAS capacity, available free space, a private-replica count or proof that any particular file exists. Unsupported, invalid or stalled reads appear as unknown; refreshing only reads again. The local section remains available while offline without authorizing access to private server data.
+The **Settings** overview can show the browser's estimated usage and quota for the entire current origin, including shell caches and any other same-origin data. These figures are rounded estimates, not server storage capacity, available free space, a private-replica count or proof that any particular file exists. Unsupported, invalid or stalled reads appear as unknown; refreshing only reads again. The local section remains available while offline without authorizing access to private server data.
 
 The browser's persistence status is also advisory. Persistent storage can reduce automatic eviction under storage pressure, but **Request browser storage persistence** calls the native permission API only when explicitly selected; the browser may grant, deny or fail the request. An already dispatched native request cannot be canceled by leaving the page. Persistent storage can still be cleared by the user or system and is not a backup. This control neither creates an offline replica or drafts nor deletes existing data; those features remain unfinished.
 
@@ -39,4 +39,4 @@ npm --prefix web run test:build
 npm --prefix web run test:e2e -- tests/e2e/shell-worker.spec.ts tests/e2e/shell-monitor-api.spec.ts tests/e2e/shell-indicator-ui.spec.ts --workers=1
 ```
 
-The browser tests use disposable Go databases, isolated browser storage and Chromium emulation. They exercise real worker installation, offline navigation, actual private API reads, malformed and evicted cache content, unexpected 201/206 responses, delayed network, and two-tab update waiting. Unit tests separately simulate cancellation, oversized responses and a response body that stalls after headers. These are not physical iPhone/Android or QNAP acceptance, a full offline-replica test, or authorization to operate on existing Media files.
+The browser tests use disposable Go databases, isolated browser storage and Chromium emulation. They exercise real worker installation, offline navigation, actual private API reads, malformed and evicted cache content, unexpected 201/206 responses, delayed network, and two-tab update waiting. Unit tests separately simulate cancellation, oversized responses and a response body that stalls after headers. These are not physical mobile or Docker deployment acceptance, a full offline-replica test, or authorization to operate on existing Media files.
