@@ -13,7 +13,7 @@ import { noOverflow, provision, watchDomainWrites, writeContext } from './domain
 
 type PrintProbe = { title: string; body: string; svg: string; forbidden: number; style: string }
 type QRProbe = { started: number; terminated: number; hold: boolean; held: boolean; hidden: boolean; signals: number; revoked: string[]; printed?: PrintProbe; printDocument?: Document; deliver?: () => void; redacted?: boolean }
-declare global { interface Window { __qrUI: QRProbe } }
+declare global { interface Window { __qrUI: QRProbe; __labelTracks: MediaStreamTrack[] } }
 const text = messages.qr
 const test = applicationTest.extend<{}, { decoder: string }>({
   decoder: [async ({ browserName }, provideFixture) => {
@@ -183,6 +183,93 @@ for (const kind of ['location', 'unit'] as const) test(`opens current ${kind} ho
   expect(reads).not.toContain('/api/v1/search/barcodes')
   expect(writes).toEqual([])
   await noOverflow(page)
+})
+
+test('rescans the original Unit label after a reviewed move and service restart', async ({ page, application }) => {
+  const { holdings, scan } = messages
+  await provision(page, application)
+  const room = await location(page, application.url)
+  const box = await post(page, application.url, '/api/v1/locations', { name: '原收納箱', code: 'BOX', parent_id: room.id }, room.revision)
+  const item = await post(page, application.url, '/api/v1/items', { name: '測試相機' })
+  const source = await post(page, application.url, `/api/v1/items/${item.id}/units`, { location_id: box.id }, item.revision)
+  const path = `/units/${source.id}`, url = `${application.url}/u/${source.id}`
+  const writes = watchDomainWrites(page, ['/api/v1/units', '/api/v1/items', '/api/v1/locations', '/api/v1/stock'])
+  await page.goto(path)
+  const create = panel(page).getByRole('button', { name: text.create })
+  await expect(create).toHaveAttribute('aria-disabled', 'false')
+  await create.click()
+  const label = await panel(page).getByRole('img', { name: text.unitImage }).evaluate((element) => {
+    const svg = element.cloneNode(true) as SVGSVGElement
+    const size = svg.viewBox.baseVal.width * 6
+    svg.setAttribute('width', String(size)); svg.setAttribute('height', String(size))
+    return new XMLSerializer().serializeToString(svg)
+  })
+  // Substitute only the camera source. Both scans use the same rendered label
+  // and the production fallback worker, never an injected detection result.
+  await page.addInitScript((xml) => {
+    if (window.location.pathname !== '/scan') return
+    Object.defineProperty(window, 'BarcodeDetector', { configurable: true, value: undefined })
+    window.__labelTracks = []
+    navigator.mediaDevices.getUserMedia = async () => {
+      const image = new Image(), blob = URL.createObjectURL(new Blob([xml], { type: 'image/svg+xml' }))
+      try { image.src = blob; await image.decode() } finally { URL.revokeObjectURL(blob) }
+      const canvas = document.createElement('canvas')
+      canvas.width = image.naturalWidth; canvas.height = image.naturalHeight
+      const drawing = canvas.getContext('2d')!
+      const stream = canvas.captureStream(10), track = stream.getVideoTracks()[0]!
+      window.__labelTracks.push(track)
+      const timer = window.setInterval(() => {
+        if (track.readyState === 'ended') window.clearInterval(timer)
+        else drawing.drawImage(image, 0, 0)
+      }, 100)
+      return stream
+    }
+  }, label)
+  const trackStates = () => page.evaluate(() => window.__labelTracks.map((track) => track.readyState))
+  let reads = 0, searches = 0
+  page.on('request', (request) => {
+    const pathname = new URL(request.url()).pathname
+    if (pathname === `/api/v1${path}`) reads++
+    if (pathname === '/api/v1/search/barcodes') searches++
+  })
+  async function scanLabel() {
+    await page.goto('/scan')
+    const before = reads
+    await expect(page.getByText(scan.fallbackFormats, { exact: true })).toBeVisible()
+    expect(await trackStates()).toEqual([])
+    await page.getByRole('button', { name: scan.cameraStart }).click()
+    const results = page.getByRole('list', { name: scan.nativeResults })
+    await expect(results).toContainText(JSON.stringify(url), { timeout: 10_000 })
+    await expect.poll(trackStates).toEqual(['ended'])
+    const open = results.getByRole('link', { name: scan.nativeOpenUnit })
+    await expect(open).toHaveAttribute('href', path)
+    await expect(page).toHaveURL('/scan')
+    expect(reads).toBe(before)
+    await open.click()
+    await expect(page).toHaveURL(path)
+    await expect.poll(() => reads).toBeGreaterThan(before)
+  }
+  await scanLabel()
+  await expect(page.getByText('"原收納箱"', { exact: true })).toBeVisible()
+  await page.getByRole('link', { name: holdings.moveUnit, exact: true }).click()
+  await page.getByRole('combobox', { name: holdings.fields.target_location_id, exact: true }).selectOption(room.id)
+  await page.getByRole('button', { name: holdings.review, exact: true }).click()
+  const review = page.getByRole('alertdialog')
+  await expect(review).toContainText('QR 測試房間')
+  expect(writes).toEqual([])
+  await review.getByRole('button', { name: holdings.confirmMove, exact: true }).click()
+  await expect(page.getByText(holdings.done, { exact: true })).toBeVisible()
+  await expect(page.getByText('"QR 測試房間"', { exact: true })).toBeVisible()
+  expect(writes[0]).toMatchObject({ method: 'POST', path: `/api/v1${path}/move`, proof: `"${source.revision}"` })
+  expect(JSON.parse(writes[0]!.body!)).toMatchObject({ target_location_id: room.id })
+  await page.goto('about:blank')
+  await application.restart()
+  await scanLabel()
+  await expect(page.getByText('"QR 測試房間"', { exact: true })).toBeVisible()
+  await expect(page.locator('body')).not.toContainText('原收納箱')
+  await noOverflow(page)
+  expect(searches).toBe(0)
+  expect(writes).toHaveLength(1)
 })
 
 for (const kind of ['location', 'unit'] as const) test(`downloads and isolates the ${kind} QR print document`, async ({ page, application, decoder }) => {
