@@ -364,7 +364,7 @@ def main(image, candidate=None, *, photo=False, recovery=None, shell=False, brow
             if candidate is not None:
                 reject_newer_schema(cli, env, data, schema)
                 print("PASS: prior image rejected a synthetic newer ledger without downgrading it")
-            run([*cli, "auth", "bootstrap", *database, "--output", "/data/bootstrap.token"], env=env)
+            delivery = run([*cli, "auth", "bootstrap", *database, "--output", "/data/bootstrap.token"], env=env)
             token = (data / "bootstrap.token").read_text().strip()
             expect(bool(token), "bootstrap token was not created")
 
@@ -452,11 +452,27 @@ def main(image, candidate=None, *, photo=False, recovery=None, shell=False, brow
                     request("GET", content, expected_status=401)
                     request("GET", membership, expected_status=401)
 
+            def browser_check(**fixture):
+                fixture.update(port=port, certificate=(tls / "ca.pem").read_text())
+                browser_env = {key: env[key] for key in ("HOME", "PATH", "PLAYWRIGHT_BROWSERS_PATH") if key in env}
+                result = subprocess.run(["node", str(ROOT / "web/tests/container-browser.mjs")],
+                                        input=json.dumps(fixture), capture_output=True, text=True,
+                                        timeout=60, check=False, env=browser_env)
+                if result.returncode:
+                    diagnostic = result.stderr.strip()
+                    if not re.fullmatch(r"Container browser failed at [a-z ]{1,40}", diagnostic):
+                        diagnostic = "Container browser failed; check locked Node, dependencies and Chromium"
+                    raise RuntimeError(diagnostic)
+
             require_anonymous_rejection()
-            request("POST", "/api/v1/auth/setup", payload={"bootstrap_token": token, "username": "fixture-owner", "password": "fixture-initial-password"})
-            request("POST", "/api/v1/auth/login", payload={"username": "fixture-owner", "password": "fixture-initial-password"})
-            csrf = request("GET", "/api/v1/auth/csrf")["token"]
-            request("POST", "/api/v1/auth/password", payload={"old_password": "fixture-initial-password", "new_password": "fixture-new-password"}, csrf=csrf)
+            if browser:
+                browser_check(setup={"token": token, "expires": json.loads(delivery.stdout)["expires_at"]})
+                print("PASS: Chromium HTTPS setup, restricted initial session and mandatory password rotation")
+            else:
+                request("POST", "/api/v1/auth/setup", payload={"bootstrap_token": token, "username": "fixture-owner", "password": "fixture-initial-password"})
+                request("POST", "/api/v1/auth/login", payload={"username": "fixture-owner", "password": "fixture-initial-password"})
+                csrf = request("GET", "/api/v1/auth/csrf")["token"]
+                request("POST", "/api/v1/auth/password", payload={"old_password": "fixture-initial-password", "new_password": "fixture-new-password"}, csrf=csrf)
             request("POST", "/api/v1/auth/login", payload={"username": "fixture-owner", "password": "fixture-new-password"})
             csrf = request("GET", "/api/v1/auth/csrf")["token"]
             request("POST", "/api/v1/locations", payload={"name": "Rejected", "code": "BAD"}, csrf=csrf, request_origin="https://example.invalid", expected_status=403)
@@ -547,19 +563,11 @@ def main(image, candidate=None, *, photo=False, recovery=None, shell=False, brow
                 return request("GET", "/api/v1/auth/csrf")["token"], verify_checkpoint
 
             def browser_holdings(transfer):
-                fixture = {"port": port, "certificate": (tls / "ca.pem").read_text(), "transfer": transfer,
-                           "item": item["id"], "box": box["id"], "room": room["id"], "revision": original_revision}
+                fixture = {"transfer": transfer, "item": item["id"], "box": box["id"],
+                           "room": room["id"], "revision": original_revision}
                 if photo:
                     fixture["photo"] = {"link": link["id"], "digest": hashlib.sha256(png).hexdigest()}
-                browser_env = {key: env[key] for key in ("HOME", "PATH", "PLAYWRIGHT_BROWSERS_PATH") if key in env}
-                result = subprocess.run(["node", str(ROOT / "web/tests/container-browser.mjs")],
-                                        input=json.dumps(fixture), capture_output=True, text=True,
-                                        timeout=60, check=False, env=browser_env)
-                if result.returncode:
-                    diagnostic = result.stderr.strip()
-                    if not re.fullmatch(r"Container browser failed at [a-z ]{1,40}", diagnostic):
-                        diagnostic = "Container browser failed; check locked Node, dependencies and Chromium"
-                    raise RuntimeError(diagnostic)
+                browser_check(**fixture)
 
             if candidate is not None or recovery is not None or browser:
                 csrf, checkpoint = replace(candidate or previous, restore=recovery is not None)

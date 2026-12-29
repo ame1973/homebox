@@ -5,9 +5,62 @@ import { createHash, X509Certificate } from 'node:crypto'
 import { readFileSync } from 'node:fs'
 import { chromium, expect } from '@playwright/test'
 import { messages } from '../src/lib/messages.ts'
+import { runInBootstrapWindow } from './e2e/bootstrap-clock.ts'
 
 const { auth, holdings } = messages
 let stage = 'inputs'
+
+async function signIn(page, password) {
+  await page.getByLabel(new RegExp(`^${auth.username}`)).fill('fixture-owner')
+  await page.getByLabel(new RegExp(`^${auth.password}`)).fill(password)
+  await page.getByRole('button', { name: auth.login, exact: true }).click()
+}
+
+async function setupAdmin(page, origin, { token, expires }) {
+  const posts = []
+  page.on('request', request => {
+    if (request.method() === 'POST') posts.push(request.url())
+  })
+  const input = label => page.getByLabel(new RegExp(`^${label}`))
+  const session = async () => (await page.context().cookies()).filter(cookie => cookie.name === 'homebox_session')
+  stage = 'administrator setup'
+  await page.goto('/setup')
+  await expect(page).toHaveURL(`${origin}/setup`)
+  assert(await page.evaluate(() => window.isSecureContext))
+  await input(auth.bootstrap).fill(token)
+  await input(auth.username).fill('fixture-owner')
+  await input(auth.password).fill('fixture-initial-password')
+  await input(auth.confirmation).fill('fixture-initial-password')
+  await runInBootstrapWindow(expires, () => page.getByRole('button', { name: auth.setup, exact: true }).click())
+  await expect(page.getByText(auth.setupDone, { exact: true })).toBeVisible()
+  assert.equal((await session()).length, 0)
+
+  stage = 'mandatory password change'
+  await signIn(page, 'fixture-initial-password')
+  await expect(page.getByText(auth.mandatory, { exact: true })).toBeVisible()
+  stage = 'initial cookie policy'
+  const cookies = await session()
+  assert.equal(cookies.length, 1)
+  assert(cookies[0].secure && cookies[0].httpOnly && cookies[0].sameSite === 'Strict')
+  stage = 'restricted inventory'
+  // Keep these reads in Chromium under the same fixture certificate exception.
+  const blocked = await page.evaluate(async () => {
+    const response = await fetch('/api/v1/items', { cache: 'no-store' })
+    return { status: response.status, code: (await response.json()).error?.code }
+  })
+  assert.deepEqual(blocked, { status: 403, code: 'PASSWORD_CHANGE_REQUIRED' })
+
+  stage = 'password rotation'
+  await input(auth.oldPassword).fill('fixture-initial-password')
+  await input(auth.newPassword).fill('fixture-new-password')
+  await input(auth.confirmation).fill('fixture-new-password')
+  await page.getByRole('button', { name: auth.changePassword, exact: true }).click()
+  await expect(page.getByText(auth.passwordDone, { exact: true })).toBeVisible()
+  assert.equal((await session()).length, 0)
+  stage = 'signed out inventory'
+  assert.equal(await page.evaluate(async () => (await fetch('/api/v1/items', { cache: 'no-store' })).status), 401)
+  assert.deepEqual(posts, ['setup', 'login', 'password'].map(path => `${origin}/api/v1/auth/${path}`))
+}
 
 async function verifyPhoto(page, origin, item, photo, reads) {
   const text = messages.media
@@ -49,13 +102,11 @@ async function verifyPhoto(page, origin, item, photo, reads) {
   assert.equal(await page.evaluate(async url => (await fetch(url, { cache: 'no-store' })).status, content), 401)
 }
 
-async function exercise({ port, certificate, item, box, room, revision, transfer, photo }) {
+async function exercise({ port, certificate, setup, item, box, room, revision, transfer, photo }) {
   assert.equal(process.versions.node, readFileSync(new URL('../../.node-version', import.meta.url), 'utf8').trim())
   assert(Number.isInteger(port) && port > 0 && port <= 65535)
-  assert.match(item, /^[a-zA-Z0-9_-]+$/)
-  assert.equal(typeof transfer, 'boolean')
   const origin = `https://127.0.0.1:${port}`
-  const route = `/items/${item}/holdings`
+  const mobile = setup !== undefined || transfer
   // The Python client independently verifies the certificate. Limit Chromium's
   // self-signed exception to this one ephemeral fixture public key.
   const cert = new X509Certificate(certificate)
@@ -65,10 +116,18 @@ async function exercise({ port, certificate, item, box, room, revision, transfer
   const browser = await chromium.launch({ args: [`--ignore-certificate-errors-spki-list=${pin}`], timeout: 15000 })
   try {
     const context = await browser.newContext({ baseURL: origin, locale: 'zh-TW',
-      viewport: transfer ? { width: 390, height: 844 } : { width: 1440, height: 900 },
-      isMobile: transfer, hasTouch: transfer })
+      viewport: mobile ? { width: 390, height: 844 } : { width: 1440, height: 900 },
+      isMobile: mobile, hasTouch: mobile })
     const page = await context.newPage()
     page.setDefaultTimeout(8000)
+    if (setup !== undefined) {
+      await setupAdmin(page, origin, setup)
+      await context.close()
+      return
+    }
+    assert.match(item, /^[a-zA-Z0-9_-]+$/)
+    assert.equal(typeof transfer, 'boolean')
+    const route = `/items/${item}/holdings`
     const writes = [], photoReads = []
     page.on('request', request => {
       const url = new URL(request.url())
@@ -82,9 +141,7 @@ async function exercise({ port, certificate, item, box, room, revision, transfer
     await expect(page.getByText('"Fixture item"', { exact: true })).toHaveCount(0)
     assert(await page.evaluate(() => window.isSecureContext))
     stage = 'login'
-    await page.getByLabel(new RegExp(`^${auth.username}`)).fill('fixture-owner')
-    await page.getByLabel(new RegExp(`^${auth.password}`)).fill('fixture-new-password')
-    await page.getByRole('button', { name: auth.login, exact: true }).click()
+    await signIn(page, 'fixture-new-password')
     await expect(page).toHaveURL(origin + route)
     await expect(page.getByRole('heading', { name: '"Fixture item"', exact: true })).toBeVisible()
     const row = name => page.locator('li').filter({ has: page.getByRole('heading', { name: JSON.stringify(name), exact: true }) })
