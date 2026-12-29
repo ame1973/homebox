@@ -6,7 +6,7 @@ import { fetchMediaContent } from '@/lib/api/media-content'
 import type { MediaMembership, OwnerMedia } from './model'
 
 type Target = MediaLinkView | Media
-type Preview = { target: Target; url?: string; failed?: boolean }
+type Preview = { target: Target; url?: string; failure?: 'rate' | 'unavailable' | 'invalid'; retryAfterSeconds?: number }
 
 // Bind each foreground read to an exact owner list or selected membership.
 // Nothing in the query cache or history can reopen it without a user action.
@@ -49,13 +49,15 @@ export function usePhotoPreview(source: OwnerMedia | MediaMembership | undefined
       if (error instanceof ApiError && (error.status === 401 || error.code === 'PASSWORD_CHANGE_REQUIRED')) {
         setPreview(undefined)
         sessionLost(error.code === 'PASSWORD_CHANGE_REQUIRED')
-      } else setPreview({ target, failed: true })
+      } else if (error instanceof ApiError && (error.status === 429 || error.status === 503)) {
+        setPreview({ target, failure: error.status === 429 ? 'rate' : 'unavailable', retryAfterSeconds: error.retryAfterSeconds })
+      } else setPreview({ target, failure: 'invalid' })
     }
   }
   function failed(url: string) {
     if (active.current?.url !== url || !preview) return
     release()
-    setPreview({ target: preview.target, failed: true })
+    setPreview({ target: preview.target, failure: 'invalid' })
   }
   return { enabled: !!source, preview: source ? preview : undefined, open, close, failed }
 }

@@ -16,7 +16,14 @@ export function PhotoPreview({ photo, target }: { photo: PhotoController; target
   const alt = 'media' in target ? target.description.trim() || text.previewAlt : text.previewAlt
   return <div className="min-w-0 space-y-3">
     <Button type="button" className={control} variant={preview ? 'outline' : 'default'} disabled={!photo.enabled} aria-expanded={!!preview} aria-label={`${toggle} ${JSON.stringify(target.id)}`} onClick={() => { if (preview) photo.close(); else void photo.open(target) }}>{toggle}</Button>
-    {preview && (preview.failed ? <p role="alert" className="text-base text-destructive">{text.previewFailed}</p>
+    {preview && (preview.failure ? <div className="space-y-2">
+        <div role="alert" className="text-base text-destructive">
+          <p>{preview.failure === 'rate' ? text.previewRate : preview.failure === 'unavailable' ? text.previewService : text.previewFailed}</p>
+          {preview.retryAfterSeconds !== undefined && <p>{messages.auth.seconds}{preview.retryAfterSeconds}</p>}
+        </div>
+        {preview.failure !== 'invalid' && <Button type="button" className={control} disabled={!photo.enabled}
+          aria-label={`${text.retryPreview} ${JSON.stringify(target.id)}`} onClick={() => void photo.open(target)}>{text.retryPreview}</Button>}
+      </div>
       : preview.url ? <figure className="min-w-0 overflow-hidden rounded-lg bg-muted">
         <img className="mx-auto max-h-[60dvh] max-w-full object-contain" src={preview.url} alt={alt} draggable={false} onError={() => photo.failed(preview.url!)} />
         <figcaption className="px-3 py-2 text-sm text-muted-foreground tabular-nums">{media.width} × {media.height} px</figcaption>

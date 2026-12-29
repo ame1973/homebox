@@ -103,6 +103,22 @@ it.each(['ID edit', 'refresh', 'review', 'offline'] as const)('discards a pendin
   expect(sendMediaCommand).not.toHaveBeenCalled()
 })
 
+it('keeps the draft on a 503 and discards the retry when the selected ID changes', async () => {
+  membership = { media: verified, links: [] }
+  vi.mocked(fetchMediaContent).mockReset().mockRejectedValueOnce(new ApiError('SERVICE_UNAVAILABLE', { status: 503 }))
+  mount(); await ready(); await lookup()
+  const user = userEvent.setup(), description = screen.getByRole('textbox', { name: text.description })
+  await user.type(description, 'Draft')
+  await user.click(await previewButton())
+  expect(await screen.findByText(text.previewService)).toBeVisible()
+  const retry = screen.getByRole('button', { name: `${text.retryPreview} ${JSON.stringify(image.id)}` })
+  await user.clear(screen.getByRole('textbox', { name: text.mediaID }))
+  expect(retry).not.toBeInTheDocument()
+  expect(description).toHaveValue('Draft')
+  expect(fetchMediaContent).toHaveBeenCalledTimes(1)
+  expect(sendMediaCommand).not.toHaveBeenCalled()
+})
+
 it('discards the attachment draft and selection if the preview loses authorization', async () => {
   membership = { media: verified, links: [] }
   vi.mocked(fetchMediaContent).mockReset().mockRejectedValueOnce(new ApiError('AUTHENTICATION_REQUIRED', { status: 401 }))

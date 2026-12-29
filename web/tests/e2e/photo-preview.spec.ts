@@ -73,6 +73,44 @@ function fixtureWriter(page: Page, origin: string) {
   }
 }
 
+test('retries a rate-limited or unavailable original only on request', async ({ page, application }) => {
+  await provision(page, application)
+  const create = fixtureWriter(page, application.url)
+  const item = await create('items', { name: '測試相機' })
+  const link = await create('media/photo/links', { item_id: item.id, owner_revision: item.revision, description: caption }, 1)
+  const writes = watchDomainWrites(page, ['/api/v1/items', '/api/v1/media'])
+  let reads = 0
+  await page.route('**/media/photo/content', async route => {
+    reads++
+    if (reads > 2) return route.continue()
+    const limited = reads === 1
+    await route.fulfill({ status: limited ? 429 : 503, contentType: 'application/json',
+      headers: { 'Cache-Control': 'no-store', 'Retry-After': limited ? '1' : '9999' },
+      body: JSON.stringify({ error: { code: limited ? 'RATE_LIMITED' : 'SERVICE_UNAVAILABLE', message: 'private server detail' } }) })
+  })
+  await page.goto(`/photos?owner_type=item&owner_id=${item.id}`)
+  const button = (label: string) => page.getByRole('button', { name: `${label} ${JSON.stringify(link.id)}`, exact: true })
+  await button(text.preview).click()
+  const alert = page.getByRole('alert').filter({ hasText: text.previewRate })
+  await expect(alert).toContainText(`${messages.auth.seconds}1`)
+  await expect(page.locator('img')).toHaveCount(0)
+  await page.waitForTimeout(1100)
+  expect(reads).toBe(1)
+  await button(text.retryPreview).click()
+  await expect(page.getByText(text.previewService, { exact: true })).toBeVisible()
+  await expect(page.locator('body')).not.toContainText(messages.auth.seconds)
+  await expect(page.locator('body')).not.toContainText('private server detail')
+  await expect(page.locator('img')).toHaveCount(0)
+  await noOverflow(page)
+  expect(reads).toBe(2)
+  await button(text.retryPreview).click()
+  await expect(page.getByRole('img', { name: caption })).toBeVisible()
+  await expect(button(text.retryPreview)).toHaveCount(0)
+  await expect(page.getByText(text.previewService)).toHaveCount(0)
+  expect(reads).toBe(3)
+  expect(writes).toEqual([])
+})
+
 test('previews an unlinked original before confirming attachment and reopens it after restart', async ({ page, application }) => {
   await provision(page, application)
   const owner = await fixtureWriter(page, application.url)('items', { name: '相機' })

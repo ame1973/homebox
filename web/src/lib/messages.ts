@@ -295,6 +295,8 @@ export const messages = {
     empty: '目前沒有照片關聯', emptyHelp: '這筆資料目前沒有已儲存的照片連結；不會顯示示意圖片。',
     storageTitle: '私密照片', storageUnavailable: '選擇「查看照片」才會讀取圖片。切到背景或離開此頁會關閉預覽。上傳與拍照儲存尚未開放。',
     preview: '查看照片', closePreview: '關閉預覽', loadingPreview: '正在讀取並核對照片…', previewAlt: '已儲存的照片', previewFailed: '無法顯示照片。請重新讀取關聯後再試。',
+    previewRate: '查看照片的請求過於頻繁，請稍後再試。', retryPreview: '重試預覽',
+    previewService: '目前無法讀取這張照片。請稍後再試；若仍無法顯示，請重新讀取關聯並檢查儲存狀態。',
     previewUnavailable: '這筆紀錄不支援預覽。僅支援可安全開啟且已驗證的 JPEG 或 PNG，最大 32 MiB。',
     sessionCleared: '登入狀態已變更', sessionClearedHelp: '照片預覽與關聯資料已清除。請重新登入後再查看。',
     sessionClearedUncertain: '已送出的變更仍可能完成，請先核對關聯，不會自動重送。',

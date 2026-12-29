@@ -144,11 +144,32 @@ it.each(['hidden', 'offline', 'logout', 'refresh', 'navigate', 'suspend'])('disc
   expect(fetchMediaContent).toHaveBeenCalledTimes(1)
 })
 
+it.each([
+  [429, 12, text.previewRate], [429, undefined, text.previewRate],
+  [503, 0, text.previewService], [503, undefined, text.previewService],
+] as const)('keeps a %i preview failure local with an optional %s second delay until explicit retry', async (status, retryAfterSeconds, message) => {
+  const { open, create } = previewFixture()
+  vi.mocked(fetchMediaContent).mockRejectedValueOnce(new ApiError('UNKNOWN_ERROR', { status, retryAfterSeconds }))
+  await open()
+  const alert = await screen.findByRole('alert')
+  expect(alert).toHaveTextContent(message)
+  if (retryAfterSeconds === undefined) expect(alert).not.toHaveTextContent(messages.auth.seconds)
+  else expect(alert).toHaveTextContent(`${messages.auth.seconds}${retryAfterSeconds}`)
+  expect(create).not.toHaveBeenCalled()
+  expect(fetchMediaContent).toHaveBeenCalledTimes(1)
+  await userEvent.setup().click(screen.getByRole('button', { name: `${text.retryPreview} "first"` }))
+  expect(await screen.findByRole('img')).toBeVisible()
+  expect(screen.queryByText(message)).toBeNull()
+  expect(fetchMediaContent).toHaveBeenCalledTimes(2)
+  expect(sendMediaCommand).not.toHaveBeenCalled()
+})
+
 it('withholds an invalid read and requires explicit retry after a fresh list', async () => {
   const { open, create } = previewFixture()
   vi.mocked(fetchMediaContent).mockRejectedValueOnce(new ApiError('INVALID_RESPONSE'))
   await open()
   expect(await screen.findByText(text.previewFailed)).toBeVisible()
+  expect(screen.queryByRole('button', { name: new RegExp(text.retryPreview) })).toBeNull()
   expect(create).not.toHaveBeenCalled()
   await userEvent.setup().click(screen.getByRole('button', { name: text.refresh }))
   expect(fetchMediaContent).toHaveBeenCalledTimes(1)
