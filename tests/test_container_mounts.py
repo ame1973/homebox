@@ -5,7 +5,22 @@ from pathlib import Path
 import tempfile
 import unittest
 
-from tests.container_smoke import PUBLIC_FILES, check_mounts, check_shell_html, database_identity, seed_photo, shell_entries
+from tests.container_smoke import PUBLIC_FILES, browser_locations, check_mounts, check_shell_html, database_identity, seed_photo, shell_entries
+
+
+class BrowserLocationTests(unittest.TestCase):
+    def test_exact_reviewed_hierarchy_in_either_order(self):
+        room = dict(id="root", parent_id=None, name="Fixture room", code="ROOM", kind="room", status="active")
+        box = dict(id="child", parent_id="root", name="Fixture box", code="BOX", kind="box", status="active")
+        for rows in ([box, room], [room, box]):
+            self.assertEqual(browser_locations(dict(data=rows, next_cursor=None)), (room, box))
+        for rows in ([room], [room, box, box], [room, room], [room, dict(box, id="root")],
+                     [room, dict(box, parent_id=None)], [dict(room, parent_id="child"), box],
+                     [room, dict(box, kind="other")], [room, dict(box, status="archived")]):
+            with self.subTest(rows=rows), self.assertRaises(AssertionError):
+                browser_locations(dict(data=rows, next_cursor=None))
+        with self.assertRaises(AssertionError):
+            browser_locations(dict(data=[room, box], next_cursor="more"))
 
 
 class ContainerShellTests(unittest.TestCase):

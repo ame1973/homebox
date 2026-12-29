@@ -288,6 +288,20 @@ def verify_shell(port, ca, item_id, build_id):
         connection.close()
 
 
+def browser_locations(page):
+    """Resolve the browser-created pair independently without exporting browser state."""
+    rows = page["data"]
+    expect(page["next_cursor"] is None and len(rows) == 2, "expected only the two reviewed locations")
+    by_code = {row["code"]: row for row in rows}
+    expect(set(by_code) == {"ROOM", "BOX"}, "unexpected location codes")
+    room, box = by_code["ROOM"], by_code["BOX"]
+    expect(room["name"] == "Fixture room" and room["kind"] == "room" and room["parent_id"] is None
+           and box["name"] == "Fixture box" and box["kind"] == "box" and box["parent_id"] == room["id"]
+           and box["id"] != room["id"] and room["status"] == box["status"] == "active",
+           "unexpected browser location hierarchy")
+    return room, box
+
+
 def main(image, candidate=None, *, photo=False, recovery=None, shell=False, browser=False):
     if browser:
         expect(candidate is None, "browser verification requires a single matching image")
@@ -476,8 +490,12 @@ def main(image, candidate=None, *, photo=False, recovery=None, shell=False, brow
             request("POST", "/api/v1/auth/login", payload={"username": "fixture-owner", "password": "fixture-new-password"})
             csrf = request("GET", "/api/v1/auth/csrf")["token"]
             request("POST", "/api/v1/locations", payload={"name": "Rejected", "code": "BAD"}, csrf=csrf, request_origin="https://example.invalid", expected_status=403)
-            room = request("POST", "/api/v1/locations", payload={"name": "Fixture room", "code": "ROOM"}, csrf=csrf)
-            box = request("POST", "/api/v1/locations", payload={"name": "Fixture box", "code": "BOX", "parent_id": room["id"]}, csrf=csrf, revision=room["revision"])
+            if browser:
+                room, box = browser_locations(request("GET", "/api/v1/locations/tree"))
+                print("PASS: reviewed browser room and child box, parent revision and independent hierarchy read")
+            else:
+                room = request("POST", "/api/v1/locations", payload={"name": "Fixture room", "code": "ROOM"}, csrf=csrf)
+                box = request("POST", "/api/v1/locations", payload={"name": "Fixture box", "code": "BOX", "parent_id": room["id"]}, csrf=csrf, revision=room["revision"])
             item = request("POST", "/api/v1/items", payload={"name": "Fixture item", "tracking_mode": "quantity", "unit_code": "kg", "base_unit": "g", "scale_factor": 1000}, csrf=csrf)
             request("POST", "/api/v1/stock/receive", payload={"item_id": item["id"], "target_location_id": box["id"], "quantity_base": 1500}, csrf=csrf, revision=item["revision"])
 
@@ -519,7 +537,11 @@ def main(image, candidate=None, *, photo=False, recovery=None, shell=False, brow
             def verify_holdings(expected):
                 current = request("GET", f"/api/v1/items/{item['id']}")
                 expect(current["name"] == "Fixture item", "item did not persist")
-                expect(request("GET", f"/api/v1/locations/{box['id']}")["parent_id"] == room["id"], "location did not persist")
+                if browser:
+                    saved_room, saved_box = browser_locations(request("GET", "/api/v1/locations/tree"))
+                    expect((saved_room["id"], saved_box["id"]) == (room["id"], box["id"]), "location identities changed")
+                else:
+                    expect(request("GET", f"/api/v1/locations/{box['id']}")["parent_id"] == room["id"], "location did not persist")
                 balances = request("GET", f"/api/v1/inventory?item_id={item['id']}")["data"]
                 expect(len(balances) == len(expected) and all(row["item_id"] == item["id"] for row in balances)
                        and {row["location_id"]: row["quantity_base"] for row in balances} == expected,

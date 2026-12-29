@@ -62,6 +62,70 @@ async function setupAdmin(page, origin, { token, expires }) {
   assert.deepEqual(posts, ['setup', 'login', 'password'].map(path => `${origin}/api/v1/auth/${path}`))
 }
 
+async function createLocations(page, origin) {
+  const text = messages.locations
+  const input = label => page.getByLabel(new RegExp(`^${label}`))
+  const writes = []
+  const endpoint = `${origin}/api/v1/locations`
+  page.on('request', request => {
+    if (request.method() !== 'GET' && request.url().startsWith(endpoint)) writes.push(request)
+  })
+  stage = 'fresh login after rotation'
+  await signIn(page, 'fixture-new-password')
+  await expect(page.getByRole('button', { name: auth.logout, exact: true })).toBeEnabled()
+  await page.getByRole('link', { name: text.nav, exact: true }).click()
+  await expect(page.getByRole('heading', { name: text.empty, exact: true })).toBeVisible()
+
+  async function create(name, code, kind, parent) {
+    stage = parent ? 'child location review' : 'root location review'
+    await page.getByRole('link', { name: parent ? text.createChild : text.create, exact: true }).click()
+    await expect(input(text.parent)).toHaveValue(parent?.id ?? '')
+    await input(text.name).fill(name)
+    await input(text.code).fill(code)
+    await input(text.kind).selectOption(kind)
+    const review = page.getByRole('button', { name: text.review, exact: true })
+    const dialog = page.getByRole('alertdialog')
+    await review.click()
+    await expect(dialog).toContainText(name)
+    await expect(dialog).toContainText(code)
+    await expect(dialog).toContainText(parent ? `${parent.name} (${parent.code})` : text.root)
+    if (parent) {
+      await expect(dialog).toContainText(`${text.parentProof}${parent.revision}`)
+      await dialog.getByRole('button', { name: messages.mutations.cancel, exact: true }).click()
+      await expect(dialog).toHaveCount(0)
+      await expect(input(text.parent)).toHaveValue(parent.id)
+      await review.click()
+      await expect(dialog).toContainText(`${text.parentProof}${parent.revision}`)
+    }
+    const index = parent ? 1 : 0
+    assert.equal(writes.length, index)
+    stage = parent ? 'child location confirmation' : 'root location confirmation'
+    const response = page.waitForResponse(endpoint)
+    await dialog.getByRole('button', { name: text.confirmCreate, exact: true }).click()
+    const reply = await response
+    assert.equal(reply.status(), 200)
+    const saved = await reply.json()
+    await expect(page.getByText(text.done, { exact: true })).toBeVisible()
+    await expect(page.getByRole('heading', { level: 1, name, exact: true })).toBeVisible()
+    await expect(page).toHaveURL(`${origin}/locations/${saved.id}`)
+    assert.equal(writes.length, index + 1)
+    const write = writes[index]
+    assert.equal(write.method(), 'POST')
+    assert.equal(write.url(), endpoint)
+    assert.equal(write.headers()['if-match'], parent ? JSON.stringify(String(parent.revision)) : undefined)
+    assert(write.headers()['idempotency-key'])
+    const body = { name, code, kind, parent_id: parent?.id ?? null, description: '', sort_order: 0 }
+    assert.deepEqual(write.postDataJSON(), body)
+    for (const [key, value] of Object.entries(body)) assert.equal(saved[key], value)
+    assert.equal(saved.revision, 1)
+    return saved
+  }
+
+  const room = await create('Fixture room', 'ROOM', 'room')
+  await create('Fixture box', 'BOX', 'box', room)
+  assert.notEqual(writes[0].headers()['idempotency-key'], writes[1].headers()['idempotency-key'])
+}
+
 async function verifyPhoto(page, origin, item, photo, reads) {
   const text = messages.media
   const content = `${origin}/api/v1/media/photo/content`
@@ -122,6 +186,7 @@ async function exercise({ port, certificate, setup, item, box, room, revision, t
     page.setDefaultTimeout(8000)
     if (setup !== undefined) {
       await setupAdmin(page, origin, setup)
+      await createLocations(page, origin)
       await context.close()
       return
     }
