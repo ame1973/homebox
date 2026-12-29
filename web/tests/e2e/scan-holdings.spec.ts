@@ -12,7 +12,7 @@ type Location = components['schemas']['Location']
 
 test.use({ trace: 'off', screenshot: 'off', video: 'off' })
 
-async function createFixture(page: Page, origin: string, quantity: boolean) {
+async function createBarcodedItem(page: Page, origin: string, quantity: boolean) {
   const itemReply = await page.request.post('/api/v1/items', { headers: await writeContext(page, origin), data: {
     name: quantity ? 'Quantity scan fixture' : 'Individual scan fixture',
     ...(quantity ? { tracking_mode: 'quantity', unit_code: 'kg', base_unit: 'g', scale_factor: 1000 } : {}),
@@ -22,6 +22,11 @@ async function createFixture(page: Page, origin: string, quantity: boolean) {
   const barcodeReply = await page.request.post(`/api/v1/items/${item.id}/barcodes`, { headers: await writeContext(page, origin, item.revision), data: { symbology: 'UPC_A', raw_value: barcode } })
   expect(barcodeReply.status()).toBe(200)
   const current: Item = await (await page.request.get(`/api/v1/items/${item.id}`)).json()
+  return current
+}
+
+async function createFixture(page: Page, origin: string, quantity: boolean) {
+  const item = await createBarcodedItem(page, origin, quantity)
   const rootReply = await page.request.post('/api/v1/locations', { headers: await writeContext(page, origin), data: { name: 'Fixture room', code: 'SCAN-ROOM' } })
   expect(rootReply.status()).toBe(200)
   const root: Location = await rootReply.json()
@@ -29,8 +34,8 @@ async function createFixture(page: Page, origin: string, quantity: boolean) {
   expect(childReply.status()).toBe(200)
   const child: Location = await childReply.json()
   const holdingReply = quantity
-    ? await page.request.post('/api/v1/stock/receive', { headers: await writeContext(page, origin, current.revision), data: { item_id: item.id, target_location_id: child.id, quantity_base: 1500 } })
-    : await page.request.post(`/api/v1/items/${item.id}/units`, { headers: await writeContext(page, origin, current.revision), data: { location_id: child.id } })
+    ? await page.request.post('/api/v1/stock/receive', { headers: await writeContext(page, origin, item.revision), data: { item_id: item.id, target_location_id: child.id, quantity_base: 1500 } })
+    : await page.request.post(`/api/v1/items/${item.id}/units`, { headers: await writeContext(page, origin, item.revision), data: { location_id: child.id } })
   expect(holdingReply.status()).toBe(200)
   return { item, child }
 }
@@ -41,6 +46,73 @@ async function search(page: Page) {
   await expect(page.getByRole('button', { name: scan.search })).toBeEnabled()
   await page.getByRole('button', { name: scan.search }).click()
 }
+
+test('consumes only the selected same-name shared barcode stock and retains zero after restart', async ({ page, application }) => {
+  await provision(page, application)
+  const { item: sibling, child } = await createFixture(page, application.url, true)
+  const item = await createBarcodedItem(page, application.url, true)
+  expect(item.name).toBe(sibling.name)
+  expect(item.id).not.toBe(sibling.id)
+  const received = await page.request.post('/api/v1/stock/receive', {
+    headers: await writeContext(page, application.url, item.revision),
+    data: { item_id: item.id, target_location_id: child.id, quantity_base: 1500 },
+  })
+  expect(received.status()).toBe(200)
+  const current: Item = await (await page.request.get(`/api/v1/items/${item.id}`)).json()
+  const writes = watchDomainWrites(page, ['/api/v1/items', '/api/v1/stock', '/api/v1/locations', '/api/v1/barcodes'])
+  const link = (owner: Item) => page.getByRole('link', { name: `${holdings.nav}：${JSON.stringify(owner.name)} ${JSON.stringify(owner.id)}`, exact: true })
+  async function openStock(owner: Item, amount: string) {
+    await search(page)
+    for (const candidate of [sibling, item]) await expect(link(candidate)).toHaveAttribute('href', `/items/${candidate.id}/holdings`)
+    await link(owner).click()
+    await expect(page).toHaveURL(`/items/${owner.id}/holdings`)
+    await expect(page.getByText(`${holdings.selectedPath}："Fixture box" ("SCAN-BOX")`, { exact: true })).toBeVisible()
+    await expect(page.getByText(`${amount} "g"`, { exact: true })).toBeVisible()
+    await noOverflow(page)
+  }
+
+  await openStock(item, '1,500')
+  const consume = page.getByRole('link', { name: holdings.actions.consume, exact: true })
+  await expect(consume).toHaveAttribute('href', `/items/${item.id}/stock/consume?location=${child.id}`)
+  await consume.click()
+  await expect(page.getByRole('combobox', { name: holdings.fields.source_location_id, exact: true })).toHaveValue(child.id)
+  const amount = page.getByLabel(new RegExp(`^${holdings.fields.quantity_base}`))
+  const review = page.getByRole('button', { name: holdings.review, exact: true })
+  const dialog = page.getByRole('alertdialog')
+  await amount.fill('1501')
+  await review.click()
+  await expect(page.getByText(holdings.insufficient, { exact: true })).toBeVisible()
+  await expect(dialog).toHaveCount(0)
+  expect(writes).toEqual([])
+
+  await amount.fill('1500')
+  await review.click()
+  await expect(dialog).toContainText(item.id)
+  await expect(dialog).not.toContainText(sibling.id)
+  await expect(dialog).toContainText(`${holdings.ownerProof}${current.revision}`)
+  await expect(dialog).toContainText('SCAN-BOX')
+  await expect(dialog.getByText('1,500 "g"', { exact: true })).toBeVisible()
+  await expect(dialog.getByText('0 "g"', { exact: true })).toBeVisible()
+  const key = await dialog.getByText(holdings.requestKey).innerText()
+  expect(writes).toEqual([])
+  await dialog.getByRole('button', { name: holdings.confirms.consume, exact: true }).click()
+  await expect(page.getByText(holdings.done, { exact: true })).toBeVisible()
+  await expect(page.getByText(holdings.retainedZero, { exact: true })).toBeVisible()
+  expect(writes).toHaveLength(1)
+  expect(writes[0]).toMatchObject({ method: 'POST', path: '/api/v1/stock/consume', proof: JSON.stringify(String(current.revision)) })
+  expect(key).toBe(`${holdings.requestKey}：${writes[0]!.key}`)
+  expect(JSON.parse(writes[0]!.body!)).toEqual({ item_id: item.id, source_location_id: child.id, quantity_base: 1500, note: '' })
+
+  await page.goto('about:blank')
+  await application.restart()
+  await openStock(item, '0')
+  await expect(page.getByText(holdings.retainedZero, { exact: true })).toBeVisible()
+  await expect(consume).toHaveCount(0)
+  await expect(page.getByRole('button', { name: holdings.actions.consume, exact: true })).toBeDisabled()
+  await openStock(sibling, '1,500')
+  await expect(consume).toHaveAttribute('href', `/items/${sibling.id}/stock/consume?location=${child.id}`)
+  expect(writes).toHaveLength(1)
+})
 
 for (const quantity of [false, true]) {
   test(`registers a leading-zero barcode, places ${quantity ? 'stock' : 'a Unit'} and finds it after restart`, async ({ page, application }) => {
