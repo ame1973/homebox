@@ -9,10 +9,12 @@ This never uses the repository's data directory or an existing Compose project.
 
 import base64
 import hashlib
+import http.client
 import http.cookiejar
 import json
 import os
 from pathlib import Path
+import re
 import secrets
 import shutil
 import socket
@@ -198,7 +200,95 @@ def prepare_recovery(binary, root, source):
     return base / "drill", verify_checkpoint
 
 
-def main(image, candidate=None, *, photo=False, recovery=None):
+IMMUTABLE = "public, max-age=31536000, immutable"
+JAVASCRIPT = ("text/javascript", "application/javascript")
+PUBLIC_FILES = {"/index.html", "/manifest.webmanifest", "/favicon.svg", "/icons/homebox.svg",
+                "/icons/homebox-180.png", "/icons/homebox-192.png", "/icons/homebox-512.png"}
+
+
+def shell_entries(worker, build_id):
+    # Read only the generator's JSON literal. Never execute downloaded code
+    # or turn an arbitrary worker-provided URL into a request.
+    prefix = b"const shellConfig = "
+    configs = [line[len(prefix):] for line in worker.splitlines() if line.startswith(prefix)]
+    expect(len(configs) == 1, "missing or ambiguous shell configuration")
+    config = json.loads(configs[0])
+    expect(config["cacheName"] == "homebox-shell-v1-" + build_id, "worker cache identity mismatch")
+    entries = config["assets"]
+    expect(isinstance(entries, list) and 0 < len(entries) <= 256, "unexpected shell resource count")
+    paths = set()
+    total = 0
+    for entry in entries:
+        path, size = entry["path"], entry["size"]
+        expect(path in PUBLIC_FILES or re.fullmatch(r"/assets/[A-Za-z0-9][A-Za-z0-9_-]*-[A-Za-z0-9_-]{8,}\.(js|css|woff2|png|svg|webp|ico)", path),
+               "unexpected shell resource path")
+        expect(path not in paths and type(size) is int and 0 < size <= 4 * 1024 * 1024, "duplicate or oversized asset")
+        expect(isinstance(entry["mime"], list) and entry["mime"], "missing asset MIME types")
+        total += size
+        paths.add(path)
+    expect(PUBLIC_FILES <= paths and total <= 16 * 1024 * 1024, "missing or oversized public shell")
+    return entries
+
+
+def check_shell_html(html, worker, entries):
+    # The generated entry must reference the same worker and only verified files.
+    text = html.decode("utf-8")
+    expect(re.findall(r'<meta name="homebox-shell-worker" content="([^"]+)"', text) == [worker],
+           "HTML worker does not match deployed build")
+    paths = {entry["path"] for entry in entries}
+    sources = re.findall(r'(?:src|href)="([^"]+)"', text)
+    expect(set(sources) <= paths and "/manifest.webmanifest" in sources
+           and any(path.endswith(".css") for path in sources)
+           and re.search(r'<script type="module" [^>]*src="/assets/[^"/]+\.js"', text),
+           "missing or unverified HTML entry resource")
+
+
+def verify_shell(port, ca, item_id, build_id):
+    # One verified loopback connection without a cookie jar, proxy or redirects.
+    connection = http.client.HTTPSConnection("127.0.0.1", port, context=ca, timeout=8)
+    deadline = time.monotonic() + 30
+
+    def get(path, mime, cache, limit, status=200):
+        expect(time.monotonic() < deadline, "shell verification timed out")
+        connection.request("GET", path)
+        with connection.getresponse() as response:
+            expect(response.status == status and response.headers.get_content_type() in mime,
+                   "unexpected shell status or content type")
+            expect(response.getheader("Cache-Control") == cache and response.getheader("Set-Cookie") is None
+                   and response.getheader("X-Content-Type-Options") == "nosniff"
+                   and response.getheader("Strict-Transport-Security") == "max-age=31536000",
+                   "unexpected public response policy")
+            body = response.read(limit + 1)
+            expect(0 < len(body) <= limit, "empty or oversized shell response")
+            return body
+
+    try:
+        expect(re.fullmatch(r"[a-f0-9]{24}", build_id), "invalid web build ID")
+        worker = f"/pwa-worker-{build_id}.js"
+        descriptor = get("/pwa-version.json", ("application/json",), "no-store", 256)
+        expect(json.loads(descriptor) == {"worker": worker}, "public and authenticated build IDs disagree")
+        entries = shell_entries(get(worker, JAVASCRIPT, IMMUTABLE, 1024 * 1024), build_id)
+        html = None
+        for entry in entries:
+            path = entry["path"]
+            index = path == "/index.html"
+            cache = "no-store" if index else IMMUTABLE if path.startswith("/assets/") else "no-cache"
+            raw = get("/" if index else path, entry["mime"], cache, entry["size"])
+            expect(len(raw) == entry["size"] and hashlib.sha256(raw).hexdigest() == entry["sha256"],
+                   "served resource does not match worker digest or length")
+            if index:
+                html = raw
+        check_shell_html(html, worker, entries)
+        for path in ("/login", "/scan", f"/items/{item_id}/holdings"):
+            expect(get(path, ("text/html",), "no-store", len(html)) == html, "deep link returned different HTML")
+        get("/web-build.json", ("application/json",), "no-store", 1024, 404)
+        get("/api/v1/system/version", ("application/json",), "no-store", 1024, 401)
+        print(f"PASS: HTTPS shell, deep links, paired worker and {len(entries)} verified public resources")
+    finally:
+        connection.close()
+
+
+def main(image, candidate=None, *, photo=False, recovery=None, shell=False):
     if recovery is not None:
         expect(candidate is None and Path(recovery).is_absolute() and os.access(recovery, os.X_OK),
                "recovery requires an absolute trusted CLI path and one matching image")
@@ -392,10 +482,17 @@ def main(image, candidate=None, *, photo=False, recovery=None):
                 request("GET", content, request_origin="https://example.invalid", expected_status=403)
                 verify_photo()
 
+            def check_shell():
+                if shell:
+                    version = request("GET", "/api/v1/system/version")
+                    expect(version["schema_version"] == schema, "web version reported unexpected schema")
+                    verify_shell(port, ca, item["id"], version["web_build_id"])
+
             def restart():
                 run([*compose, "restart", "homebox"], env=env, timeout=90)
                 wait_healthy()
                 verify_storage(inspect())
+                check_shell()
                 if photo:
                     verify_photo()
 
@@ -444,6 +541,7 @@ def main(image, candidate=None, *, photo=False, recovery=None):
                 if photo:
                     request("GET", content, request_origin="https://example.invalid", expected_status=403)
                     verify_photo()
+                check_shell()
                 return request("GET", "/api/v1/auth/csrf")["token"], verify_checkpoint
 
             if candidate is not None or recovery is not None:
@@ -491,6 +589,9 @@ def main(image, candidate=None, *, photo=False, recovery=None):
 
 if __name__ == "__main__":
     args = sys.argv[1:]
+    shell = args[:1] == ["--shell"]
+    if shell:
+        args = args[1:]
     recovery = None
     if args[:1] == ["--recovery"] and len(args) == 3:
         recovery, args = args[1], args[2:]
@@ -498,6 +599,6 @@ if __name__ == "__main__":
     if photo:
         args = args[1:]
     if len(args) not in (1, 2) or any(arg.startswith("-") for arg in args):
-        raise SystemExit("usage: python tests/container_smoke.py [--photo] LOCAL_IMAGE [LOCAL_CANDIDATE]"
-                         " | --recovery ABSOLUTE_CLI LOCAL_IMAGE")
-    main(*args, photo=photo, recovery=recovery)
+        raise SystemExit("usage: python tests/container_smoke.py [--shell] ([--photo] LOCAL_IMAGE [LOCAL_CANDIDATE]"
+                         " | --recovery ABSOLUTE_CLI LOCAL_IMAGE)")
+    main(*args, photo=photo, recovery=recovery, shell=shell)

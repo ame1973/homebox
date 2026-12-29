@@ -1,10 +1,42 @@
 """Negative controls for the disposable Compose smoke test, without a Docker daemon."""
 
+import json
 from pathlib import Path
 import tempfile
 import unittest
 
-from tests.container_smoke import check_mounts, database_identity, seed_photo
+from tests.container_smoke import PUBLIC_FILES, check_mounts, check_shell_html, database_identity, seed_photo, shell_entries
+
+
+class ContainerShellTests(unittest.TestCase):
+    def test_only_bounded_public_worker_paths(self):
+        def config(entries):
+            data = {"assets": entries, "cacheName": "homebox-shell-v1-test"}
+            return b"const shellConfig = " + json.dumps(data).encode()
+
+        base = [{"path": path, "size": 20, "mime": ["text/plain"]} for path in sorted(PUBLIC_FILES)]
+        self.assertEqual(shell_entries(config(base), "test"), base)
+        for path in ("/api/v1/items", "/media/photo", "//example.invalid/a.js", "/assets/../private.js",
+                     "/assets/app-abcd1234.js?query", "/index.html"):
+            with self.subTest(path=path), self.assertRaises(AssertionError):
+                shell_entries(config([*base, dict(base[0], path=path)]), "test")
+        for entries in (base[:-1], [dict(row, size=4 * 1024 * 1024) for row in base], base * 40):
+            with self.assertRaises(AssertionError):
+                shell_entries(config(entries), "test")
+        with self.assertRaises(AssertionError):
+            shell_entries(config(base), "different")
+
+    def test_entry_must_match_worker_and_verified_resources(self):
+        html = (b'<meta name="homebox-shell-worker" content="/worker.js" />'
+                b'<link rel="manifest" href="/manifest.webmanifest" />'
+                b'<link rel="stylesheet" href="/assets/style-abcd1234.css" />'
+                b'<script type="module" crossorigin src="/assets/index-abcd1234.js"></script>')
+        entries = [{"path": path} for path in ("/manifest.webmanifest", "/assets/style-abcd1234.css", "/assets/index-abcd1234.js")]
+        check_shell_html(html, "/worker.js", entries)
+        with self.assertRaises(AssertionError):
+            check_shell_html(html, "/different.js", entries)
+        with self.assertRaises(AssertionError):
+            check_shell_html(html, "/worker.js", entries[:-1])
 
 
 class ContainerMountTests(unittest.TestCase):

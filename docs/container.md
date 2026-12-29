@@ -111,6 +111,16 @@ The build-context exclusions can also be checked with synthetic files only:
 
 This check verifies a sample of allowed source and excluded secret/media/generated names; it cannot prove that every private file in an allowed source directory is excluded.
 
+To verify the deployed frontend as well as the API, put `--shell` first. Use images that support the current public shell format and authenticated system version endpoint:
+
+```sh
+.venv/bin/python -I tests/container_smoke.py --shell --photo UNIQUE_LOCAL_IMAGE_TAG
+```
+
+After restart and each replacement the test compares the authenticated build ID with the public descriptor, worker configuration and HTML. A separate cookie-free HTTPS client checks `/`, `/login`, `/scan` and the fixture Item's holdings route, rejects redirects and verifies each listed public resource's MIME type, length, SHA-256 and cache policy. It expects `404` for internal build metadata and `401` for anonymous system version requests. It reads the worker's generated JSON, not executable code.
+
+On 2026-12-29 the local Linux amd64 multi-stage candidate served all 90 listed resources during encrypted recovery and during a separate schema-34 photo replacement and rollback. This verifies HTTPS delivery against the fixture CA, not browser rendering, service worker installation, offline operation, external trust or release authenticity.
+
 Build a uniquely tagged local image from a clean, reviewed context, then run:
 
 ```sh
