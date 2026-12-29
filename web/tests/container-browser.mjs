@@ -199,6 +199,44 @@ async function receiveFirstStock(page, origin, box) {
   assert.deepEqual(receipt.postDataJSON(), { item_id: item.id, target_location_id: box.id, quantity_base: 1500, note: '' })
 }
 
+async function findStock(page, origin, item, revision, inventoryReads) {
+  const text = messages.catalog
+  const field = page.getByRole('searchbox', { name: text.search, exact: true })
+  const link = page.getByRole('link', { name: `${holdings.stock}：${JSON.stringify(item)}`, exact: true })
+  async function search(term) {
+    await field.fill(term)
+    const response = page.waitForResponse(reply => {
+      const url = new URL(reply.url())
+      return url.origin === origin && url.pathname === '/api/v1/items' && reply.request().method() === 'GET' &&
+        url.searchParams.get('q') === term
+    })
+    await page.getByRole('button', { name: text.apply, exact: true }).click()
+    const reply = await response
+    assert.equal(reply.status(), 200)
+    assert.equal(reply.headers()['cache-control'], 'no-store')
+    const result = await reply.json()
+    assert.equal(result.next_cursor, null)
+    return result.data
+  }
+
+  stage = 'empty catalog search'
+  await expect(link).toBeVisible()
+  assert.deepEqual(await search('Missing fixture'), [])
+  await expect(page.getByRole('heading', { name: text.empty, exact: true })).toBeVisible()
+  await expect(page.locator('a[href$="/holdings"]')).toHaveCount(0)
+
+  stage = 'catalog search after restart'
+  const matches = await search('XTURE IT')
+  assert.equal(matches.length, 1)
+  assert.equal(matches[0].id, item)
+  assert.equal(matches[0].revision, revision)
+  await expect(link).toHaveAccessibleDescription('Fixture item')
+  await expect(link).toHaveAttribute('href', `/items/${item}/holdings`)
+  assert.deepEqual(inventoryReads, [])
+  stage = 'open stock from catalog'
+  await link.click()
+}
+
 async function openPhotos(page, origin, item) {
   const text = messages.media
   stage = 'item photo link'
@@ -332,20 +370,26 @@ async function exercise({ port, certificate, setup, item, box, room, revision, t
     assert.match(item, /^[a-zA-Z0-9_-]+$/)
     assert.equal(typeof transfer, 'boolean')
     const route = `/items/${item}/holdings`
-    const writes = [], photoReads = []
+    const writes = [], photoReads = [], inventoryReads = []
     page.on('request', request => {
       const url = new URL(request.url())
       if (url.origin !== origin) return
       if (url.pathname.startsWith('/api/v1/media/') && url.pathname.endsWith('/content')) photoReads.push(url.pathname)
-      if (/^\/api\/v1\/(stock|media)\//.test(url.pathname) && request.method() !== 'GET') writes.push(request)
+      if (url.pathname === '/api/v1/inventory' && request.method() === 'GET') inventoryReads.push(url.searchParams.get('item_id'))
+      if (/^\/api\/v1\/(items|units|inventory|stock|media)(\/|$)/.test(url.pathname) && request.method() !== 'GET') writes.push(request)
     })
     stage = 'anonymous deep link'
-    await page.goto(route)
+    await page.goto(mobile ? route : '/items')
     await expect(page).toHaveURL(`${origin}/login`)
-    await expect(page.getByText('"Fixture item"', { exact: true })).toHaveCount(0)
+    await expect(page.getByText(/Fixture item/)).toHaveCount(0)
+    await expect(page.locator('a[href$="/holdings"]')).toHaveCount(0)
     assert(await page.evaluate(() => window.isSecureContext))
     stage = 'login'
     await signIn(page, 'fixture-new-password')
+    if (!mobile) {
+      await expect(page).toHaveURL(`${origin}/items`)
+      await findStock(page, origin, item, revision, inventoryReads)
+    }
     await expect(page).toHaveURL(origin + route)
     await expect(page.getByRole('heading', { name: '"Fixture item"', exact: true })).toBeVisible()
     const row = name => page.locator('li').filter({ has: page.getByRole('heading', { name: JSON.stringify(name), exact: true }) })
@@ -389,6 +433,7 @@ async function exercise({ port, certificate, setup, item, box, room, revision, t
     await expect(source.getByText('1,000 "g"', { exact: true })).toBeVisible()
     await expect(row('Fixture room').getByText('500 "g"', { exact: true })).toBeVisible()
     assert(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth))
+    if (!mobile) assert.deepEqual(inventoryReads, [item])
     if (photo) await verifyPhoto(page, origin, item, photo, photoReads)
     assert.equal(writes.length, transfer ? 1 : 0)
     await context.close()

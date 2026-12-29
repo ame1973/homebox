@@ -642,9 +642,9 @@ def main(image, candidate=None, *, photo=False, recovery=None, shell=False, brow
                 check_shell()
                 return request("GET", "/api/v1/auth/csrf")["token"], verify_checkpoint
 
-            def browser_holdings(transfer):
+            def browser_holdings(transfer, item_revision):
                 fixture = {"transfer": transfer, "item": item["id"], "box": box["id"],
-                           "room": room["id"], "revision": original_revision}
+                           "room": room["id"], "revision": item_revision}
                 if photo:
                     fixture["photo"] = {"link": link["id"], "digest": digest}
                 browser_check(**fixture)
@@ -654,7 +654,7 @@ def main(image, candidate=None, *, photo=False, recovery=None, shell=False, brow
                 revision = verify_holdings(original)
                 expect(revision == original_revision, "replacement changed the Item revision")
                 if browser:
-                    browser_holdings(True)
+                    browser_holdings(True, revision)
                 else:
                     request("POST", "/api/v1/stock/transfer", payload={
                         "item_id": item["id"], "source_location_id": box["id"],
@@ -667,8 +667,8 @@ def main(image, candidate=None, *, photo=False, recovery=None, shell=False, brow
                     restart()
                     expect(verify_holdings(moved) == changed, "transfer lost on restart")
                     if browser:
-                        browser_holdings(False)
-                        print("PASS: fresh Chromium logins, reviewed mobile transfer and desktop balances after restart")
+                        browser_holdings(False, changed)
+                        print("PASS: fresh Chromium logins, reviewed mobile transfer, desktop text search and balances after restart")
                         if photo:
                             print("PASS: explicit Item photo decode, digest, cross-tab logout and 401 in both browsers")
                     if recovery is not None:
