@@ -4,6 +4,7 @@ import assert from 'node:assert/strict'
 import { createHash, X509Certificate } from 'node:crypto'
 import { readFileSync } from 'node:fs'
 import { chromium, expect } from '@playwright/test'
+import { unitLookup } from '../src/features/scan/unit-lookup-messages.ts'
 import { messages } from '../src/lib/messages.ts'
 import { runInBootstrapWindow } from './e2e/bootstrap-clock.ts'
 
@@ -127,13 +128,14 @@ async function createLocations(page, origin) {
   return box
 }
 
-async function receiveFirstStock(page, origin, box) {
+async function createFixtureItem(page, origin, metadata) {
+  const quantity = metadata.tracking_mode === 'quantity'
   const catalog = messages.catalog
   const field = label => page.getByLabel(new RegExp(`^${label}`))
   const link = name => page.getByRole('link', { name, exact: true })
   const button = name => page.getByRole('button', { name, exact: true })
   const dialog = page.getByRole('alertdialog')
-  const creates = `${origin}/api/v1/items`, receipts = `${origin}/api/v1/stock/receive`
+  const creates = `${origin}/api/v1/items`
   const writes = []
   page.on('request', request => {
     const url = new URL(request.url())
@@ -143,13 +145,17 @@ async function receiveFirstStock(page, origin, box) {
   await expect(link(catalog.create)).toHaveAttribute('href', '/items/new')
   await link(catalog.create).click()
   await expect(page).toHaveURL(`${origin}/items/new`)
-  const metadata = { name: 'Fixture item', tracking_mode: 'quantity', unit_code: 'kg', base_unit: 'g', scale_factor: 1000 }
   await field(catalog.fields.name).fill(metadata.name)
-  await field(catalog.fields.tracking_mode).selectOption(metadata.tracking_mode)
-  for (const key of ['unit_code', 'base_unit', 'scale_factor']) await field(catalog.fields[key]).fill(String(metadata[key]))
+  if (quantity) {
+    await field(catalog.fields.tracking_mode).selectOption(metadata.tracking_mode)
+    for (const key of ['unit_code', 'base_unit', 'scale_factor']) await field(catalog.fields[key]).fill(String(metadata[key]))
+  }
   await button(catalog.review).click()
-  for (const value of [metadata.name, catalog.quantity, metadata.unit_code, metadata.base_unit, metadata.scale_factor]) {
-    await expect(dialog.getByText(`${catalog.proposed}：${value}`, { exact: true })).toBeVisible()
+  const proposed = [metadata.name, quantity ? catalog.quantity : catalog.individual, metadata.unit_code, metadata.base_unit, metadata.scale_factor]
+  for (const value of new Set(proposed)) {
+    const fields = dialog.getByText(`${catalog.proposed}：${value}`, { exact: true })
+    await expect(fields).toHaveCount(proposed.filter(entry => entry === value).length)
+    await expect(fields.first()).toBeVisible()
   }
   assert.equal(writes.length, 0)
   stage = 'item confirmation'
@@ -158,7 +164,8 @@ async function receiveFirstStock(page, origin, box) {
   const reply = await created
   assert.equal(reply.status(), 200)
   const item = await reply.json()
-  await expect(link(holdings.actions.receive)).toHaveAttribute('href', `/items/${item.id}/stock/receive`)
+  const placement = link(quantity ? holdings.actions.receive : holdings.createUnit)
+  await expect(placement).toHaveAttribute('href', `/items/${item.id}/${quantity ? 'stock/receive' : 'units/new'}`)
   assert.equal(writes.length, 1)
   const [create] = writes
   assert.equal(create.headers()['if-match'], undefined)
@@ -170,13 +177,22 @@ async function receiveFirstStock(page, origin, box) {
     assert.equal(item[key], value)
   }
 
+  return { item, create, writes, placement }
+}
+
+async function receiveFirstStock(page, origin, box) {
+  const { item, create, writes, placement } = await createFixtureItem(page, origin, {
+    name: 'Fixture item', tracking_mode: 'quantity', unit_code: 'kg', base_unit: 'g', scale_factor: 1000,
+  })
+  const receipts = `${origin}/api/v1/stock/receive`
+  const dialog = page.getByRole('alertdialog')
   stage = 'initial receipt review'
-  await link(holdings.actions.receive).click()
+  await placement.click()
   const destination = page.getByRole('combobox', { name: holdings.fields.target_location_id, exact: true })
   await expect(destination).toHaveValue('')
   await destination.selectOption(box.id)
-  await field(holdings.fields.quantity_base).fill('1500')
-  await button(holdings.review).click()
+  await page.getByLabel(new RegExp(`^${holdings.fields.quantity_base}`)).fill('1500')
+  await page.getByRole('button', { name: holdings.review, exact: true }).click()
   await expect(dialog).toContainText(item.id)
   await expect(dialog).toContainText(`${holdings.ownerProof}${item.revision}`)
   await expect(dialog).toContainText(`"${box.name}" ("${box.code}")`)
@@ -197,6 +213,79 @@ async function receiveFirstStock(page, origin, box) {
   assert.equal(key, `${holdings.requestKey}：${receipt.headers()['idempotency-key']}`)
   assert.notEqual(receipt.headers()['idempotency-key'], create.headers()['idempotency-key'])
   assert.deepEqual(receipt.postDataJSON(), { item_id: item.id, target_location_id: box.id, quantity_base: 1500, note: '' })
+}
+
+async function placeUnit(page, origin, box, serial) {
+  const { item, create, writes, placement } = await createFixtureItem(page, origin, {
+    name: 'Fixture camera', tracking_mode: 'individual', unit_code: 'pcs', base_unit: 'pcs', scale_factor: 1,
+  })
+  stage = 'unit placement review'
+  await placement.click()
+  const location = page.getByRole('combobox', { name: holdings.fields.location_id, exact: true })
+  await expect(location).toHaveValue('')
+  await location.selectOption(box)
+  await page.getByRole('checkbox', { name: holdings.providedSerial, exact: true }).check()
+  await page.getByLabel(new RegExp(`^${holdings.fields.serial_number}`)).fill(serial)
+  await page.getByRole('button', { name: holdings.review, exact: true }).click()
+  const dialog = page.getByRole('alertdialog')
+  await expect(dialog).toContainText(item.id)
+  await expect(dialog).toContainText(`${holdings.ownerProof}${item.revision}`)
+  await expect(dialog).toContainText('"Fixture box" ("BOX")')
+  await expect(dialog).toContainText(JSON.stringify(serial))
+  const key = await dialog.getByText(holdings.requestKey).innerText()
+  assert.equal(writes.length, 1)
+  stage = 'unit placement confirmation'
+  const endpoint = `${origin}/api/v1/items/${item.id}/units`
+  const response = page.waitForResponse(reply => reply.url() === endpoint && reply.request().method() === 'POST')
+  await dialog.getByRole('button', { name: holdings.confirmCreate, exact: true }).click()
+  const reply = await response
+  assert.equal(reply.status(), 200)
+  const unit = await reply.json()
+  await expect(page.getByText(holdings.done, { exact: true })).toBeVisible()
+  await expect(page).toHaveURL(`${origin}/units/${unit.id}`)
+  await expect(page.getByText('"Fixture box"', { exact: true })).toBeVisible()
+  assert.equal(writes.length, 2)
+  const write = writes[1]
+  assert.equal(write, reply.request())
+  assert.equal(write.headers()['if-match'], JSON.stringify(String(item.revision)))
+  assert(write.headers()['idempotency-key'])
+  assert.equal(key, `${holdings.requestKey}：${write.headers()['idempotency-key']}`)
+  assert.notEqual(write.headers()['idempotency-key'], create.headers()['idempotency-key'])
+  const body = { location_id: box, serial_number: serial, status: 'stored', notes: '' }
+  assert.deepEqual(write.postDataJSON(), body)
+  assert.equal(unit.item_id, item.id)
+  assert.equal(unit.revision, 1)
+  for (const [field, value] of Object.entries(body)) assert.equal(unit[field], value)
+}
+
+async function findUnit(page, origin, unit) {
+  stage = 'unit serial lookup'
+  const endpoint = `${origin}/api/v1/search/unit-identifiers`
+  const posts = []
+  page.on('request', request => { if (request.method() !== 'GET') posts.push(request) })
+  await page.getByRole('button', { name: unitLookup.open, exact: true }).click()
+  await page.getByLabel(unitLookup.input).fill(unit.serial_number)
+  const response = page.waitForResponse(endpoint)
+  await page.getByRole('button', { name: unitLookup.search, exact: true }).click()
+  const reply = await response
+  assert.equal(reply.status(), 200)
+  assert.deepEqual(reply.request().postDataJSON(), { value: unit.serial_number, limit: 20 })
+  const results = page.getByRole('region', { name: unitLookup.results })
+  await expect(results.getByRole('listitem')).toHaveCount(1)
+  await expect(results).toContainText(unitLookup.serial)
+  await expect(results).toContainText(unit.item_id)
+  await expect(results).toContainText(unit.location_id)
+  await expect(page).toHaveURL(`${origin}/scan`)
+  stage = 'unit detail after restart'
+  const open = results.getByRole('link', { name: `${messages.scan.nativeOpenUnit}：${JSON.stringify(unit.id)}`, exact: true })
+  await open.click()
+  await expect(page).toHaveURL(`${origin}/units/${unit.id}`)
+  assert(!JSON.stringify(await page.evaluate(() => history.state)).includes(unit.serial_number))
+  for (const value of [unit.asset_code, unit.serial_number, 'Fixture box']) {
+    await expect(page.getByText(JSON.stringify(value), { exact: true })).toBeVisible()
+  }
+  assert.equal(posts.length, 1)
+  assert.equal(posts[0], reply.request())
 }
 
 async function findStock(page, origin, item, revision, inventoryReads) {
@@ -342,11 +431,11 @@ async function verifyPhoto(page, origin, item, photo, reads) {
   assert.equal(await page.evaluate(async url => (await fetch(url, { cache: 'no-store' })).status, content), 401)
 }
 
-async function exercise({ port, certificate, setup, item, box, room, revision, transfer, photo, attach }) {
+async function exercise({ port, certificate, setup, item, box, room, revision, transfer, photo, attach, placeSerial, lookupUnit }) {
   assert.equal(process.versions.node, readFileSync(new URL('../../.node-version', import.meta.url), 'utf8').trim())
   assert(Number.isInteger(port) && port > 0 && port <= 65535)
   const origin = `https://127.0.0.1:${port}`
-  const mobile = setup !== undefined || attach !== undefined || transfer
+  const mobile = setup !== undefined || attach !== undefined || placeSerial !== undefined || transfer === true
   // The Python client independently verifies the certificate. Limit Chromium's
   // self-signed exception to this one ephemeral fixture public key.
   const cert = new X509Certificate(certificate)
@@ -364,6 +453,18 @@ async function exercise({ port, certificate, setup, item, box, room, revision, t
       await setupAdmin(page, origin, setup)
       const destination = await createLocations(page, origin)
       await receiveFirstStock(page, origin, destination)
+      await context.close()
+      return
+    }
+    if (placeSerial !== undefined || lookupUnit !== undefined) {
+      stage = 'unit login'
+      const entry = lookupUnit ? '/scan' : '/items'
+      await page.goto(entry)
+      await expect(page).toHaveURL(`${origin}/login`)
+      await signIn(page, 'fixture-new-password')
+      await expect(page).toHaveURL(origin + entry)
+      if (lookupUnit) await findUnit(page, origin, lookupUnit)
+      else await placeUnit(page, origin, box, placeSerial)
       await context.close()
       return
     }

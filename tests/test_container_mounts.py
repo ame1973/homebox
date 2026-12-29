@@ -6,7 +6,7 @@ import tempfile
 import unittest
 
 from tests.container_smoke import (
-    PUBLIC_FILES, browser_item, browser_locations, check_mounts, check_shell_html, database_identity,
+    PUBLIC_FILES, browser_item, browser_locations, browser_unit, check_mounts, check_shell_html, database_identity,
     photo_link, seed_photo, shell_entries, verification_delay,
 )
 
@@ -22,6 +22,21 @@ class VerificationDelayTests(unittest.TestCase):
             self.assertIsNone(verification_delay(method, 429, "30"))
         for status in (200, 401, 403, 503):
             self.assertIsNone(verification_delay("GET", status, "30"))
+
+
+class BrowserUnitTests(unittest.TestCase):
+    def test_single_placement_keeps_exact_serial_and_box(self):
+        unit = dict(id="unit", item_id="camera", location_id="box", status="stored", revision=1,
+                    asset_code="AST-unit", serial_number="0007-Camera")
+        page = dict(data=[unit], next_cursor=None)
+        self.assertEqual(browser_unit(page, "camera", "box", "0007-Camera"), unit)
+        for change in (dict(id=""), dict(asset_code=""), dict(serial_number="7-Camera"), dict(item_id="other"),
+                       dict(location_id="room"), dict(status="lost"), dict(revision=2)):
+            with self.subTest(change=change), self.assertRaises(AssertionError):
+                browser_unit(dict(page, data=[dict(unit, **change)]), "camera", "box", "0007-Camera")
+        for invalid in (dict(page, data=[]), dict(page, data=[unit, unit]), dict(page, next_cursor="more")):
+            with self.assertRaises(AssertionError):
+                browser_unit(invalid, "camera", "box", "0007-Camera")
 
 
 class BrowserItemTests(unittest.TestCase):

@@ -305,6 +305,16 @@ def browser_item(page):
     return item
 
 
+def browser_unit(page, item_id, box_id, serial):
+    rows = page["data"]
+    expect(page["next_cursor"] is None and len(rows) == 1, "expected one browser-created Unit")
+    unit = rows[0]
+    expect(unit["id"] and unit["asset_code"] and unit["serial_number"] == serial
+           and unit["item_id"] == item_id and unit["location_id"] == box_id
+           and unit["status"] == "stored" and unit["revision"] == 1, "unexpected Unit placement")
+    return unit
+
+
 def photo_link(page, item_id, media_revision, digest):
     expect(page["next_cursor"] is None and len(page["data"]) == 1, "unexpected photo membership")
     row = page["data"][0]
@@ -610,6 +620,18 @@ def main(image, candidate=None, *, photo=False, recovery=None, shell=False, brow
             original_revision = verify_holdings(original)
             print("PASS: explicit migration, non-root private HTTPS, session, CSRF/origin, nested inventory and restart")
 
+            if browser:
+                serial = "0007-Camera"
+                browser_check(placeSerial=serial, box=box["id"])
+                cameras = request("GET", "/api/v1/items?q=camera")
+                expect(cameras["next_cursor"] is None and len(cameras["data"]) == 1, "expected one camera Item")
+                camera = cameras["data"][0]
+                expect(camera["name"] == "Fixture camera" and camera["tracking_mode"] == "individual"
+                       and camera["id"] != item["id"] and camera["revision"] == 2, "unexpected camera Item")
+                units = f"/api/v1/items/{camera['id']}/units"
+                unit = browser_unit(request("GET", units), camera["id"], box["id"], serial)
+                print("PASS: reviewed individual Item and Unit placement with independent box and serial check")
+
             def stop():
                 expect_locked()
                 run(["docker", "stop", "--time", "15", container_id], env=env, timeout=30)
@@ -669,6 +691,10 @@ def main(image, candidate=None, *, photo=False, recovery=None, shell=False, brow
                     if browser:
                         browser_holdings(False, changed)
                         print("PASS: fresh Chromium logins, reviewed mobile transfer, desktop text search and balances after restart")
+                        expect(browser_unit(request("GET", units), camera["id"], box["id"], serial) == unit,
+                               "Unit changed after replacement or restart")
+                        browser_check(lookupUnit=unit)
+                        print("PASS: exact desktop serial lookup and original Unit identity and placement after restart")
                         if photo:
                             print("PASS: explicit Item photo decode, digest, cross-tab logout and 401 in both browsers")
                     if recovery is not None:
