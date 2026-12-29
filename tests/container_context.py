@@ -1,8 +1,9 @@
 #!/usr/bin/env python3
-"""Opt-in Docker build-context check using only synthetic files."""
+"""Opt-in Docker checks with synthetic files and optional public lockfiles."""
 
 from pathlib import Path
 import subprocess
+import sys
 import tempfile
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -56,5 +57,33 @@ def main():
         print("LIMITATION: unknown filenames inside allowed source directories still require review")
 
 
+def check_empty_dependencies():
+    # Exercise the real dependency steps, not a stub Dockerfile. Do not pass
+    # the working tree, user configuration or a personal cache to BuildKit.
+    with tempfile.TemporaryDirectory(prefix="homebox-empty-deps-") as directory:
+        root = Path(directory)
+        source, deps = root / "source", root / "empty"
+        for name in ("go", "npm"):
+            (deps / name).mkdir(parents=True)
+        for name in ("Dockerfile", ".dockerignore", "server/go.mod", "server/go.sum",
+                     "web/package.json", "web/package-lock.json"):
+            target = source / name
+            target.parent.mkdir(parents=True, exist_ok=True)
+            target.write_bytes((ROOT / name).read_bytes())
+        for stage, diagnostic in (("go-build", "reading file:///deps/go/"), ("web-build", "ENOTCACHED")):
+            result = subprocess.run([
+                "docker", "build", "--network=none", "--pull=false", "--progress=plain",
+                "--build-arg", "OFFLINE=1", "--build-context", f"offline-deps={deps}",
+                "--target", stage, "--output", "type=cacheonly", str(source),
+            ], capture_output=True, text=True, timeout=90, check=False)
+            if not result.returncode or diagnostic not in result.stderr:
+                raise AssertionError(f"{stage} did not report the expected local dependency miss")
+            print(f"PASS: {stage} rejected an empty offline dependency bundle")
+
+
 if __name__ == "__main__":
+    if sys.argv[1:] not in ([], ["--offline"]):
+        raise SystemExit("usage: python tests/container_context.py [--offline]")
     main()
+    if sys.argv[1:]:
+        check_empty_dependencies()

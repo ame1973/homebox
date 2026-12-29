@@ -26,6 +26,28 @@ Local development, CI and the digest-pinned container frontend builder target No
 - The default port binding is `127.0.0.1` only. A LAN/VPN address requires an explicit `HOMEBOX_BIND_IP`, trusted HTTPS/DNS, and independent host/network firewall restrictions. Do not bind a wildcard address or rely on Docker port publishing alone as a firewall. This local smoke test did not verify external network policy.
 - Review the Docker build context before building. `.dockerignore` excludes common private and generated paths, but the allowed source directories can still contain untracked or unexpectedly named private files. Build a reviewed, clean checkout; the image otherwise contains the current working-tree source. The build downloads pinned public Go/Node builder images and locked dependencies but does not submit an npm audit report during installation; a separate authorized audit is mandatory before release. The resulting `homebox:local` tag is local and is not a reviewed or published release digest.
 
+## Build with local dependencies
+
+The default Compose build fetches locked packages. To build the same Dockerfile without network access from build steps, use BuildKit with a dedicated `offline-deps` named context. Both pinned builder images must be available to the builder. `--network=none` applies to `RUN`, not registry metadata resolution or base-image pulls. Enforce any required network isolation separately.
+
+Prepare `BUNDLE` as a **new private directory outside the checkout**. Use trusted caches populated only for this revision's lockfiles and the builder's OS and architecture. On an approved connected preparation machine you can use a disposable clean checkout, a fresh `GOMODCACHE` for `go mod download` in `server/`, and a fresh `--cache` for `npm ci --ignore-scripts --engine-strict --no-audit --no-fund` in `web/`. Check the lockfiles remain unchanged. Supply only:
+
+- `BUNDLE/go/`: the module proxy tree from the dedicated Go cache's `cache/download/` (module paths with `@v` metadata, `.mod` and `.zip` files).
+- `BUNDLE/npm/_cacache/content-v2/`: the locked package content from the dedicated npm cache, including required platform packages. This layout was tested with npm 11.21.3; it is not a stable interchange format.
+
+Review both directories. Never send a personal cache, unrelated packages, credentials, configuration, logs or the whole working tree as the named context. The primary `.dockerignore` is not a filter for this separate input. From a reviewed clean checkout, set `BUNDLE` to its absolute path and `IMAGE` to an unused local tag:
+
+```sh
+docker build --pull=false --network=none --build-arg OFFLINE=1 \
+  --build-context "offline-deps=${BUNDLE:?}" -t "${IMAGE:?}" .
+.venv/bin/python -I tests/container_context.py --offline
+.venv/bin/python -I tests/container_smoke.py --photo "$IMAGE"
+```
+
+The dependency steps run `npm ci` in offline mode and use a local Go file proxy with module verification. Both compilation steps disable networking even in the default build. The context test checks exclusions and requires each builder to reject empty dependency directories. For actual use, select the tested image in an isolated Compose project without rebuilding; a normal `docker compose build` does not use this bundle.
+
+On 2026-12-29 the Linux amd64 multi-stage build passed with pinned Node 26.15.0 and Go 1.26.2, local locked inputs and Docker Engine 29.5.3. The resulting image passed the [encrypted recovery drill](#rehearse-encrypted-recovery-in-docker) and a separate schema-34 replacement and rollback with `--photo` against a compatible host-built development image. This does not verify connected package downloads, other architectures, release image provenance or off-host recovery.
+
 ## Local configuration
 
 Set these variables in a private shell after preparing the directories and trusted certificate. The values below are placeholders, not actual credentials. The public origin must match the browser address and certificate, without a path or trailing slash. Do not save secrets in a Compose environment file or shell history.

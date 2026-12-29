@@ -15,7 +15,7 @@ A self-hosted, single-administrator household inventory and asset-management PWA
 
 ## Docker deployment
 
-Use [Docker Compose](docs/container.md) on any compatible Docker host, including a development machine. The same Linux container serves the API and web app. Mount a dedicated persistent data directory at `/data` and a separate read-only certificate directory at `/tls`. Verify the image architecture, storage semantics, non-root permissions and HTTPS configuration before use. The guide covers initialization, restart, upgrades and recovery limits.
+Use [Docker Compose](docs/container.md) on any compatible Docker host, including a development machine. The same Linux container serves the API and web app. Mount a dedicated persistent data directory at `/data` and a separate read-only certificate directory at `/tls`. Verify the image architecture, storage semantics, non-root permissions and HTTPS configuration before use. The guide covers [building with local dependencies](docs/container.md#build-with-local-dependencies), initialization, restart, upgrades and recovery limits.
 
 The direct binary commands below are for development and offline maintenance. Do not run a second service against a mounted database.
 
