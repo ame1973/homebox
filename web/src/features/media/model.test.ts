@@ -4,7 +4,7 @@ import * as catalog from '@/lib/api/catalog'
 import * as holdings from '@/lib/api/holdings'
 import * as locations from '@/lib/api/locations'
 import * as mediaAPI from '@/lib/api/media'
-import { readMediaMembership, readOwnerMedia, sameMediaMembership, sameOwnerMedia } from './model'
+import { readMediaMembership, readMediaOwner, readOwnerMedia, sameMediaMembership, sameOwnerMedia } from './model'
 
 vi.mock('@/lib/api/catalog', async (original) => ({ ...await original<typeof import('@/lib/api/catalog')>(), fetchItem: vi.fn(), fetchItemByIdentity: vi.fn(), fetchItemsPage: vi.fn() }))
 vi.mock('@/lib/api/holdings', async (original) => ({ ...await original<typeof import('@/lib/api/holdings')>(), fetchUnit: vi.fn(), fetchUnitByIdentity: vi.fn(), fetchItemUnitsPage: vi.fn() }))
@@ -51,6 +51,18 @@ it.each([
   expect(vi.mocked(reader).mock.invocationCallOrder[0]).toBeLessThan(vi.mocked(mediaAPI.fetchOwnerMediaLinksPage).mock.invocationCallOrder[0]!)
   expect(vi.mocked(mediaAPI.fetchOwnerMediaLinksPage).mock.invocationCallOrder[0]).toBeLessThan(vi.mocked(reader).mock.invocationCallOrder[1]!)
   expect(mediaAPI.fetchMedia).not.toHaveBeenCalled(); expect(mediaAPI.fetchMediaLinksPage).not.toHaveBeenCalled()
+})
+
+it('identifies an exact owner without reading membership and refuses mismatched or cancelled reads', async () => {
+  const legacy = { ...unit, id: 'legacy/unit' }
+  vi.mocked(holdings.fetchUnitByIdentity).mockResolvedValueOnce(legacy)
+  const scope = { kind: 'unit', id: legacy.id } as const
+  expect(await readMediaOwner(scope, signal())).toEqual({ kind: 'unit', value: legacy })
+  await expect(readMediaOwner(scope, signal())).rejects.toMatchObject({ code: 'INVALID_RESPONSE' })
+  const aborted = new AbortController(); aborted.abort()
+  await expect(readMediaOwner(scope, aborted.signal)).rejects.toMatchObject({ code: 'REQUEST_ABORTED' })
+  expect(holdings.fetchUnitByIdentity).toHaveBeenCalledTimes(2)
+  expect(mediaAPI.fetchOwnerMediaLinksPage).not.toHaveBeenCalled()
 })
 
 it('completes all owner pages without inventing sibling sets or truncating 205 legacy links', async () => {

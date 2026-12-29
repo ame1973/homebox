@@ -42,6 +42,54 @@ async function actualItem(page: Page, origin: string) {
   return (await response.json() as { id: string }).id
 }
 
+test('rechecks the capture owner without losing edits and clears the album on expired access', async ({ page, application }) => {
+  await installProbe(page)
+  await provision(page, application)
+  const id = await actualItem(page, application.url)
+  const route = `/photos/capture?owner_type=item&owner_id=${id}`
+  const writes = watchDomainWrites(page, ['/api/v1/media', '/api/v1/items', '/api/v1/locations', '/api/v1/units'])
+  let reads = 0
+  page.on('request', request => { if (new URL(request.url()).pathname === `/api/v1/items/${id}`) reads++ })
+  await page.goto(route)
+  const check = page.getByRole('button', { name: text.checkOwner })
+  await expect(check).toBeEnabled()
+  expect(reads).toBe(0)
+  await check.click()
+  await expect(page.getByText('"拍攝測試物品"', { exact: true })).toBeVisible()
+  expect(await page.evaluate(() => window.__capturePageProbe.calls)).toBe(0)
+  await takePhoto(page)
+  const description = page.getByRole('textbox', { name: text.description })
+  await description.fill('private capture draft')
+  await page.getByRole('button', { name: text.showOutput }).click()
+  const output = page.getByRole('img', { name: text.outputImage })
+  await expect(output).toBeVisible()
+  const previous = await output.getAttribute('src')
+  const current = await page.request.get(`/api/v1/items/${id}`)
+  expect(current.status()).toBe(200)
+  const renamed = await page.request.patch(`/api/v1/items/${id}`, {
+    headers: await writeContext(page, application.url, (await current.json()).revision), data: { name: '更新後的物品' },
+  })
+  expect(renamed.status()).toBe(200)
+  await check.click()
+  await expect(page.getByText('"更新後的物品"', { exact: true })).toBeVisible()
+  await expect(page.getByText('"拍攝測試物品"', { exact: true })).toHaveCount(0)
+  await expect(description).toHaveValue('private capture draft')
+  await expect(output).toHaveAttribute('src', previous!)
+  expect(reads).toBe(2)
+  expect((await page.request.post('/api/v1/auth/logout', { headers: await writeContext(page, application.url) })).status()).toBe(200)
+  await check.click()
+  await expect(page).toHaveURL(/\/login$/)
+  await expect(page.getByRole('alertdialog')).toHaveCount(0)
+  await expect(output).toHaveCount(0)
+  const state = await page.evaluate(() => ({ history: JSON.stringify(history.state), created: window.__capturePageProbe.created, revoked: window.__capturePageProbe.revoked }))
+  expect(state.history).toContain(route)
+  expect(state.history).not.toContain('private capture draft')
+  expect(state.history).not.toContain('更新後的物品')
+  expect(state.created).toHaveLength(2)
+  expect(state.revoked).toEqual(expect.arrayContaining(state.created))
+  expect(writes).toEqual([])
+})
+
 test('captures multiple real fake-camera frames and edits their original-pixel preview without a write', async ({ page, application }) => {
   await installProbe(page)
   await provision(page, application)

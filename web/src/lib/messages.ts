@@ -333,6 +333,8 @@ export const messages = {
     title: '拍攝或選擇照片', intro: '使用相機拍攝；相機無法使用時也可選擇圖片檔案。可在本頁調整順序、封面、說明與裁切，不會變更物品或庫存。',
     unsavedTitle: '照片尚未儲存', unsavedHelp: '上傳與儲存尚未開放。照片只暫存在這個分頁；離開、重新載入、切到背景或登出時會清除，無法復原。',
     owner: '預計關聯的資料', ownerHelp: '這只是目前選擇，尚未建立照片或關聯；日後儲存前仍須重新檢查。', back: '回到照片關聯清單', invalidRoute: '找不到有效的所屬資料，請從物品、個體或位置的照片關聯頁開啟。',
+    checkOwner: '核對關聯對象', checkingOwner: '正在核對關聯對象…', checkedOwner: '上次核對結果',
+    ownerMissing: '找不到這筆資料。請確認關聯對象；暫存照片不會自動改到其他對象。', ownerFailed: '目前無法核對，請稍後再試。',
     cameraTitle: '相機', cameraHelp: '選擇開啟相機後才會要求權限。每次拍攝完成後，相機都會關閉。', take: '拍攝這張照片', taking: '正在處理照片…',
     cameraLimit: '目前最多可保留十張照片。請先刪除一張，再加入新照片。', album: '暫存照片', albumHelp: '最多十張，拍攝與處理後圖片合計不超過 64 MiB；預覽解碼仍會使用額外記憶體。', empty: '尚未加入照片', count: '張數：',
     showOutput: '預覽輸出', closeOutput: '關閉輸出預覽', cancelOutput: '取消輸出預覽', preparingOutput: '正在產生輸出預覽…', outputImage: '本機編碼後的照片', outputBytes: '位元組',

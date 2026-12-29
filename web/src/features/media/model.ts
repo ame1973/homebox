@@ -104,6 +104,13 @@ async function readOwner(scope: MediaOwnerScope, signal: AbortSignal): Promise<M
   return owner
 }
 
+// A single read identifies the owner for display, not a membership or write proof.
+export async function readMediaOwner(requested: MediaOwnerScope, signal: AbortSignal): Promise<MediaOwner> {
+  const scope = input(scopeSchema, requested)
+  requireActive(signal)
+  return readOwner(scope, signal)
+}
+
 // Owner revisions bracket link membership, not independently changing Media
 // metadata. Repeated Media values must still agree across the collected pages.
 export async function readOwnerMedia(requested: MediaOwnerScope, signal: AbortSignal): Promise<OwnerMedia> {

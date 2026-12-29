@@ -351,8 +351,11 @@ test('revokes both the normalized file and rendered output on BFCache suspension
   expect(state.created).toHaveLength(2)
   expect(state.revoked).toEqual(expect.arrayContaining(state.created))
   await expect(output).toHaveCount(0)
+  // Finish the BFCache-only header overrides before the new session reads.
+  await page.unrouteAll({ behavior: 'wait' })
   await page.getByRole('button', { name: camera.restoreContinue }).click()
   await expect(page.getByText(text.empty)).toBeVisible()
+  await expect(page.getByRole('button', { name: text.checkOwner })).toBeEnabled()
   expect(writes).toEqual([])
 })
 

@@ -1,6 +1,7 @@
 import { QueryClientProvider } from '@tanstack/react-query'
 import { createMemoryRouter, RouterProvider } from 'react-router'
-import { act, render, screen, waitFor } from '@testing-library/react'
+import { act, fireEvent, render, screen, waitFor } from '@testing-library/react'
+import { readMediaOwner } from '@/features/media/model'
 import { afterEach, beforeAll, beforeEach, expect, it, vi } from 'vitest'
 import App from '@/App'
 import * as auth from '@/lib/api/auth'
@@ -12,7 +13,9 @@ import { notifySessionCleared } from '@/lib/session-lifecycle'
 import { quoteExactText } from '@/lib/text-literal'
 
 vi.mock('@/lib/api/auth', async (original) => ({ ...await original<typeof import('@/lib/api/auth')>(), fetchAdmin: vi.fn() }))
+vi.mock('@/features/media/model', async (original) => ({ ...await original<typeof import('@/features/media/model')>(), readMediaOwner: vi.fn() }))
 const admin: auth.Admin = { id: 'admin', username: 'owner', must_change_password: false, revision: 2 }
+const location = { kind: 'location', value: { id: 'room', revision: 6, parent_id: null, name: 'Room', code: 'ROOM', kind: 'room', status: 'active', sort_order: 0, description: '' } } as const
 const disposers: (() => void)[] = []
 const originalDevices = Object.getOwnPropertyDescriptor(navigator, 'mediaDevices')
 const originalOnline = Object.getOwnPropertyDescriptor(navigator, 'onLine')
@@ -20,6 +23,7 @@ const acquire = vi.fn()
 beforeAll(async () => { await Promise.all([import('./capture-page'), import('@/features/auth/account-page')]) })
 beforeEach(() => {
   vi.mocked(auth.fetchAdmin).mockReset().mockResolvedValue(admin)
+  vi.mocked(readMediaOwner).mockReset()
   acquire.mockReset()
   Object.defineProperty(navigator, 'mediaDevices', { configurable: true, value: { getUserMedia: acquire } })
   Object.defineProperty(navigator, 'onLine', { configurable: true, value: true })
@@ -53,6 +57,59 @@ it('waits for a completed session before exposing a camera gesture and explains 
   expect(await screen.findByText(messages.capture.sessionCleared)).toBeVisible()
   expect(screen.queryByRole('button', { name: messages.scan.cameraStart })).not.toBeInTheDocument()
   expect(acquire).not.toHaveBeenCalled()
+})
+
+it('checks the exact location only on request and removes the old label on failed refresh', async () => {
+  const scope = { kind: 'location', id: 'room' } as const
+  vi.mocked(readMediaOwner).mockResolvedValueOnce(location).mockRejectedValueOnce(new ApiError('NOT_FOUND'))
+  mount(mediaCaptureRoute(scope))
+  const check = await screen.findByRole('button', { name: messages.capture.checkOwner })
+  expect(readMediaOwner).not.toHaveBeenCalled()
+  fireEvent.click(check)
+  expect(await screen.findByText('"Room" ("ROOM")')).toBeVisible()
+  expect(readMediaOwner).toHaveBeenCalledWith(scope, expect.any(AbortSignal))
+  fireEvent.click(check)
+  expect(await screen.findByText(messages.capture.ownerMissing)).toBeVisible()
+  expect(screen.queryByText('"Room" ("ROOM")')).not.toBeInTheDocument()
+  expect(acquire).not.toHaveBeenCalled()
+})
+
+it('shows the Unit asset code instead of a parent Item label and clears it on logout', async () => {
+  vi.mocked(readMediaOwner).mockResolvedValueOnce({ kind: 'unit', value: { id: 'unit', item_id: 'parent', revision: 3,
+    location_id: null, asset_code: 'UNIT-1', status: 'stored', serial_number: null, notes: 'private notes' } })
+  mount(mediaCaptureRoute({ kind: 'unit', id: 'unit' }))
+  fireEvent.click(await screen.findByRole('button', { name: messages.capture.checkOwner }))
+  expect(await screen.findByText('"UNIT-1"')).toBeVisible()
+  expect(document.body).not.toHaveTextContent('private notes')
+  act(() => { notifySessionCleared() })
+  expect(screen.queryByText('"UNIT-1"')).not.toBeInTheDocument()
+  expect(screen.queryByRole('link', { name: messages.capture.back })).not.toBeInTheDocument()
+})
+
+it('discards the capture view when the owner read requires a password change', async () => {
+  vi.mocked(readMediaOwner).mockRejectedValueOnce(new ApiError('PASSWORD_CHANGE_REQUIRED', { status: 403 }))
+  const path = mediaCaptureRoute({ kind: 'item', id: 'owner' })
+  const { router } = mount(path)
+  fireEvent.click(await screen.findByRole('button', { name: messages.capture.checkOwner }))
+  await waitFor(() => expect(router.state.location.pathname).toBe('/settings/account'))
+  expect(router.state.location.state).toEqual({ returnTo: path })
+  expect(screen.queryByRole('button', { name: messages.scan.cameraStart })).not.toBeInTheDocument()
+})
+
+it('aborts an offline owner check and ignores a late result without automatic retry', async () => {
+  let finish!: (value: typeof location) => void
+  vi.mocked(readMediaOwner).mockImplementationOnce(() => new Promise(resolve => { finish = resolve }))
+  mount(mediaCaptureRoute({ kind: 'location', id: 'room' }))
+  fireEvent.click(await screen.findByRole('button', { name: messages.capture.checkOwner }))
+  expect(screen.getByText(messages.capture.checkingOwner)).toBeVisible()
+  const signal = vi.mocked(readMediaOwner).mock.calls[0]![1]
+  Object.defineProperty(navigator, 'onLine', { configurable: true, value: false })
+  act(() => { window.dispatchEvent(new Event('offline')) })
+  expect(signal.aborted).toBe(true)
+  await act(async () => { finish(location) })
+  expect(screen.queryByText('"Room" ("ROOM")')).not.toBeInTheDocument()
+  expect(screen.getByRole('button', { name: messages.scan.cameraStart })).toBeEnabled()
+  expect(readMediaOwner).toHaveBeenCalledTimes(1)
 })
 
 it('retains an exact owner only as a validated scope and never accepts draft data in the route', async () => {
