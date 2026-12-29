@@ -8,5 +8,6 @@ export const unitLookup = {
   note: '每頁都是即時查詢。記錄的位置不代表實物仍在該處，已處置的個體可能保留最後位置。開啟個體可核對最新位置與路徑。',
   showPaths: '重新查詢並顯示位置', pathsHelp: '位置與個體分開讀取，結果可能已變動。展開位置可核對各層名稱與代碼。',
   missingPath: '這次讀取的位置清單沒有這筆記錄。請重新查詢或開啟個體核對。',
+  unitPhotos: '個體照片', itemPhotos: '物品照片',
   unavailable: '此個體的識別碼無法安全開啟。', next: '查詢下一頁',
 } as const

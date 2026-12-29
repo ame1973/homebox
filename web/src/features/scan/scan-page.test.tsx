@@ -91,6 +91,25 @@ it('keeps exact serial text private and reports both kinds of evidence without l
   expect(screen.queryByText(/Matched owner/)).not.toBeInTheDocument()
 })
 
+it('links only the addressable photo owner in each match and drops the links on edit', async () => {
+  mount()
+  const { input, submit } = await enterIdentifier('001')
+  vi.mocked(fetchUnitIdentifierPage).mockResolvedValueOnce({ data: [
+    { ...match, unit_id: 'a 1', item_id: 'legacy%2Fitem' },
+    { ...match, unit_id: 'legacy/unit', item_id: '新 2' },
+  ], next_cursor: null })
+  fireEvent.click(submit)
+  const region = within(await screen.findByRole('region', { name: unitLookup.results }))
+  const unit = region.getByRole('link', { name: `${unitLookup.unitPhotos}："a 1"` })
+  const item = region.getByRole('link', { name: `${unitLookup.itemPhotos}："新 2"` })
+  expect(unit).toHaveAttribute('href', '/photos?owner_type=unit&owner_id=a+1')
+  expect(item).toHaveAttribute('href', '/photos?owner_type=item&owner_id=%E6%96%B0+2')
+  expect(region.getAllByRole('link')).toHaveLength(3)
+  fireEvent.change(input, { target: { value: '002' } })
+  expect(unit).not.toBeInTheDocument()
+  expect(item).not.toBeInTheDocument()
+})
+
 it('refreshes the selected identifier page with one tree and distinguishes missing from unknown placement', async () => {
   mount()
   const { submit } = await enterIdentifier('001')

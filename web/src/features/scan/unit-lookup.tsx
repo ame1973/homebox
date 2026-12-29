@@ -12,7 +12,9 @@ import { fetchCSRF } from '@/lib/api/auth'
 import { ApiError, validText } from '@/lib/api/client'
 import { orderedUTF8, pathIDSchema } from '@/lib/api/domain'
 import { fetchUnitIdentifierPage, type UnitIdentifierMatch, type UnitIdentifierPage } from '@/lib/api/unit-identifiers'
+import { addressableItem } from '@/lib/catalog-navigation'
 import { unitRoute } from '@/lib/holding-navigation'
+import { mediaOwnerRoute } from '@/lib/media-navigation'
 import { messages } from '@/lib/messages'
 import { quoteExactText } from '@/lib/text-literal'
 import { unitLookup as text } from './unit-lookup-messages'
@@ -42,9 +44,17 @@ function Match({ row, locations }: { row: UnitIdentifierMatch; locations?: Locat
     {locations && row.location_id !== null && (locations.byID.has(row.location_id)
       ? <HoldingListPath locations={locations} locationID={row.location_id} />
       : <p className="text-sm">{text.missingPath}</p>)}
-    {pathIDSchema.safeParse(row.unit_id).success
-      ? <Button asChild variant="outline" className={control}><Link to={unitRoute(row.unit_id)} aria-label={`${messages.scan.nativeOpenUnit}：${id}`}>{messages.scan.nativeOpenUnit}</Link></Button>
-      : <p>{text.unavailable}</p>}
+    <div className="flex flex-wrap gap-2">
+      {pathIDSchema.safeParse(row.unit_id).success ? <>
+        <Button asChild variant="outline" className={control}><Link to={unitRoute(row.unit_id)} aria-label={`${messages.scan.nativeOpenUnit}：${id}`}>{messages.scan.nativeOpenUnit}</Link></Button>
+        <Button asChild variant="outline" className={control}>
+          <Link to={mediaOwnerRoute({ kind: 'unit', id: row.unit_id })} aria-label={`${text.unitPhotos}：${id}`}>{text.unitPhotos}</Link>
+        </Button>
+      </> : <p>{text.unavailable}</p>}
+      {addressableItem(row.item_id) && <Button asChild variant="outline" className={control}>
+        <Link to={mediaOwnerRoute({ kind: 'item', id: row.item_id })} aria-label={`${text.itemPhotos}：${quoteExactText(row.item_id)}`}>{text.itemPhotos}</Link>
+      </Button>}
+    </div>
   </li>
 }
 

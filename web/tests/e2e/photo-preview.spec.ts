@@ -4,6 +4,7 @@ import { join } from 'node:path'
 import { DatabaseSync } from 'node:sqlite'
 import type { Page } from '@playwright/test'
 import AxeBuilder from '@axe-core/playwright'
+import { unitLookup } from '../../src/features/scan/unit-lookup-messages.ts'
 import { messages } from '../../src/lib/messages.ts'
 import { test, expect } from './auth-fixture.ts'
 import { leaveDocument, permitBFCache, returnFromBFCache } from './bfcache-helpers.ts'
@@ -220,18 +221,23 @@ test('rechecks a committed photo edit after BFCache without replaying the held w
   } finally { release() }
 })
 
-test('opens current Item photos from same-name text results without preloading either collection', async ({ page, application }) => {
-  await provision(page, application)
-  const create = fixtureWriter(page, application.url)
-  const name = 'Fixture camera'
-  const owner = await create('items', { name }), empty = await create('items', { name })
-  const writes = watchDomainWrites(page, ['/api/v1/items', '/api/v1/media'])
+function watchPhotoReads(page: Page) {
   const reads: string[] = []
   page.on('request', (request) => {
     const url = new URL(request.url())
     if (url.pathname === '/api/v1/media/links') reads.push(`${url.searchParams.get('owner_type')}:${url.searchParams.get('owner_id')}`)
     else if (url.pathname.startsWith('/api/v1/media')) reads.push(url.pathname)
   })
+  return reads
+}
+
+test('opens current Item photos from same-name text results without preloading either collection', async ({ page, application }) => {
+  await provision(page, application)
+  const create = fixtureWriter(page, application.url)
+  const name = 'Fixture camera'
+  const owner = await create('items', { name }), empty = await create('items', { name })
+  const writes = watchDomainWrites(page, ['/api/v1/items', '/api/v1/media'])
+  const reads = watchPhotoReads(page)
   const photos = (id: string) => page.getByRole('link', { name: `${text.nav}：${JSON.stringify(id)}`, exact: true })
   const results = async () => {
     const before = reads.length
@@ -272,6 +278,67 @@ test('opens current Item photos from same-name text results without preloading e
   await expect(open).toBeEnabled()
   expect(reads.at(-1)).toBe(`item:${owner.id}`)
   expect(reads).toHaveLength(4)
+  expect(writes).toEqual([])
+})
+
+test('separates individual and Item photos for two Units with the same serial', async ({ page, application }) => {
+  await provision(page, application)
+  const create = fixtureWriter(page, application.url)
+  const item = await create('items', { name: '測試相機' })
+  const serial = '000-private-serial'
+  const units = `items/${item.id}/units`
+  const body = { location_id: null, serial_number: serial }
+  const first = await create(units, body, item.revision)
+  const currentItem = async () => {
+    const reply = await page.request.get(`/api/v1/items/${item.id}`)
+    expect(reply.status()).toBe(200)
+    return (await reply.json()).revision
+  }
+  const second = await create(units, body, await currentItem())
+  const individual = await create('media/photo/links', { item_unit_id: first.id, owner_revision: first.revision, description: '個體外觀' }, 1)
+  const common = await create('media/photo/links', { item_id: item.id, owner_revision: await currentItem(), description: '物品外觀' }, 2)
+  const writes = watchDomainWrites(page, ['/api/v1/items', '/api/v1/units', '/api/v1/media'])
+  const reads = watchPhotoReads(page)
+  const preview = (id: string) => page.getByRole('button', { name: `${text.preview} ${JSON.stringify(id)}`, exact: true })
+  async function open(unitID: string, kind: 'item' | 'unit') {
+    const before = reads.length
+    await page.goto('/scan')
+    await page.getByRole('button', { name: unitLookup.open }).click()
+    const input = page.getByLabel(unitLookup.input)
+    await expect(input).toHaveValue('')
+    await input.fill(serial)
+    await page.getByRole('button', { name: unitLookup.search }).click()
+    const rows = page.getByRole('region', { name: unitLookup.results }).getByRole('listitem')
+    await expect(rows).toHaveCount(2)
+    const row = rows.filter({ hasText: unitID })
+    const unitLink = row.getByRole('link', { name: `${unitLookup.unitPhotos}："${unitID}"`, exact: true })
+    const itemLink = row.getByRole('link', { name: `${unitLookup.itemPhotos}："${item.id}"`, exact: true })
+    const unitPath = `/photos?owner_type=unit&owner_id=${unitID}`
+    await expect(unitLink).toHaveAttribute('href', unitPath)
+    await expect(itemLink).toHaveAttribute('href', route(item.id))
+    await noOverflow(page)
+    expect(reads).toHaveLength(before)
+    await (kind === 'item' ? itemLink : unitLink).click()
+    await expect(page).toHaveURL(kind === 'item' ? route(item.id) : unitPath)
+    expect(JSON.stringify(await page.evaluate(() => history.state))).not.toContain(serial)
+  }
+  await open(first.id, 'unit')
+  await expect(preview(individual.id)).toBeEnabled()
+  await expect(preview(common.id)).toHaveCount(0)
+  expect(reads).toEqual([`unit:${first.id}`])
+  await preview(individual.id).click()
+  await expect(page.getByRole('img', { name: '個體外觀' })).toBeVisible()
+  await page.goto('about:blank')
+  await application.restart()
+  await open(second.id, 'unit')
+  await expect(page.getByRole('heading', { name: text.empty })).toBeVisible()
+  await expect(page.locator('img')).toHaveCount(0)
+  await open(second.id, 'item')
+  await expect(preview(common.id)).toBeEnabled()
+  await expect(preview(individual.id)).toHaveCount(0)
+  expect(reads).toEqual([`unit:${first.id}`, '/api/v1/media/photo/content', `unit:${second.id}`, `item:${item.id}`])
+  await preview(common.id).click()
+  await expect(page.getByRole('img', { name: '物品外觀' })).toBeVisible()
   expect(writes).toEqual([])
 })
 
