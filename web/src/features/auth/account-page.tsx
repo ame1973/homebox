@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import { Link, Navigate, useLocation, useNavigate } from 'react-router'
 import { useQuery, useQueryClient } from '@tanstack/react-query'
 import { LoaderCircle, LogOut, ShieldCheck, WifiOff } from 'lucide-react'
@@ -63,6 +63,8 @@ export default function AccountPage({ mode }: { mode: 'login' | 'setup' | 'accou
   }
 
   const operation = useAuthAction(succeeded, sessionLost)
+  const logoutErrorRef = useRef<HTMLDivElement>(null)
+  useEffect(() => { if (operation.logoutError) logoutErrorRef.current?.focus() }, [operation.logoutError])
   useEffect(() => {
     if (query.data === null) {
       const privateQuery = (key: readonly unknown[]) => key[0] !== 'health' && key[0] !== 'auth'
@@ -92,6 +94,9 @@ export default function AccountPage({ mode }: { mode: 'login' | 'setup' | 'accou
         <Button variant="outline" asChild className={control}><Link to="/">{text.connection}</Link></Button>
         {query.data && mode === 'account' && !waitingForSession && !query.isError && <div className="space-y-4 rounded-lg border p-5">
           <p className="text-sm text-muted-foreground">{text.loggedIn}</p><p className="break-words text-lg font-semibold [overflow-wrap:anywhere]">{query.data.username}</p>
+          {operation.logoutError && <div ref={logoutErrorRef} tabIndex={-1} className="rounded-lg focus-visible:outline-2 focus-visible:outline-ring">
+            <AuthError error={operation.logoutError} logout />
+          </div>}
           <AlertDialog open={logoutOpen} onOpenChange={setLogoutOpen}>
             <AlertDialogTrigger asChild><Button variant="outline" disabled={operation.isPending} className={`${control} w-full gap-2`}><LogOut aria-hidden="true" />{operation.pendingKind === 'logout' ? text.logoutPending : text.logout}</Button></AlertDialogTrigger>
             <AlertDialogContent className="max-h-[calc(100dvh-2rem)] w-[calc(100%_-_2rem)] max-w-lg animate-none! overflow-y-auto p-6">

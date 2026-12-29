@@ -190,6 +190,36 @@ it('withholds cached account controls after a failed check', async () => {
   expect(screen.queryByRole('button', { name: text.logout })).not.toBeInTheDocument()
 })
 
+it.each(['csrf', 'logout'])('keeps a throttled %s logout attempt separate from password changes until explicit retry', async (step) => {
+  const user = userEvent.setup()
+  current = { ...initial, must_change_password: false }
+  const failure = new api.ApiError('RATE_LIMITED', { status: 429, retryAfterSeconds: 12 })
+  if (step === 'csrf') vi.mocked(api.fetchCSRF).mockRejectedValueOnce(failure)
+  else vi.mocked(api.logout).mockRejectedValueOnce(failure)
+  const { router } = mount('/settings/account')
+  const logout = await screen.findByRole('button', { name: text.logout })
+  async function choose(label: string) {
+    await user.click(logout)
+    await user.click(within(await screen.findByRole('alertdialog')).getByRole('button', { name: label }))
+  }
+  await choose(text.logout)
+  expect(await screen.findByText(text.logoutFailed)).toBeVisible()
+  expect(screen.getByText(text.logoutFailedHelp)).toBeVisible()
+  expect(screen.getByText(`${text.seconds}12`)).toBeVisible()
+  expect(screen.queryByText(text.logoutDone)).not.toBeInTheDocument()
+  expect(screen.queryByText(text.failed)).not.toBeInTheDocument()
+  expect(router.state.location.pathname).toBe('/settings/account')
+  await choose(text.cancel)
+  expect(api.fetchCSRF).toHaveBeenCalledTimes(1)
+  expect(api.logout).toHaveBeenCalledTimes(step === 'csrf' ? 0 : 1)
+  expect(screen.getByText(text.logoutFailed)).toBeVisible()
+  await choose(text.logout)
+  expect(await screen.findByText(text.logoutDone)).toBeVisible()
+  expect(api.fetchCSRF).toHaveBeenCalledTimes(2)
+  expect(api.logout).toHaveBeenCalledTimes(step === 'csrf' ? 1 : 2)
+  expect(api.changePassword).not.toHaveBeenCalled()
+})
+
 it('confirms logout, clears session caches, and preserves the theme preference', async () => {
   const user = userEvent.setup()
   current = { ...initial, must_change_password: false }

@@ -22,7 +22,7 @@ export function useAuthAction(onSuccess: (result: AuthOutcome) => void, onSessio
   const allowExit = useRef(false)
   const callbacks = useRef({ onSuccess, onSessionLost })
   useEffect(() => { callbacks.current = { onSuccess, onSessionLost } }, [onSuccess, onSessionLost])
-  const [error, setError] = useState<ApiError>()
+  const [rejection, setRejection] = useState<{ kind: AuthAction; error: ApiError }>()
   const [pendingKind, setPendingKind] = useState<AuthAction>()
   const { mutateAsync, reset, isPending } = useMutation({
     mutationFn: (work: () => Promise<AuthOutcome>) => work(),
@@ -51,7 +51,7 @@ export function useAuthAction(onSuccess: (result: AuthOutcome) => void, onSessio
     const controller = new AbortController()
     active.current = controller
     setPendingKind(kind)
-    setError(undefined)
+    setRejection(undefined)
     try {
       const result = await mutateAsync(() => work(controller.signal))
       if (!mounted.current || active.current !== controller) return
@@ -71,7 +71,7 @@ export function useAuthAction(onSuccess: (result: AuthOutcome) => void, onSessio
         allowExit.current = true
         callbacks.current.onSessionLost('expired')
       } else {
-        setError(failure)
+        setRejection({ kind, error: failure })
       }
     } finally {
       if (active.current === controller) active.current = null
@@ -81,7 +81,9 @@ export function useAuthAction(onSuccess: (result: AuthOutcome) => void, onSessio
 
   function canLeave() { return allowExit.current }
   function allowNavigation() { allowExit.current = true }
-  return { run, isPending, pendingKind, error, canLeave, allowNavigation }
+  const logoutError = rejection?.kind === 'logout' ? rejection.error : undefined
+  const error = rejection?.kind !== 'logout' ? rejection?.error : undefined
+  return { run, isPending, pendingKind, error, logoutError, canLeave, allowNavigation }
 }
 
 export type AuthOperation = ReturnType<typeof useAuthAction>

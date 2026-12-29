@@ -1,6 +1,7 @@
 import AxeBuilder from '@axe-core/playwright'
 import { test, expect, type Application } from './auth-fixture.ts'
 import { runInBootstrapWindow } from './bootstrap-clock.ts'
+import { provision } from './domain-helpers.ts'
 import { messages } from '../../src/lib/messages.ts'
 
 // Credential bodies/cookies must not enter traces, videos, or automatic failure images.
@@ -80,6 +81,44 @@ test('real setup, mandatory rotation, fresh login and explicit logout', async ({
   await expect(page.getByLabel(messages.connectivityIndicator.label)).toHaveCount(0)
   expect(posts).toEqual(['/api/v1/auth/setup', '/api/v1/auth/login', '/api/v1/auth/password', '/api/v1/auth/login', '/api/v1/auth/logout'])
   expect((await context.cookies()).filter((cookie) => cookie.name === 'homebox_session')).toHaveLength(0)
+})
+
+test('warns beside logout after a throttled attempt and requires fresh confirmation', async ({ page, application }) => {
+  await provision(page, application)
+  await page.goto('/settings/account')
+  const logout = page.getByRole('button', { name: text.logout, exact: true })
+  const dialog = page.getByRole('alertdialog')
+  let attempts = 0
+  // Only the first refusal is simulated. The retry must revoke the real session.
+  await page.route('**/api/v1/auth/logout', route => {
+    attempts++
+    if (attempts === 1) return route.fulfill({ status: 429, contentType: 'application/json',
+      headers: { 'Retry-After': '1' }, body: JSON.stringify({ error: { code: 'RATE_LIMITED' } }) })
+    return route.continue()
+  })
+  await logout.click()
+  await dialog.getByRole('button', { name: text.logout, exact: true }).click()
+  const warning = page.getByRole('alert').filter({ hasText: text.logoutFailed })
+  await expect(warning).toContainText(text.logoutFailedHelp)
+  await expect(warning).toContainText(`${text.seconds}1`)
+  await expect(warning).toBeInViewport()
+  expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true)
+  await expect(page.locator('form').getByText(text.logoutFailed)).toHaveCount(0)
+  await expect(page.getByText(text.logoutDone)).toHaveCount(0)
+  await expect(page).toHaveURL(`${application.url}/settings/account`)
+  expect((await page.request.get('/api/v1/auth/me')).status()).toBe(200)
+  await logout.click()
+  await dialog.getByRole('button', { name: text.cancel, exact: true }).click()
+  await expect(warning).toBeVisible()
+  await expect(page.getByRole('button', { name: text.logout, exact: true })).toBeEnabled()
+  await new Promise(resolve => setTimeout(resolve, 1100))
+  expect(attempts).toBe(1)
+  await logout.click()
+  await dialog.getByRole('button', { name: text.logout, exact: true }).click()
+  await expect(page.getByText(text.logoutDone)).toBeVisible()
+  await expect(warning).toHaveCount(0)
+  expect(attempts).toBe(2)
+  expect((await page.request.get('/api/v1/auth/me')).status()).toBe(401)
 })
 
 test('dirty navigation, keyboard validation and offline reconnect never replay credentials', async ({ page, context }) => {

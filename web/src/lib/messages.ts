@@ -51,6 +51,7 @@ export const messages = {
     leaveTitle: '要離開帳號表單嗎？', leaveHelp: '未送出的密碼與設定代碼不會保留。若請求已送出，中止等候不代表伺服器已取消，請重新登入確認結果。',
     stay: '留在此頁', leave: '清除並離開', logoutTitle: '確認登出此裝置？',
     logoutHelp: '這會撤銷本裝置的工作階段並清除暫存的帳號狀態，不影響其他裝置。未送出的密碼不會保留。', cancel: '取消',
+    logoutFailed: '尚未確認登出', logoutFailedHelp: '這部裝置可能仍維持登入狀態。請勿交給他人使用。請稍後再次選擇「登出此裝置」並確認。',
     usernameBounds: '請輸入 1–64 個有效字元。', passwordBounds: '請輸入 1–256 個有效字元。',
     newPasswordBounds: '新密碼需有 12–256 個有效字元。', passwordSame: '新密碼不能與目前密碼相同。',
     confirmationError: '兩次輸入的密碼不相同。', bootstrapBounds: '請輸入完整的 43 字元設定代碼。',

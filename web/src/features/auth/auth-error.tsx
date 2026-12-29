@@ -22,12 +22,13 @@ function authErrorMessage(error: unknown, setup = false): string {
   }
 }
 
-export function AuthError({ error, setup = false }: { error: unknown; setup?: boolean }) {
+export function AuthError({ error, setup = false, logout = false }: { error: unknown; setup?: boolean; logout?: boolean }) {
   return (
     <Alert variant="destructive" className="p-4 text-base">
       <TriangleAlert aria-hidden="true" />
-      <AlertTitle>{messages.auth.failed}</AlertTitle>
+      <AlertTitle>{logout ? messages.auth.logoutFailed : messages.auth.failed}</AlertTitle>
       <AlertDescription className="text-base leading-relaxed">
+        {logout && <p>{messages.auth.logoutFailedHelp}</p>}
         {authErrorMessage(error, setup)}
         {error instanceof ApiError && error.retryAfterSeconds !== undefined && <p>{messages.auth.seconds}{error.retryAfterSeconds}</p>}
       </AlertDescription>
