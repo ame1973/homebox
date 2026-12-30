@@ -6,8 +6,8 @@ import tempfile
 import unittest
 
 from tests.container_smoke import (
-    PUBLIC_FILES, browser_item, browser_locations, browser_unit, check_mounts, check_shell_html, database_identity,
-    photo_link, seed_photo, shared_barcode, shell_entries, verification_delay,
+    PUBLIC_FILES, browser_item, browser_locations, check_mounts, check_replacement, check_shell_html, database_identity,
+    photo_link, placed_unit, seed_photo, shared_barcode, shell_entries, verification_delay,
 )
 
 
@@ -39,19 +39,44 @@ class SharedBarcodeTests(unittest.TestCase):
             shared_barcode(value, stock, dict(camera, item_id="item"), "item", "item")
 
 
-class BrowserUnitTests(unittest.TestCase):
+class ImageReplacementTests(unittest.TestCase):
+    def test_only_complete_original_matches_and_exact_moved_unit_survive(self):
+        unit = dict(id="unit", item_id="camera", location_id="room", revision=2, serial_number="0007-Camera",
+                    asset_code="AST-unit", notes="", status="stored")
+        units = dict(data=[unit], next_cursor=None)
+        stock = dict(id="a", item_id="stock", symbology="UPC_A", normalized_value="036000291452")
+        codes = [stock, dict(stock, id="b", item_id="camera")]
+        a = dict(barcode_id="a", item_id="stock", symbology="UPC_A", normalized_value="036000291452")
+        b = dict(a, barcode_id="b", item_id="camera")
+        matches = dict(matches=[b, a], next_cursor=None)
+        check_replacement(units, matches, unit, codes)
+        for change in (dict(revision=1), dict(location_id="box"), dict(id="other"), dict(item_id="stock"),
+                       dict(asset_code="other"), dict(serial_number="7-Camera")):
+            with self.subTest(change=change), self.assertRaises(AssertionError):
+                check_replacement(dict(units, data=[dict(unit, **change)]), matches, unit, codes)
+        for rows in ([a], [a, a], [a, b, b], [a, dict(b, barcode_id="a")], [a, dict(b, item_id="stock")],
+                     [a, dict(b, normalized_value="36000291452")]):
+            with self.subTest(rows=rows), self.assertRaises(AssertionError):
+                check_replacement(units, dict(matches, matches=rows), unit, codes)
+        with self.assertRaises(AssertionError):
+            check_replacement(dict(units, next_cursor="more"), matches, unit, codes)
+        with self.assertRaises(AssertionError):
+            check_replacement(units, dict(matches, next_cursor="more"), unit, codes)
+
+
+class UnitPlacementTests(unittest.TestCase):
     def test_single_placement_keeps_exact_serial_and_box(self):
         unit = dict(id="unit", item_id="camera", location_id="box", status="stored", revision=1,
                     asset_code="AST-unit", serial_number="0007-Camera")
         page = dict(data=[unit], next_cursor=None)
-        self.assertEqual(browser_unit(page, "camera", "box", "0007-Camera"), unit)
+        self.assertEqual(placed_unit(page, "camera", "box", "0007-Camera"), unit)
         for change in (dict(id=""), dict(asset_code=""), dict(serial_number="7-Camera"), dict(item_id="other"),
                        dict(location_id="room"), dict(status="lost"), dict(revision=2)):
             with self.subTest(change=change), self.assertRaises(AssertionError):
-                browser_unit(dict(page, data=[dict(unit, **change)]), "camera", "box", "0007-Camera")
+                placed_unit(dict(page, data=[dict(unit, **change)]), "camera", "box", "0007-Camera")
         for invalid in (dict(page, data=[]), dict(page, data=[unit, unit]), dict(page, next_cursor="more")):
             with self.assertRaises(AssertionError):
-                browser_unit(invalid, "camera", "box", "0007-Camera")
+                placed_unit(invalid, "camera", "box", "0007-Camera")
 
 
 class BrowserItemTests(unittest.TestCase):

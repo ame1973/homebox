@@ -313,9 +313,17 @@ def shared_barcode(value, stock, camera, stock_id, camera_id):
     return {"value": value, "stockBarcode": stock["id"], "cameraBarcode": camera["id"], "camera": camera_id}
 
 
-def browser_unit(page, item_id, box_id, serial):
+def check_replacement(units, matches, expected_unit, codes):
+    expect(units["next_cursor"] is None and units["data"] == [expected_unit], "unexpected Unit after image switch")
+    expected = [{"item_id": row["item_id"], "barcode_id": row["id"], "symbology": row["symbology"],
+                 "normalized_value": row["normalized_value"]} for row in codes]
+    expect(matches["next_cursor"] is None and len(matches["matches"]) == 2
+           and all(row in matches["matches"] for row in expected), "shared barcode matches changed after image switch")
+
+
+def placed_unit(page, item_id, box_id, serial):
     rows = page["data"]
-    expect(page["next_cursor"] is None and len(rows) == 1, "expected one browser-created Unit")
+    expect(page["next_cursor"] is None and len(rows) == 1, "expected one stored Unit")
     unit = rows[0]
     expect(unit["id"] and unit["asset_code"] and unit["serial_number"] == serial
            and unit["item_id"] == item_id and unit["location_id"] == box_id
@@ -628,17 +636,23 @@ def main(image, candidate=None, *, photo=False, recovery=None, shell=False, brow
             original_revision = verify_holdings(original)
             print("PASS: explicit migration, non-root private HTTPS, session, CSRF/origin, nested inventory and restart")
 
-            if browser:
+            if browser or candidate is not None:
                 serial = "0007-Camera"
-                browser_check(placeSerial=serial, box=box["id"])
+                if browser:
+                    browser_check(placeSerial=serial, box=box["id"])
+                else:
+                    created = request("POST", "/api/v1/items", payload={"name": "Fixture camera"}, csrf=csrf)
+                    request("POST", f"/api/v1/items/{created['id']}/units", csrf=csrf, revision=created["revision"],
+                            payload={"location_id": box["id"], "serial_number": serial})
                 cameras = request("GET", "/api/v1/items?q=camera")
                 expect(cameras["next_cursor"] is None and len(cameras["data"]) == 1, "expected one camera Item")
                 camera = cameras["data"][0]
                 expect(camera["name"] == "Fixture camera" and camera["tracking_mode"] == "individual"
                        and camera["id"] != item["id"] and camera["revision"] == 2, "unexpected camera Item")
                 units = f"/api/v1/items/{camera['id']}/units"
-                unit = browser_unit(request("GET", units), camera["id"], box["id"], serial)
-                print("PASS: reviewed individual Item and Unit placement with independent box and serial check")
+                unit = placed_unit(request("GET", units), camera["id"], box["id"], serial)
+                if browser:
+                    print("PASS: reviewed individual Item and Unit placement with independent box and serial check")
 
                 # Register two independent rows through the authenticated API before moving the database.
                 value = "036000291452"
@@ -653,6 +667,13 @@ def main(image, candidate=None, *, photo=False, recovery=None, shell=False, brow
                 registered = verify_holdings(original)
                 expect(registered == original_revision + 1, "unexpected Stock Item revision after barcode registration")
                 original_revision = registered
+
+            if candidate is not None:
+                def verify_identities(expected_unit):
+                    matches = request("GET", f"/api/v1/search/barcodes?value={value}&symbology=UPC_A")
+                    check_replacement(request("GET", units), matches, expected_unit, (stock_code, camera_code))
+
+                verify_identities(unit)
 
             def stop():
                 expect_locked()
@@ -697,6 +718,12 @@ def main(image, candidate=None, *, photo=False, recovery=None, shell=False, brow
                 csrf, checkpoint = replace(candidate or previous, restore=recovery is not None)
                 revision = verify_holdings(original)
                 expect(revision == original_revision, "replacement changed the Item revision")
+                if candidate is not None:
+                    verify_identities(unit)
+                    moved_unit = dict(unit, location_id=room["id"], revision=unit["revision"] + 1)
+                    result = request("POST", f"/api/v1/units/{unit['id']}/move", csrf=csrf, revision=unit["revision"],
+                                     payload={"target_location_id": room["id"]})
+                    expect(result == moved_unit, "candidate did not move the original Unit exactly once")
                 if browser:
                     browser_holdings(True, revision)
                 else:
@@ -716,7 +743,7 @@ def main(image, candidate=None, *, photo=False, recovery=None, shell=False, brow
                     if browser:
                         browser_holdings(False, changed)
                         print("PASS: fresh Chromium logins, reviewed mobile transfer, desktop text search and balances after restart")
-                        expect(browser_unit(request("GET", units), camera["id"], box["id"], serial) == unit,
+                        expect(placed_unit(request("GET", units), camera["id"], box["id"], serial) == unit,
                                "Unit changed after replacement or restart")
                         browser_check(lookupUnit=unit)
                         print("PASS: exact desktop serial lookup and original Unit identity and placement after restart")
@@ -731,9 +758,12 @@ def main(image, candidate=None, *, photo=False, recovery=None, shell=False, brow
                         print("PASS: local encrypted copy, Docker drill, old session rejection, fresh login, transfer, restart and unchanged checkpoint")
                     print("NOT VERIFIED: image upgrade or rollback")
                 else:
+                    verify_identities(moved_unit)
                     replace(previous)
                     expect(verify_holdings(moved) == changed, "rollback lost the candidate Item revision")
+                    verify_identities(moved_unit)
                     print(f"PASS: distinct local images, schema {schema}, offline checks, transfer and image-only rollback")
+                    print("PASS: candidate Unit move, exact serial, asset code and both shared UPC-A identities after rollback")
             else:
                 replace(previous)
                 expect(verify_holdings(original) == original_revision, "recreation changed the Item revision")
