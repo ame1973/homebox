@@ -1,3 +1,4 @@
+import { createHash } from 'node:crypto'
 import AxeBuilder from '@axe-core/playwright'
 import type { Page } from '@playwright/test'
 import { messages } from '../../src/lib/messages.ts'
@@ -10,7 +11,7 @@ const button = (page: Page, name: string) => page.getByRole('button', { name, ex
 test.use({ trace: 'off', screenshot: 'off', video: 'off', launchOptions: { args: ['--use-fake-device-for-media-stream', '--use-fake-ui-for-media-stream'] }, permissions: ['camera'] })
 
 async function prepare(page: Page, application: Application, camera = false) {
-  await provision(page, application)
+  const password = await provision(page, application)
   const item = await page.request.post('/api/v1/items', { headers: await writeContext(page, application.url), data: { name: '測試相機' } })
   expect(item.status()).toBe(200)
   const { id } = await item.json()
@@ -28,7 +29,7 @@ async function prepare(page: Page, application: Application, camera = false) {
   await button(page, text.showOutput).click()
   await button(page, text.prepareSave).click()
   await expect(button(page, text.confirmUpload)).toBeEnabled()
-  return path
+  return { path, password, itemID: id }
 }
 
 test('warns before file selection when storage is unavailable and keeps local editing on recheck', async ({ page, application }) => {
@@ -246,8 +247,95 @@ test.describe('reviewed capture', () => {
     expect(writes).toEqual(['/api/v1/media', `/api/v1/media/${link.media_id}/links`])
   })
 
+  test('finds a deferred upload after restart and attaches it without uploading again', async ({ page, application }) => {
+    const writes: string[] = [], previews: string[] = []
+    page.on('request', request => {
+      const path = new URL(request.url()).pathname
+      if (!path.startsWith('/api/v1/media')) return
+      if (request.method() !== 'GET') writes.push(`${request.method()} ${path}`)
+      else if (path.endsWith('/content')) previews.push(path)
+    })
+    const { path, itemID, password } = await prepare(page, application)
+    const upload = page.waitForResponse(reply => reply.url().endsWith('/api/v1/media') && reply.request().method() === 'POST')
+    await button(page, text.confirmUpload).click()
+    const receipt = await upload
+    expect(receipt.status()).toBe(200)
+    const image = await receipt.json()
+    const content = `/api/v1/media/${image.id}/content`, links = `/api/v1/media/${image.id}/links`
+    await expect(page.getByText(text.uploadedHelp)).toBeVisible()
+    await expect(page.getByRole('region', { name: text.uploaded })).toContainText(JSON.stringify(image.id))
+    await button(page, text.skipLink).click()
+    await page.getByRole('link', { name: text.back }).click()
+    await page.getByRole('alertdialog').getByRole('button', { name: text.leave, exact: true }).click()
+    await expect(page.getByRole('heading', { name: media.empty })).toBeVisible()
+    await page.goto('about:blank')
+    expect((await page.request.post('/api/v1/auth/logout', { headers: await writeContext(page, application.url) })).status()).toBe(200)
+    await application.restart()
+    for (const url of ['/api/v1/media', content, links]) expect((await page.request.get(url)).status()).toBe(401)
+
+    await page.goto(path)
+    await page.getByLabel(new RegExp(`^${messages.auth.username}`)).fill('owner')
+    await page.getByLabel(new RegExp(`^${messages.auth.password}`)).fill(password)
+    await button(page, messages.auth.login).click()
+    await expect(page.getByRole('heading', { name: media.empty })).toBeVisible()
+    await page.getByRole('link', { name: media.attach, exact: true }).click()
+    await page.getByText(media.picker, { exact: true }).click()
+    await button(page, `${media.pickerChoose}：${JSON.stringify(image.id)}`).click()
+    await expect(page.getByText(`${media.membershipCount}0`, { exact: true })).toBeVisible()
+    const description = page.getByRole('textbox', { name: media.description })
+    await expect(description).toHaveValue('')
+    await noOverflow(page)
+    async function preview(id: string, alt: string) {
+      const pending = page.waitForResponse(application.url + content)
+      await button(page, `${media.preview} ${JSON.stringify(id)}`).click()
+      const response = await pending
+      expect(response.status()).toBe(200)
+      expect(response.headers()['cache-control']).toBe('no-store')
+      expect(createHash('sha256').update(await response.body()).digest('hex') === image.sha256).toBe(true)
+      const photo = page.getByRole('img', { name: alt, exact: true })
+      await expect(photo).toBeVisible()
+      expect(await photo.evaluate(async (node: HTMLImageElement) => {
+        await node.decode(); return [node.naturalWidth, node.naturalHeight]
+      })).toEqual([3, 2])
+    }
+    expect(previews).toEqual([])
+    await preview(image.id, media.previewAlt)
+    await description.fill('重啟後新增的說明')
+    await button(page, media.reviewAttach).click()
+    const dialog = page.getByRole('alertdialog')
+    await expect(dialog).toContainText(JSON.stringify(itemID))
+    await expect(dialog).toContainText(JSON.stringify(image.id))
+    await expect(page.locator('img')).toHaveCount(0)
+    expect(writes).toEqual(['POST /api/v1/media'])
+    const attach = page.waitForResponse(reply => reply.url().endsWith(links) && reply.request().method() === 'POST')
+    await dialog.getByRole('button', { name: media.confirmAttach }).click()
+    const result = await attach
+    expect(result.status()).toBe(200)
+    expect(result.request().headers()['if-match']).toBe(JSON.stringify(String(image.revision)))
+    const uploadKey = receipt.request().headers()['idempotency-key'], linkKey = result.request().headers()['idempotency-key']
+    expect(uploadKey && linkKey && uploadKey !== linkKey).toBe(true)
+    expect(result.request().postDataJSON()).toEqual({ item_id: itemID, owner_revision: 1, description: '重啟後新增的說明', is_cover: false, sort_order: 0 })
+    const link = await result.json()
+    await expect(page).toHaveURL(application.url + path)
+    await expect(page.getByText(media.done, { exact: true })).toBeVisible()
+    await page.goto('about:blank')
+    await application.restart()
+    await page.goto(path)
+    await expect(page.getByRole('button', { name: /^查看照片 / })).toHaveCount(1)
+    expect(previews).toEqual([content])
+    await preview(link.id, '重啟後新增的說明')
+    expect(previews).toEqual([content, content])
+    expect(writes).toEqual(['POST /api/v1/media', `POST ${links}`])
+    const current = await page.request.get(links)
+    expect(current.status()).toBe(200)
+    const membership = await current.json()
+    expect(membership.next_cursor).toBeNull()
+    expect(membership.data).toHaveLength(1)
+    expect(membership.data[0]).toMatchObject({ id: link.id, media_id: image.id, owner_type: 'item', owner_id: itemID })
+  })
+
   test('does not silently rebase a stale link or upload again', async ({ page, application }) => {
-    const path = await prepare(page, application)
+    const { path } = await prepare(page, application)
     const upload = page.waitForResponse(response => response.url().endsWith('/api/v1/media') && response.request().method() === 'POST')
     await button(page, text.confirmUpload).click()
     const image = await (await upload).json()
@@ -305,7 +393,7 @@ test.describe('reviewed capture', () => {
       if (lose) await route.abort('failed')
       else await route.fulfill({ response })
     })
-    const path = await prepare(page, application, camera)
+    const { path } = await prepare(page, application, camera)
     await noOverflow(page)
     await button(page, text.returnEdit).click()
     await button(page, text.showOutput).click()
