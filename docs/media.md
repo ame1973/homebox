@@ -275,6 +275,8 @@ Choose **預覽輸出** to render the selected photo with its **applied** crop a
 
 With [private upload](#private-photo-upload) enabled, work online. From **預覽輸出**, choose **檢查這張照片**. Verify the selected image and the freshly read owner. If the description is invalid, correct it in the editor first.
 
+Check the Item name, Unit asset code or Location name and code alongside the exact ID and revision at both confirmations. Two locations can have the same name. A photo linked to a Unit is not automatically linked to its parent Item or storage location. A Location photo is not inherited by its contents or parent. Reopen **照片關聯** from the same detail page to see the saved link.
+
 1. **確認上傳這張** sends only the displayed JPEG or PNG, not the input file, other photos or link details. The server sanitizes the image again. Acknowledgement identifies a private Media record, which may already exist; it does not establish a new owner link. If you stop here, use **關聯既有照片** later with the displayed ID. Going back does not delete uploaded data.
 2. **核對最新資料與照片** reads the complete current owner and Media memberships, checks the uploaded digest and prepares a separate link. Check the current identities, versions, cover, zero-based album position and description. If there is already a link, confirming adds another independent link. If a cover conflicts, return to editing or use the existing-photo picker; the existing cover is not replaced.
 3. **確認新增關聯** sends the reviewed link. A stale revision requires a new review, not an automatic retry. After confirmation only this temporary photo leaves the album. Return to **回到照片關聯清單** and choose **查看照片** to fetch the stored image. Leaving with other temporary photos discards them after confirmation.

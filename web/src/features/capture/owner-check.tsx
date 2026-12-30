@@ -7,7 +7,7 @@ import { ApiError } from '@/lib/api/client'
 import type { MediaRouteScope } from '@/lib/media-navigation'
 import { messages } from '@/lib/messages'
 import { subscribeSessionCleared } from '@/lib/session-lifecycle'
-import { quoteExactText } from '@/lib/text-literal'
+import { captureOwnerLabel } from './owner-label'
 
 const text = messages.capture
 
@@ -40,10 +40,7 @@ export function OwnerCheck({ scope, onDenied }: { scope: MediaRouteScope; onDeni
     try {
       const owner = await readMediaOwner(scope, controller.signal)
       if (controller.signal.aborted || document.visibilityState !== 'visible') return
-      const label = owner.kind === 'unit' ? quoteExactText(owner.value.asset_code)
-        : owner.kind === 'location' ? `${quoteExactText(owner.value.name)} (${quoteExactText(owner.value.code)})`
-          : quoteExactText(owner.value.name)
-      setCheck({ label, revision: owner.value.revision })
+      setCheck({ label: captureOwnerLabel(owner), revision: owner.value.revision })
     } catch (error) {
       if (controller.signal.aborted) return
       if (error instanceof ApiError && (error.status === 401 || error.code === 'PASSWORD_CHANGE_REQUIRED')) {

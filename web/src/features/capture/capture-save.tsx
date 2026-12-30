@@ -14,6 +14,7 @@ import { uncertainMutationFailure } from '@/lib/reviewed-command'
 import { quoteExactText } from '@/lib/text-literal'
 import { useOnline } from '@/lib/use-online'
 import type { Output } from './output-preview'
+import { captureOwnerLabel } from './owner-label'
 
 const text = messages.capture, media = messages.media
 export type CaptureTarget = { scope: MediaRouteScope; onDenied: (mandatory: boolean) => void }
@@ -133,7 +134,7 @@ export function CaptureSave({ target: { scope: { kind, id }, onDenied }, output,
     <h2 ref={heading} id="capture-save-title" tabIndex={-1} className="text-2xl font-semibold focus-visible:outline-2">{step?.kind === 'attach' ? media.attachReviewTitle : step?.kind === 'uploaded' ? text.uploaded : text.uploadTitle}</h2>
     <img ref={image} alt={text.outputImage} draggable={false} className="max-h-[35vh] w-full rounded-md bg-muted object-contain" onLoad={() => setDecoded(true)} onError={() => { setDecoded(false); setError(new ApiError('INVALID_RESPONSE')) }} />
     <p className="text-sm tabular-nums">{output.format} · {output.width} × {output.height} px · {output.bytes.toLocaleString('zh-TW')} {text.outputBytes}</p>
-    {owner && <p>{media.ownerKinds[owner.kind]}：{quoteExactText(owner.kind === 'unit' ? owner.value.asset_code : owner.value.name)} · {quoteExactText(owner.value.id)} · {media.version}：{owner.value.revision}</p>}
+    {owner && <p className="whitespace-pre-wrap">{media.ownerKinds[owner.kind]}：{captureOwnerLabel(owner)} · {quoteExactText(owner.value.id)} · {media.version}：{owner.value.revision}</p>}
     {step?.kind === 'upload' && <p>{text.uploadHelp}</p>}
     {step && step.kind !== 'upload' && <p>{media.mediaID}：{quoteExactText(step.receipt.id)}</p>}
     {step?.kind === 'uploaded' && <p role="status">{text.uploadedHelp}</p>}

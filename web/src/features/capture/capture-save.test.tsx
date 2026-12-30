@@ -42,6 +42,17 @@ function mount() {
   return view
 }
 
+it('shows the location code from each reviewed snapshot even when the name stays the same', async () => {
+  vi.mocked(readOwnerMedia).mockResolvedValue({ owner: { ...owner, value: { ...owner.value, revision: 7, code: 'NEW' } }, links: [] })
+  mount()
+  expect(await screen.findByText('"Room" ("ROOM")', { exact: false })).toBeVisible()
+  await click(text.confirmUpload)
+  await click(text.reviewLink)
+  expect(await screen.findByText('"Room" ("NEW")', { exact: false })).toHaveTextContent(`${media.version}：7`)
+  expect(screen.queryByText('"Room" ("ROOM")', { exact: false })).toBeNull()
+  expect(attachMedia).not.toHaveBeenCalled()
+})
+
 it('keeps the original Blob and key through response loss and a second failed preflight', async () => {
   vi.mocked(uploadMedia).mockRejectedValueOnce(new ApiError('NETWORK_ERROR'))
   mount()

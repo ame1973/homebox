@@ -40,6 +40,71 @@ test('disabled upload explains the rejection without losing the album', async ({
 
 test.describe('reviewed capture', () => {
   test.use({ mediaUploads: true })
+  for (const kind of ['unit', 'location'] as const) test(`saves to the exact ${kind} and reopens from its detail page without linking related owners`, async ({ page, application }) => {
+    await provision(page, application)
+    async function create(path: string, data: object, revision?: number) {
+      const response = await page.request.post(`/api/v1/${path}`, { headers: await writeContext(page, application.url, revision), data })
+      expect(response.status()).toBe(200)
+      return response.json()
+    }
+    const room = await create('locations', { name: '器材收納', code: 'GEAR-ROOM', kind: 'room' })
+    const box = await create('locations', { name: room.name, code: 'GEAR-BOX', kind: 'box', parent_id: room.id }, room.revision)
+    const item = await create('items', { name: '測試相機' })
+    const unit = await create(`items/${item.id}/units`, { location_id: box.id, serial_number: '0009' }, item.revision)
+    const owner = kind === 'unit' ? unit : box
+    const label = kind === 'unit' ? JSON.stringify(unit.asset_code) : `${JSON.stringify(box.name)} (${JSON.stringify(box.code)})`
+    const description = kind === 'unit' ? '個體外觀' : '收納盒外觀'
+    const path = `/photos?owner_type=${kind}&owner_id=${owner.id}`
+    const writes: string[] = []
+    page.on('request', request => {
+      const url = new URL(request.url())
+      if (url.pathname.startsWith('/api/v1/media') && request.method() !== 'GET') writes.push(url.pathname)
+    })
+    async function openPhotos() {
+      await page.goto(`/${kind === 'unit' ? 'units' : 'locations'}/${owner.id}`)
+      const photos = page.getByRole('link', { name: media.nav, exact: true })
+      await expect(photos).toHaveAttribute('href', path)
+      await photos.click()
+      await expect(page).toHaveURL(application.url + path)
+    }
+    await openPhotos()
+    await page.getByRole('link', { name: media.capture }).click()
+    await page.getByLabel(text.fileInput).setInputFiles({ name: 'private.png', mimeType: 'image/png', buffer: png })
+    await page.getByRole('textbox', { name: text.description }).fill(description)
+    await button(page, text.showOutput).click()
+    await button(page, text.prepareSave).click()
+    const upload = page.getByRole('region', { name: text.uploadTitle })
+    await expect(upload).toContainText(label)
+    await expect(upload).toContainText(JSON.stringify(owner.id))
+    expect(writes).toHaveLength(0)
+    await button(page, text.confirmUpload).click()
+    await button(page, text.reviewLink).click()
+    const review = page.getByRole('region', { name: media.attachReviewTitle })
+    await expect(review).toContainText(label)
+    await expect(review).toContainText(JSON.stringify(owner.id))
+    await expect(review).not.toContainText(room.code)
+    await noOverflow(page)
+    const pending = page.waitForResponse(response => response.request().method() === 'POST' && response.url().endsWith('/links'))
+    await button(page, media.confirmAttach).click()
+    const response = await pending
+    expect(response.status()).toBe(200)
+    const link = await response.json()
+    expect(link).toMatchObject({ owner_type: kind, owner_id: owner.id, description, revision: 1 })
+    await expect(page.getByText(text.linked)).toBeVisible()
+    await page.goto('about:blank')
+    await application.restart()
+    await openPhotos()
+    await button(page, `${media.preview} ${JSON.stringify(link.id)}`).click()
+    const image = page.getByRole('img', { name: description })
+    expect(await image.evaluate(async (img: HTMLImageElement) => { await img.decode(); return [img.naturalWidth, img.naturalHeight] })).toEqual([2, 3])
+    for (const [type, id] of [['item', item.id], ['location', room.id], kind === 'unit' ? ['location', box.id] : ['unit', unit.id]]) {
+      const links = await page.request.get(`/api/v1/media/links?owner_type=${type}&owner_id=${id}`)
+      expect(links.status()).toBe(200)
+      expect(await links.json()).toEqual({ data: [], next_cursor: null })
+    }
+    expect(writes).toEqual(['/api/v1/media', `/api/v1/media/${link.media_id}/links`])
+  })
+
   test('does not silently rebase a stale link or upload again', async ({ page, application }) => {
     const path = await prepare(page, application)
     const upload = page.waitForResponse(response => response.url().endsWith('/api/v1/media') && response.request().method() === 'POST')
