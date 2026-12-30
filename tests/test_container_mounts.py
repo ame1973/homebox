@@ -6,7 +6,7 @@ import tempfile
 import unittest
 
 from tests.container_smoke import (
-    PUBLIC_FILES, browser_item, browser_locations, check_mounts, check_replacement, check_shell_html, database_identity,
+    PUBLIC_FILES, browser_item, browser_locations, check_balances, check_mounts, check_replacement, check_shell_html, database_identity,
     check_uploaded_set, photo_link, placed_unit, seed_photo, shared_barcode, shell_entries, uploaded_photo, verification_delay,
 )
 
@@ -22,6 +22,24 @@ class VerificationDelayTests(unittest.TestCase):
             self.assertIsNone(verification_delay(method, 429, "30"))
         for status in (200, 401, 403, 503):
             self.assertIsNone(verification_delay("GET", status, "30"))
+
+
+class BalanceTests(unittest.TestCase):
+    def test_consumption_changes_only_the_selected_balance_and_revision(self):
+        expected = {"box": (1000, 2), "room": (375, 2)}
+        box = dict(item_id="stock", location_id="box", quantity_base=1000, revision=2,
+                   unit_code="kg", base_unit="g", scale_factor=1000)
+        room = dict(box, location_id="room", quantity_base=375)
+        check_balances(dict(data=[room, box], next_cursor=None), "stock", expected)
+        for change in (dict(item_id="other"), dict(location_id="box"), dict(quantity_base=500),
+                       dict(revision=1), dict(revision=3), dict(base_unit="kg"), dict(scale_factor=1)):
+            with self.subTest(change=change), self.assertRaises(AssertionError):
+                check_balances(dict(data=[box, dict(room, **change)], next_cursor=None), "stock", expected)
+        for rows in ([room], [box, room, room], [dict(box, revision=3), room], [dict(box, quantity_base=875), room]):
+            with self.subTest(rows=rows), self.assertRaises(AssertionError):
+                check_balances(dict(data=rows, next_cursor=None), "stock", expected)
+        with self.assertRaises(AssertionError):
+            check_balances(dict(data=[box, room], next_cursor="more"), "stock", expected)
 
 
 class SharedBarcodeTests(unittest.TestCase):

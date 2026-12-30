@@ -535,7 +535,46 @@ async function verifyPhoto(page, origin, item, photo, reads) {
   assert.equal(await page.evaluate(async url => (await fetch(url, { cache: 'no-store' })).status, content), 401)
 }
 
-async function exercise({ port, certificate, setup, item, box, room, revision, transfer, photo, attach, placeSerial, lookupUnit, shared }) {
+async function consumeFromRoom(page, origin, item, room, revision, row, writes) {
+  stage = 'reject room overdraw'
+  const link = row('Fixture room').getByRole('link', { name: holdings.actions.consume, exact: true })
+  await expect(link).toHaveAttribute('href', `/items/${item}/stock/consume?location=${room}`)
+  await link.click()
+  await expect(page.getByRole('combobox', { name: holdings.fields.source_location_id, exact: true })).toHaveValue(room)
+  const amount = page.getByLabel(new RegExp(`^${holdings.fields.quantity_base}`))
+  const review = page.getByRole('button', { name: holdings.review, exact: true })
+  const dialog = page.getByRole('alertdialog')
+  await amount.fill('501')
+  await review.click()
+  await expect(page.getByText(holdings.insufficient, { exact: true })).toBeVisible()
+  await expect(dialog).toHaveCount(0)
+  assert.equal(writes.length, 0)
+
+  stage = 'consume review'
+  await amount.fill('125')
+  await review.click()
+  await expect(dialog).toContainText(item)
+  await expect(dialog).toContainText(`${holdings.ownerProof}${revision}`)
+  await expect(dialog).toContainText('ROOM')
+  await expect(dialog).toContainText('500 "g"')
+  await expect(dialog).toContainText('375 "g"')
+  const key = await dialog.getByText(holdings.requestKey).innerText()
+  assert.equal(writes.length, 0)
+  stage = 'consume confirmation'
+  await dialog.getByRole('button', { name: holdings.confirms.consume, exact: true }).click()
+  await expect(page.getByText(holdings.done, { exact: true })).toBeVisible()
+  await expect(row('Fixture room').getByText('375 "g"', { exact: true })).toBeVisible()
+  await expect(row('Fixture box').getByText('1,000 "g"', { exact: true })).toBeVisible()
+  assert.equal(writes.length, 1)
+  const [request] = writes
+  assert.equal(request.method(), 'POST')
+  assert.equal(request.url(), `${origin}/api/v1/stock/consume`)
+  assert.equal(request.headers()['if-match'], JSON.stringify(String(revision)))
+  assert.equal(key, `${holdings.requestKey}：${request.headers()['idempotency-key']}`)
+  assert.deepEqual(request.postDataJSON(), { item_id: item, source_location_id: room, quantity_base: 125, note: '' })
+}
+
+async function exercise({ port, certificate, setup, item, box, room, revision, transfer, photo, attach, placeSerial, lookupUnit, shared, consume }) {
   assert.equal(process.versions.node, readFileSync(new URL('../../.node-version', import.meta.url), 'utf8').trim())
   assert(Number.isInteger(port) && port > 0 && port <= 65535)
   const origin = `https://127.0.0.1:${port}`
@@ -637,11 +676,16 @@ async function exercise({ port, certificate, setup, item, box, room, revision, t
     }
     stage = 'final balances'
     await expect(source.getByText('1,000 "g"', { exact: true })).toBeVisible()
-    await expect(row('Fixture room').getByText('500 "g"', { exact: true })).toBeVisible()
+    const roomBalance = shared && consume === false ? '375 "g"' : '500 "g"'
+    await expect(row('Fixture room').getByText(roomBalance, { exact: true })).toBeVisible()
     assert(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth))
     if (!mobile) assert.deepEqual(inventoryReads, [item])
     if (photo) await verifyPhoto(page, origin, item, photo, photoReads)
     assert.equal(writes.length, transfer ? 1 : 0)
+    if (shared) {
+      assert.equal(typeof consume, 'boolean')
+      if (consume) await consumeFromRoom(page, origin, item, room, revision, row, writes)
+    }
     await context.close()
   } finally {
     await browser.close()

@@ -313,6 +313,16 @@ def browser_item(page):
     return item
 
 
+def check_balances(page, item_id, expected):
+    """Compare the complete fixture by location, including independent Stock revisions."""
+    rows = page["data"]
+    expect(page["next_cursor"] is None and len(rows) == len(expected), "incomplete Stock balances")
+    expect(all(row["item_id"] == item_id and row["unit_code"] == "kg" and row["base_unit"] == "g"
+               and row["scale_factor"] == 1000 for row in rows), "unexpected Stock owner or measurement")
+    expect({row["location_id"]: (row["quantity_base"], row["revision"]) for row in rows} == expected,
+           "unexpected Stock balances or revisions")
+
+
 def shared_barcode(value, stock, camera, stock_id, camera_id):
     expect(stock_id != camera_id and stock["id"] != camera["id"], "shared barcode identities must differ")
     for row, owner in ((stock, stock_id), (camera, camera_id)):
@@ -717,13 +727,11 @@ def main(image, candidate=None, *, photo=False, recovery=None, shell=False, brow
                     expect((saved_room["id"], saved_box["id"]) == (room["id"], box["id"]), "location identities changed")
                 else:
                     expect(request("GET", f"/api/v1/locations/{box['id']}")["parent_id"] == room["id"], "location did not persist")
-                balances = request("GET", f"/api/v1/inventory?item_id={item['id']}")["data"]
-                expect(len(balances) == len(expected) and all(row["item_id"] == item["id"] for row in balances)
-                       and {row["location_id"]: row["quantity_base"] for row in balances} == expected,
-                       "unexpected balances after restart or replacement")
+                balances = request("GET", f"/api/v1/inventory?item_id={item['id']}")
+                check_balances(balances, item["id"], expected)
                 return current["revision"]
 
-            original = {box["id"]: 1500}
+            original = {box["id"]: (1500, 1)}
             original_revision = verify_holdings(original)
             print("PASS: explicit migration, non-root private HTTPS, session, CSRF/origin, nested inventory and restart")
 
@@ -826,7 +834,7 @@ def main(image, candidate=None, *, photo=False, recovery=None, shell=False, brow
                         "item_id": item["id"], "source_location_id": box["id"],
                         "target_location_id": room["id"], "quantity_base": 500,
                     }, csrf=csrf, revision=revision)
-                moved = {box["id"]: 1000, room["id"]: 500}
+                moved = {box["id"]: (1000, 2), room["id"]: (500, 1)}
                 changed = verify_holdings(moved)
                 expect(changed > revision, "transfer did not advance the Item revision")
                 if recovery is not None or browser:
@@ -843,8 +851,15 @@ def main(image, candidate=None, *, photo=False, recovery=None, shell=False, brow
                         browser_check(lookupUnit=unit)
                         print("PASS: exact desktop serial lookup and original Unit identity and placement after restart")
                         time.sleep(max(0, barcode_not_before - time.monotonic()))
-                        browser_check(item=item["id"], transfer=False, shared=shared)
-                        print("PASS: exact shared UPC-A, independent barcode identities and selected Stock balances after restart")
+                        browser_check(item=item["id"], transfer=False, shared=shared, consume=True,
+                                      room=room["id"], revision=changed)
+                        consumed = {box["id"]: (1000, 2), room["id"]: (375, 2)}
+                        expect(verify_holdings(consumed) == changed + 1, "unexpected Item revision after consumption")
+                        print("PASS: exact shared UPC-A, rejected overdraw and one reviewed 125 g room consumption")
+                        restart()
+                        expect(verify_holdings(consumed) == changed + 1, "consumption lost or repeated on restart")
+                        browser_check(item=item["id"], transfer=False, shared=shared, consume=False)
+                        print("PASS: fresh barcode lookup after restart, 1000 g in the box and 375 g in the room")
                         if photo:
                             print("PASS: explicit Item photo decode, digest, cross-tab logout and 401 in both browsers")
                     if recovery is not None:
