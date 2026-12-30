@@ -7,7 +7,7 @@ import unittest
 
 from tests.container_smoke import (
     PUBLIC_FILES, browser_item, browser_locations, check_mounts, check_replacement, check_shell_html, database_identity,
-    photo_link, placed_unit, seed_photo, shared_barcode, shell_entries, verification_delay,
+    photo_link, placed_unit, seed_photo, shared_barcode, shell_entries, uploaded_photo, verification_delay,
 )
 
 
@@ -95,6 +95,29 @@ class BrowserItemTests(unittest.TestCase):
 
 
 class PhotoLinkTests(unittest.TestCase):
+    def test_only_one_verified_upload_can_supply_the_content_path(self):
+        media = dict(id="upload-1", revision=2, sha256="a" * 64, width=64, height=48,
+                     verification="verified", mime_type="image/png", bytes=128)
+        page = dict(data=[media], next_cursor=None)
+        self.assertEqual(uploaded_photo(page), media)
+        for change in (dict(id="photo"), dict(id="../other"), dict(revision=1), dict(verification="unverified"),
+                       dict(sha256="wrong"), dict(width=48), dict(height=64), dict(mime_type="image/jpeg"),
+                       dict(bytes=0), dict(bytes=32 * 1024 * 1024 + 1)):
+            with self.subTest(change=change), self.assertRaises(AssertionError):
+                uploaded_photo(dict(page, data=[dict(media, **change)]))
+        for invalid in (dict(page, data=[]), dict(page, data=[media, media]), dict(page, next_cursor="more")):
+            with self.assertRaises(AssertionError):
+                uploaded_photo(invalid)
+
+    def test_uploaded_link_cannot_fall_back_to_the_seeded_identity(self):
+        media = dict(id="upload-1", revision=2, sha256="digest")
+        link = dict(id="link", revision=1, media_id=media["id"], media=media, owner_type="item", owner_id="item",
+                    is_cover=False, sort_order=0, description="")
+        page = dict(data=[link], next_cursor=None)
+        self.assertEqual(photo_link(page, "item", 1, "digest", media["id"]), link)
+        with self.assertRaises(AssertionError):
+            photo_link(page, "item", 1, "digest")
+
     def test_exact_first_attachment_only(self):
         media = dict(id="photo", revision=2, sha256="digest")
         link = dict(id="link", revision=1, media_id="photo", media=media, owner_type="item", owner_id="item",

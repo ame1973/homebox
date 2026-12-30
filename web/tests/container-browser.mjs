@@ -375,9 +375,9 @@ async function openPhotos(page, origin, item) {
   return route
 }
 
-async function previewPhoto(page, origin, id, digest, reads) {
+async function previewPhoto(page, origin, id, digest, reads, mediaID = 'photo') {
   const text = messages.media
-  const content = `${origin}/api/v1/media/photo/content`
+  const content = `${origin}/api/v1/media/${mediaID}/content`
   const open = page.getByRole('button', { name: `${text.preview} ${JSON.stringify(id)}`, exact: true })
   const image = page.getByRole('img', { name: text.previewAlt, exact: true })
   await expect(open).toBeEnabled()
@@ -396,8 +396,74 @@ async function previewPhoto(page, origin, id, digest, reads) {
     await img.decode()
     return [img.naturalWidth, img.naturalHeight]
   }), [64, 48])
-  assert.deepEqual(reads, ['/api/v1/media/photo/content'])
+  assert.deepEqual(reads, [new URL(content).pathname])
+  if (mediaID !== 'photo') assert.deepEqual(await image.evaluate(img => {
+    const ctx = document.createElement('canvas').getContext('2d')
+    ctx.drawImage(img, 0, 0)
+    return [...ctx.getImageData(32, 24, 1, 1).data]
+  }), [224, 80, 32, 255])
   return { open, content }
+}
+
+async function uploadPhoto(page, origin, item, revision, reads, writes) {
+  const text = messages.capture, media = messages.media
+  const click = name => page.getByRole('button', { name, exact: true }).click()
+  await openPhotos(page, origin, item)
+  stage = 'capture input'
+  await page.getByRole('link', { name: media.capture, exact: true }).click()
+  const bytes = await page.evaluate(() => {
+    const canvas = document.createElement('canvas')
+    canvas.width = 64; canvas.height = 48
+    const ctx = canvas.getContext('2d')
+    ctx.fillStyle = '#e05020'; ctx.fillRect(0, 0, 64, 48)
+    return canvas.toDataURL('image/png').split(',')[1]
+  })
+  await page.getByLabel(text.fileInput).setInputFiles({ name: 'fixture.png', mimeType: 'image/png', buffer: Buffer.from(bytes, 'base64') })
+  await click(text.showOutput)
+  await click(text.prepareSave)
+  await expect(page.getByRole('button', { name: text.confirmUpload })).toBeEnabled()
+  await click(text.returnEdit)
+  await click(text.showOutput)
+  await click(text.prepareSave)
+  const key = await page.getByText(media.requestKey).innerText()
+  assert.equal(writes.length, 0)
+  stage = 'upload confirmation'
+  const endpoint = `${origin}/api/v1/media`
+  const upload = page.waitForResponse(reply => reply.url() === endpoint && reply.request().method() === 'POST')
+  await click(text.confirmUpload)
+  const response = await upload
+  assert.equal(response.status(), 200)
+  assert.equal(response.headers().etag, '"1"')
+  assert.equal(response.headers()['cache-control'], 'no-store')
+  const image = await response.json()
+  assert.match(image.id, /^[a-zA-Z0-9_-]+$/)
+  assert.deepEqual([image.verification, image.mime_type, image.width, image.height], ['verified', 'image/png', 64, 48])
+  await expect(page.getByText(text.uploaded, { exact: true })).toBeVisible()
+  assert.equal(writes.length, 1)
+  assert.equal(writes[0], response.request())
+  const uploadKey = writes[0].headers()['idempotency-key']
+  assert(uploadKey)
+  assert.equal(key, `${media.requestKey}：${uploadKey}`)
+  assert.equal(writes[0].headers()['if-match'], undefined)
+  stage = 'uploaded photo link'
+  await click(text.reviewLink)
+  await expect(page.getByRole('heading', { name: media.attachReviewTitle })).toBeVisible()
+  const linkKey = await page.getByText(media.requestKey).innerText()
+  assert.equal(writes.length, 1)
+  const link = page.waitForResponse(reply => reply.url() === `${endpoint}/${image.id}/links` && reply.request().method() === 'POST')
+  await click(media.confirmAttach)
+  const saved = await link
+  assert.equal(saved.status(), 200)
+  assert.equal(saved.headers().etag, '"1"')
+  await expect(page.getByText(text.linked, { exact: true })).toBeVisible()
+  assert.equal(writes.length, 2)
+  assert.equal(writes[1], saved.request())
+  assert.equal(writes[1].headers()['if-match'], '"1"')
+  assert.notEqual(linkKey, key)
+  assert.equal(linkKey, `${media.requestKey}：${writes[1].headers()['idempotency-key']}`)
+  assert.deepEqual(writes[1].postDataJSON(), { item_id: item, owner_revision: revision, is_cover: false, sort_order: 0, description: '' })
+  await page.getByRole('link', { name: text.back, exact: true }).click()
+  await previewPhoto(page, origin, (await saved.json()).id, image.sha256, reads, image.id)
 }
 
 async function attachPhoto(page, origin, item, revision, attach, reads, writes) {
@@ -455,7 +521,7 @@ async function attachPhoto(page, origin, item, revision, attach, reads, writes) 
 async function verifyPhoto(page, origin, item, photo, reads) {
   const text = messages.media
   await openPhotos(page, origin, item)
-  const { open, content } = await previewPhoto(page, origin, photo.link, photo.digest, reads)
+  const { open, content } = await previewPhoto(page, origin, photo.link, photo.digest, reads, photo.id)
   stage = 'photo logout'
   const other = await page.context().newPage()
   await other.goto('/settings/account')
@@ -465,7 +531,7 @@ async function verifyPhoto(page, origin, item, photo, reads) {
   await expect(page.getByText(text.sessionClearedHelp)).toBeVisible()
   await expect(page.locator('img')).toHaveCount(0)
   await expect(open).toHaveCount(0)
-  assert.deepEqual(reads, ['/api/v1/media/photo/content'])
+  assert.deepEqual(reads, [new URL(content).pathname])
   assert.equal(await page.evaluate(async url => (await fetch(url, { cache: 'no-store' })).status, content), 401)
 }
 
@@ -539,7 +605,8 @@ async function exercise({ port, certificate, setup, item, box, room, revision, t
     }
     if (attach) {
       assert(!transfer && !photo)
-      await attachPhoto(page, origin, item, revision, attach, photoReads, writes)
+      if (attach.upload) await uploadPhoto(page, origin, item, revision, photoReads, writes)
+      else await attachPhoto(page, origin, item, revision, attach, photoReads, writes)
       await context.close()
       return
     }

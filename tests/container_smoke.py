@@ -2,6 +2,7 @@
 """Opt-in local container smoke test using only disposable synthetic data.
 
 Pass one local image, or two (previous then candidate) for a same-schema round trip.
+Use --browser --upload for a reviewed PNG upload instead of offline seeding.
 Use --photo only with images supporting authenticated original reads.
 Use --recovery with an absolute trusted CLI path and one matching image.
 This never uses the repository's data directory or an existing Compose project.
@@ -147,7 +148,7 @@ def seed_photo(data):
     return png
 
 
-def prepare_recovery(binary, root, source):
+def prepare_recovery(binary, root, source, *, uploaded):
     # Host maintenance only. Keep the key, GnuPG home, encrypted copy and
     # read-only checkpoint outside both service mounts.
     home, keys, destination = root / "gnupg", root / "keys", root / "copy"
@@ -168,7 +169,7 @@ def prepare_recovery(binary, root, source):
 
     def check_media(report):
         expect(report["original_references"] == 1 and report["owner_links"] == 1
-               and report["thumbnail_references"] == 0, "unexpected recovery media claims")
+               and report["thumbnail_references"] == int(uploaded), "unexpected recovery media claims")
 
     snapshot = offline("snapshot", "--database", source / "homebox.sqlite", "--confirm", "DATABASE_ONLY")
     expect(snapshot["media_rows"] == 1 and snapshot["pending_media_objects"] == 0, "unexpected snapshot")
@@ -331,11 +332,21 @@ def placed_unit(page, item_id, box_id, serial):
     return unit
 
 
-def photo_link(page, item_id, media_revision, digest):
+def uploaded_photo(page):
+    expect(page["next_cursor"] is None and len(page["data"]) == 1, "expected one uploaded photo")
+    media = page["data"][0]
+    expect(re.fullmatch(r"[A-Za-z0-9_-]{1,128}", media["id"]) and media["id"] != "photo"
+           and media["revision"] == 2 and media["verification"] == "verified" and media["mime_type"] == "image/png"
+           and (media["width"], media["height"]) == (64, 48) and 0 < media["bytes"] <= 32 * 1024 * 1024
+           and re.fullmatch(r"[a-f0-9]{64}", media["sha256"]), "unexpected uploaded photo")
+    return media
+
+
+def photo_link(page, item_id, media_revision, digest, media_id="photo"):
     expect(page["next_cursor"] is None and len(page["data"]) == 1, "unexpected photo membership")
     row = page["data"][0]
     expect(row["id"] and row["revision"] == 1 and row["owner_type"] == "item" and row["owner_id"] == item_id
-           and row["media_id"] == row["media"]["id"] == "photo" and row["media"]["revision"] == media_revision + 1
+           and row["media_id"] == row["media"]["id"] == media_id and row["media"]["revision"] == media_revision + 1
            and row["media"]["sha256"] == digest and row["is_cover"] is False and row["sort_order"] == 0
            and row["description"] == "", "unexpected photo or Item link")
     return row
@@ -355,7 +366,10 @@ def browser_locations(page):
     return room, box
 
 
-def main(image, candidate=None, *, photo=False, recovery=None, shell=False, browser=False):
+def main(image, candidate=None, *, photo=False, recovery=None, shell=False, browser=False, upload=False):
+    if upload:
+        expect(browser and not photo, "upload requires --browser without offline --photo seeding")
+        photo = True
     if browser:
         expect(candidate is None, "browser verification requires a single matching image")
     if recovery is not None:
@@ -387,7 +401,7 @@ def main(image, candidate=None, *, photo=False, recovery=None, shell=False, brow
             "HOMEBOX_UID": str(os.geteuid()), "HOMEBOX_GID": str(os.getegid()),
             "HOMEBOX_DATA_DIR": str(data), "HOMEBOX_TLS_DIR": str(tls),
             "HOMEBOX_BIND_IP": "127.0.0.1", "HOMEBOX_PORT": str(port),
-            "HOMEBOX_PUBLIC_ORIGIN": origin,
+            "HOMEBOX_PUBLIC_ORIGIN": origin, "HOMEBOX_MEDIA_UPLOADS": "true" if upload else "false",
         })
         run([
             "openssl", "req", "-x509", "-newkey", "rsa:2048", "-noenc", "-days", "1",
@@ -422,7 +436,7 @@ def main(image, candidate=None, *, photo=False, recovery=None, shell=False, brow
             schema = migrated["migration"]["to_version"]
             check_database(migrated["database"], schema)
             mounted_db = database_identity(data)
-            png = seed_photo(data) if photo else None
+            png = seed_photo(data) if photo and not upload else None
 
             def verify_storage(details):
                 check_mounts(details["Mounts"], data, tls)
@@ -513,7 +527,8 @@ def main(image, candidate=None, *, photo=False, recovery=None, shell=False, brow
                     expect(response.status == expected_status, f"{method} {path} returned {response.status}, expected {expected_status}")
                     if path == content and expected_status == 200:
                         expect(response.headers.get("Content-Type") == "image/png" and
-                               response.headers.get("Content-Length") == str(len(png)) and raw == png,
+                               response.headers.get("Content-Length") == str(byte_count) and len(raw) == byte_count
+                               and hashlib.sha256(raw).hexdigest() == digest and (upload or raw == png),
                                "unexpected original bytes or type")
                         expect(response.headers.get("Cache-Control") == "no-store" and
                                response.headers.get("X-Content-Type-Options") == "nosniff" and
@@ -572,7 +587,7 @@ def main(image, candidate=None, *, photo=False, recovery=None, shell=False, brow
                 verify_storage(inspect())
 
             def read_link():
-                return photo_link(request("GET", membership), item["id"], media["revision"], digest)
+                return photo_link(request("GET", membership), item["id"], 1, digest, media_id)
 
             def verify_photo():
                 row = read_link()
@@ -580,28 +595,40 @@ def main(image, candidate=None, *, photo=False, recovery=None, shell=False, brow
                 expect(request("GET", content) == json.dumps(str(row["media"]["revision"])), "photo revision mismatch")
 
             if photo:
-                digest = hashlib.sha256(png).hexdigest()
                 if browser:
-                    # Reopen the unlinked fixture and completed receipt before a fresh mobile login.
+                    # Start the photo journey in a fresh request window after the Stock receipt.
                     restart_service()
                 current = request("GET", f"/api/v1/items/{item['id']}")
-                media = request("GET", "/api/v1/media/photo")
-                if browser:
-                    expect(current["revision"] == item["revision"] and media["revision"] == 1
-                           and media["sha256"] == digest, "unexpected attachment sources after restart")
+                if upload:
+                    empty = request("GET", "/api/v1/media")
+                    expect(not empty["data"] and empty["next_cursor"] is None, "upload must start without Media")
+                    browser_check(item=item["id"], revision=current["revision"], transfer=False, attach={"upload": True})
+                    media = uploaded_photo(request("GET", "/api/v1/media"))
+                    media_id, digest, byte_count = media["id"], media["sha256"], media["bytes"]
+                    content = f"/api/v1/media/{media_id}/content"
+                    membership = f"/api/v1/media/{media_id}/links"
+                    link = read_link()
+                else:
+                    media_id, digest, byte_count = "photo", hashlib.sha256(png).hexdigest(), len(png)
+                    media = request("GET", "/api/v1/media/photo")
+                    expect(media["revision"] == 1 and media["sha256"] == digest, "unexpected seeded photo")
+                if browser and not upload:
+                    expect(current["revision"] == item["revision"], "unexpected attachment sources after restart")
                     empty = request("GET", membership)
                     expect(empty["data"] == [] and empty["next_cursor"] is None, "photo already linked")
                     browser_check(item=item["id"], revision=current["revision"], transfer=False,
                                   attach={"revision": media["revision"], "digest": digest})
                     link = read_link()
-                else:
+                elif not browser:
                     link = request("POST", membership, payload={"item_id": item["id"], "owner_revision": current["revision"]},
                                    csrf=csrf, revision=media["revision"])
                 request("GET", content, request_origin="https://example.invalid", expected_status=403)
                 verify_photo()
                 expect(request("GET", f"/api/v1/items/{item['id']}")["revision"] == current["revision"] + 1,
                        "attachment did not advance the Item once")
-                if browser:
+                if upload:
+                    print("PASS: Chromium capture review, HTTPS upload and separate Item link without offline seeding")
+                elif browser:
                     print("PASS: explicit Chromium preview, cancelled review and single confirmed Item attachment")
 
             def check_shell():
@@ -686,7 +713,7 @@ def main(image, candidate=None, *, photo=False, recovery=None, shell=False, brow
                 stop()
                 verify_checkpoint = None
                 if restore:
-                    data, verify_checkpoint = prepare_recovery(recovery, root, data)
+                    data, verify_checkpoint = prepare_recovery(recovery, root, data, uploaded=upload)
                     env["HOMEBOX_DATA_DIR"] = str(data)
                     recovered_db = database_identity(data)
                     expect(recovered_db != mounted_db, "recovery reused the source database")
@@ -711,7 +738,7 @@ def main(image, candidate=None, *, photo=False, recovery=None, shell=False, brow
                 fixture = {"transfer": transfer, "item": item["id"], "box": box["id"],
                            "room": room["id"], "revision": item_revision}
                 if photo:
-                    fixture["photo"] = {"link": link["id"], "digest": digest}
+                    fixture["photo"] = {"link": link["id"], "digest": digest, "id": media_id}
                 browser_check(**fixture)
 
             if candidate is not None or recovery is not None or browser:
@@ -776,7 +803,9 @@ def main(image, candidate=None, *, photo=False, recovery=None, shell=False, brow
                 print("NOT VERIFIED: private photo persistence (use --photo with a compatible image)")
             if recovery is None:
                 print("NOT VERIFIED: encrypted recovery (use --recovery with a matching host CLI)")
-            print("NOT VERIFIED: schema changes, other Docker hosts, external HTTPS, upload, off-host recovery, cutover and physical devices")
+            if not upload:
+                print("NOT VERIFIED: upload (use --browser --upload with a compatible image)")
+            print("NOT VERIFIED: schema changes, other Docker hosts, external HTTPS, off-host recovery, cutover and physical devices")
         finally:
             if container_id:
                 run(["docker", "stop", "--time", "15", container_id], env=env, timeout=30, expected=None)
@@ -793,13 +822,16 @@ if __name__ == "__main__":
     browser = args[:1] == ["--browser"]
     if browser:
         args = args[1:]
+    upload = args[:1] == ["--upload"]
+    if upload:
+        args = args[1:]
     recovery = None
     if args[:1] == ["--recovery"] and len(args) == 3:
         recovery, args = args[1], args[2:]
     photo = args[:1] == ["--photo"]
     if photo:
         args = args[1:]
-    if len(args) not in (1, 2) or any(arg.startswith("-") for arg in args):
+    if len(args) not in (1, 2) or any(arg.startswith("-") for arg in args) or upload and (not browser or photo):
         raise SystemExit("usage: python tests/container_smoke.py [--shell] [--browser] ([--photo] LOCAL_IMAGE [LOCAL_CANDIDATE]"
-                         " | --recovery ABSOLUTE_CLI LOCAL_IMAGE)")
-    main(*args, photo=photo, recovery=recovery, shell=shell, browser=browser)
+                         " | --recovery ABSOLUTE_CLI LOCAL_IMAGE | --upload [--recovery ABSOLUTE_CLI] LOCAL_IMAGE)")
+    main(*args, photo=photo, recovery=recovery, shell=shell, browser=browser, upload=upload)
