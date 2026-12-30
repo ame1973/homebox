@@ -84,16 +84,24 @@ class CIConfigurationTests(unittest.TestCase):
         self.assertIsNotNone(target)
         recipe = target.group(1)
         self.assertIn("HOMEBOX_TEST_ARCHIVE_CLI=1", recipe)
+        self.assertIn("HOMEBOX_TEST_SCHEMA33_DIR= ", recipe)
         self.assertIn("-race -p=1 -parallel=1 -count=1 -timeout=5m", recipe)
         selection = re.search(r"-run '([^']+)'", recipe)
         self.assertIsNotNone(selection)
         pattern = re.compile(selection.group(1))
         for package, journeys in {
-            "cmd/homebox": ["TestArchiveEncryptedRoundTrip"],
+            "cmd/homebox": ["TestArchiveEncryptedRoundTrip", "TestMigrateCheckAndRepeatedMigrate",
+                            "TestLegacyMigrationAndSnapshotVerificationCommands", "TestDatabaseOnlySnapshotCommand",
+                            "TestVerifyMediaRequiresSnapshotAndPrivateObjectDirectory"],
             "internal/httpapi": ["TestHoldingsHTTPAllThirteenOperationsThroughVerifiedTLSAndFreshSession",
                                  "TestBarcodeSearchHTTPThroughVerifiedTLS", "TestUnitIdentifiersHTTPThroughVerifiedTLS",
-                                 "TestMediaContentThroughTLSAfterReopen"],
-            "internal/store": ["TestVerifyArchiveMediaCLI"],
+                                 "TestMediaContentThroughTLSAfterReopen", "TestMediaUploadHTTPFrozenReceiptsAfterReopen"],
+            "internal/store": ["TestVerifyArchiveMediaCLI", "TestInventoryUpgradeFromSerialIndexPredecessor",
+                               "TestChecksumChangesMissingEntriesAndNewerSchemasAreRejected",
+                               "TestAllPendingMigrationsRollbackWithTheirChecksumRows",
+                               "TestMediaUpgradePreservesLegacyClaimsSharedLinksCountersAndFrozenBytes",
+                               "TestMediaUpgradeRejectsIgnoredBackfillAndLedgerWrites",
+                               "TestMediaUpgradeRejectsInvalidLegacyAuthorityWithoutCommittingAnyPrefix"],
         }.items():
             self.assertIn("./" + package, recipe)
             tests = {name for path in (ROOT / "server" / package).glob("*_test.go")

@@ -323,6 +323,8 @@ These observations are not allocated disk blocks, a space reservation, a filesys
 
 For a bounded daily backend check, run `make test-go-core` from the repository root on a Linux development host with a local race-capable Go toolchain, cached modules and `/usr/bin/gpg`. The target runs selected login, location, inventory, identifier, media and recovery tests, including the [synthetic recovery drill](#synthetic-recovery-drill). It uses disposable data, disables Go module downloads through the proxy, runs one package at a time with one parallel test slot and sets a five-minute test timeout per package. It does not use a live database or an operator's backup.
 
+The daily check also exercises the schema 33 → 34 inventory upgrade, rejection of missing or changed migration checksums and newer schemas, rollback of pending migrations, and preservation of shared links during legacy Media upgrades. It covers the migration, snapshot and private media verification CLI boundaries. It clears `HOMEBOX_TEST_SCHEMA33_DIR` for this run so the upgrade case cannot export a fixture outside its test directory. Use the separate [Compose drill](container.md) to test the container upgrade.
+
 This focused check excludes the 5,000-Item / 15,000-Media snapshot fixture. It is not a substitute for the full checks below, browser tests, Docker drills or off-host recovery verification.
 
 ```sh

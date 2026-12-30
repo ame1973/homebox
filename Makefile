@@ -16,9 +16,9 @@ test-contracts:
 .PHONY: test-go-core
 test-go-core:
 	@test -x /usr/bin/gpg || { echo 'The synthetic recovery drill requires /usr/bin/gpg.' >&2; exit 1; }
-	GOMAXPROCS=2 GOTOOLCHAIN=local GOPROXY=off HOMEBOX_TEST_ARCHIVE_CLI=1 \
+	GOMAXPROCS=2 GOTOOLCHAIN=local GOPROXY=off HOMEBOX_TEST_ARCHIVE_CLI=1 HOMEBOX_TEST_SCHEMA33_DIR= \
 		go -C server test -mod=readonly -race -p=1 -parallel=1 -count=1 -timeout=5m \
-		-run '^Test(HTTPLogin|AuthError|LocationHTTP|LocationContentsHTTP|LocationSummaryHTTP|Inventory|HoldingsHTTP|BarcodeSearch|UnitIdentifiersHTTP|UnitLookupHTTP|MediaContent|MediaRecoveryStatusHTTP|MediaUpload|VerifyArchive|DrillMember|Snapshot|Archive|CopyArchive|StageArchive)' \
+		-run '^Test(HTTPLogin|AuthError|LocationHTTP|LocationContentsHTTP|LocationSummaryHTTP|Inventory|HoldingsHTTP|BarcodeSearch|UnitIdentifiersHTTP|UnitLookupHTTP|MediaContent|MediaRecoveryStatusHTTP|MediaUpload|MediaUpgrade|MigrateCheck|LegacyMigration|ChecksumChanges|AllPendingMigrations|DatabaseOnlySnapshot|VerifyMediaRequires|VerifyArchive|DrillMember|Snapshot|Archive|CopyArchive|StageArchive)' \
 		./cmd/homebox ./internal/httpapi ./internal/store
 
 # Keep package processes separate and partition Store cases without disabling
