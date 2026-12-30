@@ -97,6 +97,46 @@ async function lookupExistingMedia(page: Page, id: string) {
   await expect(page.getByRole('heading', { name: messages.media.selectedMedia })).toBeVisible()
 }
 
+test.describe('managed uploads', () => {
+  test.use({ mediaUploads: true, applicationDatabaseFixture: undefined })
+
+  test('uploads a PNG through the SDK and previews the separately linked original after restart', async ({ page, application }) => {
+    await provision(page, application)
+    const item = await page.request.post('/api/v1/items', { headers: await writeContext(page, application.url), data: { name: '測試照片' } })
+    expect(item.status()).toBe(200)
+    const { id, revision } = await item.json()
+    const headers = await writeContext(page, application.url)
+    await page.goto('/')
+    const image = await page.evaluate(async ({ csrfToken, idempotencyKey }) => {
+      const modulePath = '/assets/media-sdk.js', api = await import(modulePath)
+      const canvas = document.createElement('canvas')
+      canvas.width = 12; canvas.height = 8
+      const ctx = canvas.getContext('2d')!
+      ctx.fillStyle = '#e05020'; ctx.fillRect(0, 0, 12, 8)
+      const file = await new Promise<Blob>((resolve, reject) => canvas.toBlob(blob => blob ? resolve(blob) : reject(new Error('PNG encoding failed')), 'image/png'))
+      return api.uploadMedia(file, { csrfToken, idempotencyKey, signal: new AbortController().signal })
+    }, { csrfToken: headers['X-CSRF-Token'], idempotencyKey: headers['Idempotency-Key'] })
+    expect(image).toMatchObject({ width: 12, height: 8, verification: 'verified', mime_type: 'image/png', revision: 1 })
+    const links = `/api/v1/media/${image.id}/links`
+    expect((await (await page.request.get(links)).json()).data).toEqual([])
+    const attach = await page.request.post(links, { headers: await writeContext(page, application.url, image.revision),
+      data: { item_id: id, owner_revision: revision, description: '測試原圖' } })
+    expect(attach.status()).toBe(200)
+    const link = await attach.json()
+    await page.goto('about:blank')
+    await application.restart()
+    await page.goto(`/photos?owner_type=item&owner_id=${id}`)
+    await page.getByRole('button', { name: `${messages.media.preview} ${JSON.stringify(link.id)}`, exact: true }).click()
+    const preview = page.getByRole('img', { name: '測試原圖' })
+    expect(await preview.evaluate(async (img: HTMLImageElement) => {
+      await img.decode()
+      const ctx = document.createElement('canvas').getContext('2d')!
+      ctx.drawImage(img, 0, 0)
+      return [img.naturalWidth, img.naturalHeight, ...ctx.getImageData(0, 0, 1, 1).data]
+    })).toEqual([12, 8, 224, 80, 32, 255])
+  })
+})
+
 test('sends one browser multipart file to a stubbed upload without its original name or an invented proof', async ({ page, application }) => {
   await provision(page, application)
   const headers = await writeContext(page, application.url)

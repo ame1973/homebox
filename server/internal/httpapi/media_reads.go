@@ -60,8 +60,7 @@ func mediaLinkRoute(path string) (string, bool) {
 // unlinking change reviewed metadata only; uploads and file storage remain separate.
 func (a *authAPI) serveMediaReads(w http.ResponseWriter, r *http.Request, requestID string) bool {
 	route, id := mediaReadRoute(r.URL.Path)
-	// POST /media is the separately contracted upload, which is not implemented.
-	if route == "global" && r.Method == http.MethodPost {
+	if route == "global" && r.Method == http.MethodPost && !a.mediaUploads {
 		return false
 	}
 	linkID, linkRoute := mediaLinkRoute(r.URL.Path)
@@ -75,7 +74,7 @@ func (a *authAPI) serveMediaReads(w http.ResponseWriter, r *http.Request, reques
 	if route != "" {
 		methods = append(methods, http.MethodGet)
 	}
-	if route == "membership" || route == "identity-membership" {
+	if route == "membership" || route == "identity-membership" || route == "global" && a.mediaUploads {
 		methods = append(methods, http.MethodPost)
 	}
 	if linkRoute || route == "owner" {
@@ -110,6 +109,10 @@ func (a *authAPI) serveMediaReads(w http.ResponseWriter, r *http.Request, reques
 		}
 	}
 	token, _ := sessionToken(r)
+	if route == "global" && r.Method == http.MethodPost {
+		a.serveMediaUpload(w, r, requestID, token)
+		return true
+	}
 	if r.Method == http.MethodPost || r.Method == http.MethodPatch || r.Method == http.MethodDelete {
 		revision, _, ok := resourceRevision(w, r, requestID, true)
 		if !ok {

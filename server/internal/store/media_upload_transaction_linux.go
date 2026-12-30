@@ -69,7 +69,9 @@ func (library *MediaLibrary) uploadStagedMediaGuarded(ctx context.Context, token
 	}
 
 	preserveStages := false
-	original, err := newAnonymousMediaStage(ctx, stagingDir, maxMediaStageBytes)
+	// Re-encoding (especially WebP to PNG) can expand a valid input. Do not
+	// publish a new original beyond the authenticated reader's byte ceiling.
+	original, err := newAnonymousMediaStage(ctx, stagingDir, mediaimage.MaxInputBytes)
 	if err != nil {
 		return Media{}, err
 	}
@@ -103,6 +105,9 @@ func (library *MediaLibrary) uploadStagedMediaGuarded(ctx context.Context, token
 	}()
 
 	image, preview, err := mediaimage.SanitizeWithThumbnail(ctx, raw, mime, original, thumbnail, mediaimage.Limits{})
+	if errors.Is(err, errMediaStageTooLarge) {
+		return Media{}, mediaimage.ErrTooLarge
+	}
 	if err != nil {
 		return Media{}, err
 	}

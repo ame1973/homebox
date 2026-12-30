@@ -123,7 +123,20 @@ func serve(ctx context.Context, args []string, stdout, stderr io.Writer) (finalE
 	if err != nil {
 		return err
 	}
-	handler, err := httpapi.New(httpapi.Config{Assets: root.FS(), Auth: auth, PublicOrigin: *origin, TrustedProxies: proxies})
+	cfg := httpapi.Config{Assets: root.FS(), Auth: auth, PublicOrigin: *origin, TrustedProxies: proxies}
+	switch os.Getenv("HOMEBOX_MEDIA_UPLOADS") {
+	case "", "false":
+	case "true":
+		// Store.Close owns worker shutdown, after the handler drain below.
+		cfg.MediaFiles, err = db.StartMediaFiles(ctx, auth)
+		if err != nil {
+			return errors.New("cannot start private media storage; check the data mount and ownership")
+		}
+		cfg.MediaUploads = true
+	default:
+		return errors.New("HOMEBOX_MEDIA_UPLOADS must be true or false")
+	}
+	handler, err := httpapi.New(cfg)
 	if err != nil {
 		return err
 	}

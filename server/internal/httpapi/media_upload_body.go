@@ -7,11 +7,48 @@ import (
 	"mime"
 	"mime/multipart"
 	"net/http"
+	"strconv"
 
 	"homebox/internal/mediaimage"
+	"homebox/internal/store"
 )
 
 const mediaUploadBodyLimit = mediaimage.MaxInputBytes + (64 << 10)
+
+func (a *authAPI) serveMediaUpload(w http.ResponseWriter, r *http.Request, requestID, token string) {
+	if len(r.Header.Values("If-Match")) != 0 {
+		writeError(w, http.StatusBadRequest, "INVALID_REVISION", "Upload is independent of owner and Media revisions.", requestID)
+		return
+	}
+	// Check the coordinator belongs to this Auth and Store before reading any
+	// multipart bytes. Publication revalidates the session in its transaction.
+	status, err := a.auth.ReadMediaRecoveryStatus(r.Context(), token, a.mediaFiles)
+	if err != nil || status.Phase != "idle" && status.Phase != "queued" && status.Phase != "running" {
+		if errors.Is(err, store.ErrAuthentication) || errors.Is(err, store.ErrPasswordChangeRequired) {
+			writeAuthError(w, err, requestID)
+		} else {
+			writeError(w, http.StatusServiceUnavailable, "SERVICE_UNAVAILABLE", "Private media storage is unavailable.", requestID)
+		}
+		return
+	}
+	key := r.Header.Get("Idempotency-Key")
+	processMediaUpload(w, r, requestID, func(file []byte, mime string) {
+		image, err := a.mediaFiles.Upload(r.Context(), token, key, mime, file)
+		switch {
+		case errors.Is(err, mediaimage.ErrTooLarge):
+			writeError(w, http.StatusRequestEntityTooLarge, "BODY_TOO_LARGE", "Image exceeds supported limits.", requestID)
+		case errors.Is(err, mediaimage.ErrUnsupported):
+			writeError(w, http.StatusUnsupportedMediaType, "UNSUPPORTED_MEDIA_TYPE", "Unsupported image format.", requestID)
+		case errors.Is(err, mediaimage.ErrInvalid):
+			writeError(w, http.StatusUnprocessableEntity, "VALIDATION_ERROR", "Invalid image content.", requestID)
+		case err != nil:
+			writeMediaError(w, err, requestID)
+		default:
+			w.Header().Set("ETag", strconv.Quote(strconv.FormatInt(image.Revision, 10)))
+			writeJSON(w, image)
+		}
+	})
+}
 
 // processMediaUpload is not a route or an authorization check. Call only after
 // admission, including authorization. The consumer must finish all work

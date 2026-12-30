@@ -11,8 +11,9 @@ export type Application = { url: string; restart: () => Promise<void>; restartFr
 
 // Private per-test stores avoid sharing a setup token/account/rate window across
 // viewports or bypassing the production limiter with a test-only HTTP endpoint.
-export const test = base.extend<{ application: Application; applicationDatabaseFixture: { prepare: (database: string) => void; privateMedia?: boolean } | undefined }, { homeboxBinary: string; applicationWebDirectory: string }>({
+export const test = base.extend<{ application: Application; mediaUploads: boolean; applicationDatabaseFixture: { prepare: (database: string) => void; privateMedia?: boolean } | undefined }, { homeboxBinary: string; applicationWebDirectory: string }>({
   applicationDatabaseFixture: [undefined, { option: true }],
+  mediaUploads: [false, { option: true }],
   applicationWebDirectory: [fileURLToPath(new URL('../../dist', import.meta.url)), { scope: 'worker' }],
   homeboxBinary: [async ({ browserName }, provideFixture) => {
     const directory = mkdtempSync(join(tmpdir(), `homebox-auth-${browserName}-binary-`))
@@ -22,7 +23,7 @@ export const test = base.extend<{ application: Application; applicationDatabaseF
       await provideFixture(binary)
     } finally { rmSync(directory, { recursive: true, force: true }) }
   }, { scope: 'worker' }],
-  application: async ({ homeboxBinary, applicationWebDirectory, applicationDatabaseFixture }, provideFixture) => {
+  application: async ({ homeboxBinary, applicationWebDirectory, applicationDatabaseFixture, mediaUploads }, provideFixture) => {
     const directory = mkdtempSync(join(tmpdir(), 'homebox-auth-browser-'))
     const source = applicationDatabaseFixture?.privateMedia ? join(directory, 'private-data') : directory
     const original = join(source, 'homebox.sqlite')
@@ -45,7 +46,9 @@ export const test = base.extend<{ application: Application; applicationDatabaseF
       const expires = typeof metadata === 'object' && metadata !== null && 'expires_at' in metadata ? metadata.expires_at : undefined
       if (typeof expires !== 'string') throw new Error('Invalid private bootstrap metadata')
       function start(port: string) {
-        const server = spawn(homeboxBinary, ['serve', '--listen', `127.0.0.1:${port}`, '--database', database, '--web-dir', applicationWebDirectory], { stdio: ['ignore', 'pipe', 'pipe'] })
+        const server = spawn(homeboxBinary, ['serve', '--listen', `127.0.0.1:${port}`, '--database', database, '--web-dir', applicationWebDirectory], {
+          stdio: ['ignore', 'pipe', 'pipe'], env: { ...process.env, HOMEBOX_MEDIA_UPLOADS: String(mediaUploads) },
+        })
         child = server
         server.stderr.resume()
         return new Promise<{ public_origin: string }>((resolve, reject) => {

@@ -28,6 +28,7 @@ type Config struct {
 	Assets         fs.FS
 	Auth           *store.Auth
 	MediaFiles     *store.MediaFiles
+	MediaUploads   bool // Explicit opt-in; a status-only owner must not enable uploads.
 	PublicOrigin   string
 	TrustedProxies []netip.Prefix
 }
@@ -44,6 +45,9 @@ func New(cfg Config) (http.Handler, error) {
 	}
 	if cfg.Auth == nil {
 		return nil, fmt.Errorf("authentication service is required")
+	}
+	if cfg.MediaUploads && cfg.MediaFiles == nil {
+		return nil, fmt.Errorf("media uploads require managed storage")
 	}
 	policy, err := newOriginPolicy(cfg.PublicOrigin, cfg.TrustedProxies)
 	if err != nil {
@@ -81,7 +85,7 @@ func New(cfg Config) (http.Handler, error) {
 	if err != nil {
 		return nil, fmt.Errorf("review service is required: %w", err)
 	}
-	api := &authAPI{assets: assets, auth: cfg.Auth, locations: locations, taxonomy: taxonomy, catalog: catalog, inventory: inventory, purchases: purchases, assetFinance: assetFinance, media: media, reviews: reviews, mediaFiles: cfg.MediaFiles, origin: policy, limiter: newRequestLimiter()}
+	api := &authAPI{assets: assets, auth: cfg.Auth, locations: locations, taxonomy: taxonomy, catalog: catalog, inventory: inventory, purchases: purchases, assetFinance: assetFinance, media: media, reviews: reviews, mediaFiles: cfg.MediaFiles, mediaUploads: cfg.MediaUploads, origin: policy, limiter: newRequestLimiter()}
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		requestID := rand.Text()
 		w.Header().Set("X-Request-ID", requestID)

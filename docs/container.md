@@ -7,7 +7,9 @@ Docker is the deployment model for HomeBox. Use the same Compose service on a de
 | `HOMEBOX_DATA_DIR` | `/data` | Persistent, writable by the service UID. Holds `homebox.sqlite`, its sidecars and private application data. |
 | `HOMEBOX_TLS_DIR` | `/tls` | Read-only. Supply `fullchain.pem`, `key.pem` and `ca.pem` before starting. |
 
-The image supplies `/web`. Keep photos, recovery keys and backups out of the web root. HomeBox manages private media under `/data/homebox.sqlite.media` alongside the database. Preserve the entire data mount; no separate source-photo mount is required. This configuration does not enable uploads.
+The image supplies `/web`. Keep photos, recovery keys and backups out of the web root. HomeBox manages private media under `/data/homebox.sqlite.media` alongside the database. Preserve the entire data mount; no separate source-photo mount is required. Uploads are disabled by default.
+
+To enable the [private upload API](media.md#private-photo-upload), set `HOMEBOX_MEDIA_UPLOADS=true` in the Compose environment and recreate the service. Use only a private local data mount supporting Linux anonymous staging (`O_TMPFILE`), hard links, advisory locking and durable sync. The service opens the database-bound media store and starts audited recovery before reporting readiness. If opening the store fails, do not replace ownership markers or remove files to force startup. Check the mount, UID and backup first. Set `HOMEBOX_MEDIA_UPLOADS=false` and recreate to disable intake and the worker without deleting stored photos or disabling verified reads. Review pending stages before backup. The capture screen does not yet submit uploads.
 
 ## Validation status
 

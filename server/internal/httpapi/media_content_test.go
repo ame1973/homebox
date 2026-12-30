@@ -26,7 +26,7 @@ import (
 )
 
 // Exercise the internal handoff only in the disposable private fixture.
-// Starting the managed service must not enable a public upload route.
+// A status-only handler must not enable uploads just because it has a worker.
 func stageLinkedWebP(t *testing.T, handler http.Handler, files *store.MediaFiles, cookie *http.Cookie, csrf string) (store.Media, store.MediaLink) {
 	t.Helper()
 	owner := catalogReply(t, respond(handler, domainRequest(http.MethodPost, "/api/v1/items", `{"name":"Fixture"}`, cookie, csrf, "content-item-key", "")))

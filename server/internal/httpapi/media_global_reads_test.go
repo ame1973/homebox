@@ -135,9 +135,8 @@ func TestGlobalMediaHTTPAdmissionBodyAndQueryLimits(t *testing.T) {
 			t.Fatal("global Media route advertised an unimplemented method")
 		}
 	}
-	// The target upload remains an unimplemented protected route, not a GET or
-	// an attachment operation. Its existing admission and 404 are preserved.
-	post := domainRequest(http.MethodPost, path, "", f.cookie, f.csrf, "media-upload-not-implemented", "")
+	// Uploads are opt-in. The disabled route retains its admission and 404.
+	post := domainRequest(http.MethodPost, path, "", f.cookie, f.csrf, "media-upload-disabled", "")
 	expectError(t, respond(f.handler, post), 404, "NOT_FOUND")
 	for _, mutate := range []func(*http.Request){
 		func(r *http.Request) { r.Body = io.NopCloser(strings.NewReader("x")); r.ContentLength = -1 },

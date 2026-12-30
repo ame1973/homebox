@@ -5,6 +5,8 @@ services:
       context: .
       dockerfile: Dockerfile
     user: "${HOMEBOX_UID:?Set a non-root numeric HOMEBOX_UID}:${HOMEBOX_GID:?Set a non-root numeric HOMEBOX_GID}"
+    environment:
+      HOMEBOX_MEDIA_UPLOADS: "${HOMEBOX_MEDIA_UPLOADS:-false}"
     command:
       - serve
       - --require-non-root

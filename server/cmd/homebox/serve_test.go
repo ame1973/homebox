@@ -130,6 +130,25 @@ func requirePrivateWebStartupRejected(t *testing.T, database, web, exposed strin
 	}
 }
 
+func TestServeMediaUploadsRejectsUnsafeStorageBeforeReadiness(t *testing.T) {
+	database, web := serverFixture(t)
+	t.Setenv("HOMEBOX_MEDIA_UPLOADS", "true")
+	if err := os.Mkdir(database+".media", 0o700); err != nil {
+		t.Fatal(err)
+	}
+	unknown := filepath.Join(database+".media", "unclaimed")
+	if err := os.WriteFile(unknown, []byte("retain"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	requirePrivateWebStartupRejected(t, database, web, "")
+	if body, err := os.ReadFile(unknown); err != nil || string(body) != "retain" {
+		t.Fatal("startup changed unclaimed storage")
+	}
+	if _, err := invoke(t, "db", "check", "--database", database); err != nil {
+		t.Fatal("failed media startup retained database ownership", err)
+	}
+}
+
 func TestServeRejectsPrivateDatabaseAndMediaWebOverlap(t *testing.T) {
 	database, web := serverFixture(t)
 	directory := filepath.Dir(database)

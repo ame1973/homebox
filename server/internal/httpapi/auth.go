@@ -26,6 +26,7 @@ type authAPI struct {
 	media        *store.MediaLibrary
 	reviews      *store.Reviews
 	mediaFiles   *store.MediaFiles
+	mediaUploads bool
 	origin       originPolicy
 	limiter      *requestLimiter
 }
