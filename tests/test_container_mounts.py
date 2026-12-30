@@ -7,8 +7,25 @@ import unittest
 
 from tests.container_smoke import (
     PUBLIC_FILES, browser_item, browser_locations, check_balances, check_mounts, check_replacement, check_shell_html, database_identity,
-    check_uploaded_set, photo_link, placed_unit, seed_photo, shared_barcode, shell_entries, uploaded_photo, verification_delay,
+    check_upgrade, check_uploaded_set, photo_link, placed_unit, seed_photo, shared_barcode, shell_entries, uploaded_photo, verification_delay,
 )
+
+
+class UpgradeTests(unittest.TestCase):
+    def test_requires_the_exact_transition_and_local_snapshot(self):
+        report = dict(from_version=33, to_version=34, legacy_adopted=False,
+                      backup_path="/data/migration-backups/migration-123.sqlite", backup_sha256="0" * 64)
+        with tempfile.TemporaryDirectory() as root:
+            data = Path(root)
+            for change in (dict(from_version=0), dict(from_version=34), dict(to_version=35), dict(legacy_adopted=True),
+                           dict(backup_path="/data/homebox.sqlite"), dict(backup_path="/data/migration-backups/../migration-123.sqlite")):
+                with self.subTest(change=change), self.assertRaises(AssertionError):
+                    check_upgrade(dict(report, **change), data, ())
+            folder = data / "migration-backups"
+            folder.mkdir(mode=0o700)
+            (folder / "migration-123.sqlite").write_bytes(b"different snapshot")
+            with self.assertRaisesRegex(AssertionError, "snapshot changed"):
+                check_upgrade(report, data, ())
 
 
 class VerificationDelayTests(unittest.TestCase):

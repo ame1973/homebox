@@ -6,6 +6,7 @@ Use --browser --upload for a reviewed PNG upload instead of offline seeding.
 Use --upload with two images for one authenticated API upload per image.
 Use --photo only with images supporting authenticated original reads.
 Use --recovery with an absolute trusted CLI path and one matching image.
+Use --upgrade with a schema-34 image and cached Go dependencies for a schema-33 fixture.
 This never uses the repository's data directory or an existing Compose project.
 """
 
@@ -394,7 +395,73 @@ def browser_locations(page):
     return room, box
 
 
-def main(image, candidate=None, *, photo=False, recovery=None, shell=False, browser=False, upload=False):
+def schema33_inventory(path):
+    db = sqlite3.connect(path.as_uri() + "?mode=ro", uri=True)
+    try:
+        expect(db.execute("SELECT max(version) FROM schema_migrations").fetchone() == (33,), "expected schema 33")
+        rows = db.execute("""SELECT room.id, box.id, s.item_id, u.item_id, u.id, u.asset_code
+            FROM locations room JOIN locations box ON box.parent_id=room.id
+            JOIN stock_balances s ON s.location_id=box.id JOIN item_units u ON u.location_id=box.id
+            WHERE room.code='ROOM' AND box.code='BOX' AND s.quantity_base=1500 AND u.serial_number='0007-Camera'""").fetchall()
+        expect(len(rows) == 1 and all(rows[0]), "unexpected schema-33 inventory")
+        return rows[0]
+    finally:
+        db.close()
+
+
+def prepare_upgrade(root, data, cli, env):
+    fixture = root / "schema33"
+    run(["go", "-C", str(ROOT / "server"), "test", "-mod=readonly", "-p=1", "-parallel=1", "-count=1",
+         "-timeout=90s", "-run", "^TestInventoryUpgradeFromSerialIndexPredecessor$", "./internal/store"],
+        env=dict(env, HOMEBOX_TEST_SCHEMA33_DIR=str(fixture), GOMAXPROCS="2", GOTOOLCHAIN="local", GOPROXY="off"), timeout=120)
+    source, = fixture.glob("migration-*.sqlite")
+    expected = schema33_inventory(source)
+    with source.open("rb") as src, (data / "homebox.sqlite").open("xb") as dest:
+        os.fchmod(dest.fileno(), 0o600)
+        shutil.copyfileobj(src, dest)
+    identity = database_identity(data)
+    refused = run(cli, env=env, expected=None)
+    expect(refused.returncode != 0 and "explicit database migration is required" in refused.stderr,
+           "serving did not require explicit migration")
+    expect(schema33_inventory(data / "homebox.sqlite") == expected, "serve changed the old inventory")
+    return identity, expected
+
+
+def check_upgrade(report, data, expected):
+    expect(report["from_version"] == 33 and report["to_version"] == 34 and report["legacy_adopted"] is False,
+           "expected a checksummed schema 33 to 34 upgrade")
+    path = report["backup_path"]
+    expect(re.fullmatch(r"/data/migration-backups/migration-[0-9]+\.sqlite", path), "unexpected migration snapshot path")
+    snapshot = data / "migration-backups" / Path(path).name
+    expect(hashlib.sha256(snapshot.read_bytes()).hexdigest() == report["backup_sha256"]
+           and schema33_inventory(snapshot) == expected, "migration snapshot changed")
+
+
+def verify_upgraded_inventory(request, expected, quantity, revision):
+    room, box, stock, camera, unit_id, asset_code = expected
+    request("POST", "/api/v1/auth/login", payload={"username": "家中管理員", "password": "new correct horse battery staple"})
+    csrf = request("GET", "/api/v1/auth/csrf")["token"]
+    parent = request("GET", f"/api/v1/locations/{room}")
+    child = request("GET", f"/api/v1/locations/{box}")
+    expect(parent["id"] == room and parent["code"] == "ROOM" and parent["parent_id"] is None
+           and child["id"] == box and child["code"] == "BOX" and child["parent_id"] == room, "upgraded hierarchy changed")
+    unit = placed_unit(request("GET", f"/api/v1/items/{camera}/units"), camera, box, "0007-Camera")
+    expect(unit["id"] == unit_id and unit["asset_code"] == asset_code, "upgraded Unit identity changed")
+    matches = request("POST", "/api/v1/search/unit-identifiers", csrf=csrf, payload={"value": "0007-Camera"})
+    expect(matches["next_cursor"] is None and len(matches["data"]) == 1, "expected one upgraded serial match")
+    match = matches["data"][0]
+    expect(match["unit_id"] == unit_id and match["item_id"] == camera and match["location_id"] == box
+           and match["serial_number_match"] is True, "serial lookup did not resolve the retained Unit")
+    check_balances(request("GET", f"/api/v1/inventory?item_id={stock}"), stock, {box: (quantity, revision)})
+    owner = request("GET", f"/api/v1/items/{stock}")
+    expect(owner["id"] == stock and owner["name"] == "Flour" and owner["revision"] == revision + 1,
+           "unexpected upgraded Item or revision")
+    return csrf, owner
+
+
+def main(image, candidate=None, *, photo=False, recovery=None, shell=False, browser=False, upload=False, upgrade=False):
+    if upgrade:
+        expect(not (candidate or photo or recovery or browser or upload), "upgrade requires one image and inventory only")
     pair_upload = upload and candidate is not None
     if upload:
         expect((browser or pair_upload) and not photo, "upload requires a browser or two images, without --photo")
@@ -461,10 +528,20 @@ def main(image, candidate=None, *, photo=False, recovery=None, shell=False, brow
             expect(root_run.returncode != 0 and "non-root" in root_run.stderr, "root serving was not rejected")
             cli = [*compose, "run", "--rm", "-T", "--no-deps", "--pull", "never", "homebox"]
             database = ["--database", "/data/homebox.sqlite"]
+            if upgrade:
+                original_db, retained = prepare_upgrade(root, data, cli, env)
             migrated = json.loads(run([*cli, "db", "migrate", *database], env=env, timeout=120).stdout)
             schema = migrated["migration"]["to_version"]
             check_database(migrated["database"], schema)
             mounted_db = database_identity(data)
+            if upgrade:
+                expect(mounted_db == original_db, "upgrade replaced the mounted database")
+                check_upgrade(migrated["migration"], data, retained)
+                snapshot = migrated["migration"]["backup_path"]
+                verified = run([*cli, "db", "verify-snapshot", "--snapshot", snapshot], env=env)
+                expect(json.loads(verified.stdout) == {"verified": True}, "snapshot verification failed")
+                check_database(json.loads(run([*cli, "db", "check", *database], env=env).stdout), 34)
+                print("PASS: old schema refused at startup, offline 33 to 34 upgrade and verified database snapshot")
             png = seed_photo(data) if photo and not upload else None
 
             def verify_storage(details):
@@ -474,9 +551,10 @@ def main(image, candidate=None, *, photo=False, recovery=None, shell=False, brow
             if candidate is not None:
                 reject_newer_schema(cli, env, data, schema)
                 print("PASS: prior image rejected a synthetic newer ledger without downgrading it")
-            delivery = run([*cli, "auth", "bootstrap", *database, "--output", "/data/bootstrap.token"], env=env)
-            token = (data / "bootstrap.token").read_text().strip()
-            expect(bool(token), "bootstrap token was not created")
+            if not upgrade:
+                delivery = run([*cli, "auth", "bootstrap", *database, "--output", "/data/bootstrap.token"], env=env)
+                token = (data / "bootstrap.token").read_text().strip()
+                expect(bool(token), "bootstrap token was not created")
 
             def inspect():
                 result = run(["docker", "inspect", container_id], env=env)
@@ -627,7 +705,29 @@ def main(image, candidate=None, *, photo=False, recovery=None, shell=False, brow
                         diagnostic = "Container browser failed; check locked Node, dependencies and Chromium"
                     raise RuntimeError(diagnostic)
 
+            def restart_service():
+                run([*compose, "restart", "homebox"], env=env, timeout=90)
+                wait_healthy()
+                verify_storage(inspect())
+
             require_anonymous_rejection()
+            if upgrade:
+                csrf, owner = verify_upgraded_inventory(request, retained, 1500, 1)
+                request("POST", "/api/v1/stock/consume", csrf=csrf, revision=owner["revision"], payload={
+                    "item_id": owner["id"], "source_location_id": retained[1], "quantity_base": 125,
+                })
+                restart_service()
+                cookies.clear()
+                require_anonymous_rejection()
+                verify_upgraded_inventory(request, retained, 1375, 2)
+                version = request("GET", "/api/v1/system/version")
+                expect(version["schema_version"] == schema, "unexpected schema after restart")
+                if shell:
+                    verify_shell(port, ca, owner["id"], version["web_build_id"])
+                check_upgrade(migrated["migration"], data, retained)
+                print("PASS: HTTPS login, retained serial and hierarchy, 125 g consumption, 1375 g after restart")
+                print("NOT VERIFIED: historical image, downgrade, media, off-host recovery, external trust or cutover")
+                return
             if browser:
                 browser_check(setup={"token": token, "expires": json.loads(delivery.stdout)["expires_at"]})
                 print("PASS: Chromium HTTPS setup, restricted initial session and mandatory password rotation")
@@ -652,11 +752,6 @@ def main(image, candidate=None, *, photo=False, recovery=None, shell=False, brow
 
             if pair_upload:
                 upload_and_attach(item["id"], PREVIOUS_PNG, (64, 48), csrf)
-
-            def restart_service():
-                run([*compose, "restart", "homebox"], env=env, timeout=90)
-                wait_healthy()
-                verify_storage(inspect())
 
             def read_link():
                 return photo_link(request("GET", membership), item["id"], 1, digest, media_id)
@@ -905,6 +1000,9 @@ if __name__ == "__main__":
     shell = args[:1] == ["--shell"]
     if shell:
         args = args[1:]
+    upgrade = args[:1] == ["--upgrade"]
+    if upgrade:
+        args = args[1:]
     browser = args[:1] == ["--browser"]
     if browser:
         args = args[1:]
@@ -918,8 +1016,10 @@ if __name__ == "__main__":
     if photo:
         args = args[1:]
     if (len(args) not in (1, 2) or any(arg.startswith("-") for arg in args)
+            or upgrade and (len(args) != 1 or browser or photo or upload or recovery is not None)
             or upload and (photo or len(args) != (1 if browser else 2))):
         raise SystemExit("usage: python tests/container_smoke.py [--shell] ([--browser] [--photo] LOCAL_IMAGE [LOCAL_CANDIDATE]"
+                         " | --upgrade LOCAL_IMAGE"
                          " | [--browser] --recovery ABSOLUTE_CLI LOCAL_IMAGE | --browser --upload [--recovery ABSOLUTE_CLI] LOCAL_IMAGE"
                          " | --upload PREVIOUS_LOCAL_IMAGE CANDIDATE_LOCAL_IMAGE)")
-    main(*args, photo=photo, recovery=recovery, shell=shell, browser=browser, upload=upload)
+    main(*args, photo=photo, recovery=recovery, shell=shell, browser=browser, upload=upload, upgrade=upgrade)

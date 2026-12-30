@@ -89,6 +89,20 @@ For [local encrypted recovery sets](database.md#create-a-local-encrypted-recover
 
 Before relying on real data or upgrading, establish an encrypted off-host backup and a tested isolated restoration procedure covering every authoritative data type. A database-only pre-migration snapshot is **not** a complete backup. Neither the local packaging command nor the disposable drill below establishes production recovery.
 
+### Rehearse an offline schema 33 to 34 upgrade
+
+On a development host with the local Go toolchain, cached modules, Docker Compose and a reviewed local schema-34 image, run from the repository root:
+
+```sh
+.venv/bin/python -I tests/container_smoke.py --shell --upgrade LOCAL_IMAGE
+```
+
+This inventory-only drill creates a synthetic account, nested locations, a serialized Unit and a 1,500 g Stock receipt using current Go test code on the first 33 checksummed migrations. It copies a consistent database into a fresh private bind mount. It never accepts an existing database or starts a historical service image.
+
+The service must refuse the old schema. The drill runs `db migrate` offline, checks the original database identity, verifies the pre-migration database snapshot and runs `db check`. Over loopback HTTPS it signs in, checks the original location hierarchy, exact serial, asset code and balance, then consumes 125 g. After restart a fresh login must find the same Unit and 1,375 g. The snapshot must still hold the original inventory. `--shell` also checks the paired web build.
+
+This is not a downgrade procedure or proof of an upgrade from a released image. It does not exercise media migration or replace the independent encrypted backup and restore requirement. Do not run an older image against the migrated database.
+
 ### Rehearse same-schema image replacement
 
 Use two reviewed local Linux images, previous first, on a disposable test host. Do not supply a data directory, production credentials or a live Compose project. The test creates its own fixtures. Run from the repository root:

@@ -2,6 +2,7 @@ package store
 
 import (
 	"errors"
+	"os"
 	"path/filepath"
 	"reflect"
 	"testing"
@@ -72,6 +73,16 @@ func TestInventoryUpgradeFromSerialIndexPredecessor(t *testing.T) {
 	}
 	owner := getCatalogItem(t, catalog, token, item.ID)
 	before := domainState(t, old)
+	// The Compose drill requests a separate, consistent synthetic schema-33 copy.
+	// Never publish over an existing directory or touch a supplied database.
+	if dir := os.Getenv("HOMEBOX_TEST_SCHEMA33_DIR"); dir != "" {
+		if !filepath.IsAbs(dir) || os.Mkdir(dir, 0o700) != nil {
+			t.Fatal("expected a new private fixture directory")
+		}
+		if _, _, err := old.snapshot(ctx, dir); err != nil {
+			t.Fatal(err)
+		}
+	}
 	if err := old.Close(); err != nil {
 		t.Fatal(err)
 	}
