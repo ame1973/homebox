@@ -36,6 +36,10 @@ notifications are best effort, not a guarantee that every other tab cleared.
 The status page is not a worker control, a complete queue snapshot, a result
 provenance check, or permission to mutate jobs.
 
+A failed job and a pending suggestion are different records. Use **Settings → AI suggestion records** to inspect a candidate and its Item. Opening a job or inspecting a candidate does not publish its text to the catalog. Avoid copying private diagnostics or candidate text into search: a search term can appear in the URL, browser history and access logs.
+
+The `ai-retained-reads.spec.ts` browser test uses disposable synthetic records and the authenticated Go service before and after restart. It checks a failed job's diagnostic redaction, inspects a pending keyword from a separate completed job, then compares a catalog miss for that keyword with a match for the Item's name. This tests retained data, not worker execution or model provenance.
+
 ## What a page means
 
 Each entry retains its actual job ID, kind and status, nullable Item and Media
