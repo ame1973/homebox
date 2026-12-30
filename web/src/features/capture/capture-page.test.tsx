@@ -6,12 +6,14 @@ import { afterEach, beforeAll, beforeEach, expect, it, vi } from 'vitest'
 import App from '@/App'
 import * as auth from '@/lib/api/auth'
 import { ApiError } from '@/lib/api/client'
+import { fetchMediaRecoveryStatus } from '@/lib/api/media-recovery'
 import { mediaCaptureRoute } from '@/lib/media-navigation'
 import { messages } from '@/lib/messages'
 import { createQueryClient } from '@/lib/query'
 import { notifySessionCleared } from '@/lib/session-lifecycle'
 import { quoteExactText } from '@/lib/text-literal'
 
+vi.mock('@/lib/api/media-recovery', () => ({ fetchMediaRecoveryStatus: vi.fn() }))
 vi.mock('@/lib/api/auth', async (original) => ({ ...await original<typeof import('@/lib/api/auth')>(), fetchAdmin: vi.fn() }))
 vi.mock('@/features/media/model', async (original) => ({ ...await original<typeof import('@/features/media/model')>(), readMediaOwner: vi.fn() }))
 const admin: auth.Admin = { id: 'admin', username: 'owner', must_change_password: false, revision: 2 }
@@ -24,6 +26,7 @@ beforeAll(async () => { await Promise.all([import('./capture-page'), import('@/f
 beforeEach(() => {
   vi.mocked(auth.fetchAdmin).mockReset().mockResolvedValue(admin)
   vi.mocked(readMediaOwner).mockReset()
+  vi.mocked(fetchMediaRecoveryStatus).mockReset().mockResolvedValue({ phase: 'idle', completed: 0, saturated: false, failure: '' })
   acquire.mockReset()
   Object.defineProperty(navigator, 'mediaDevices', { configurable: true, value: { getUserMedia: acquire } })
   Object.defineProperty(navigator, 'onLine', { configurable: true, value: true })
@@ -46,6 +49,7 @@ it('waits for a completed session before exposing a camera gesture and explains 
   vi.mocked(auth.fetchAdmin).mockReturnValueOnce(new Promise((resolve) => { finish = resolve }))
   mount()
   expect(await screen.findByText(messages.capture.checking)).toBeVisible()
+  expect(fetchMediaRecoveryStatus).not.toHaveBeenCalled()
   expect(screen.queryByRole('button', { name: messages.scan.cameraStart })).not.toBeInTheDocument()
   expect(acquire).not.toHaveBeenCalled()
   act(() => { finish(admin) })
@@ -119,8 +123,10 @@ it('retains an exact owner only as a validated scope and never accepts draft dat
   expect(screen.getByRole('link', { name: messages.capture.back })).toHaveAttribute('href', expect.stringContaining('owner_id='))
   expect(acquire).not.toHaveBeenCalled()
   for (const dispose of disposers.splice(0)) dispose()
+  vi.mocked(fetchMediaRecoveryStatus).mockClear()
   mount(`${path}&description=private`)
   expect(await screen.findByText(messages.capture.invalidRoute)).toBeVisible()
+  expect(fetchMediaRecoveryStatus).not.toHaveBeenCalled()
   expect(screen.queryByRole('button', { name: messages.scan.cameraStart })).not.toBeInTheDocument()
 })
 
@@ -132,5 +138,63 @@ it.each([
   const path = mediaCaptureRoute({ kind: 'location', id: 'room/\0😀' }), { router } = mount(path)
   await waitFor(() => expect(router.state.location.pathname).toBe(target))
   expect(router.state.location.state).toEqual({ ...(notice ? { notice } : {}), returnTo: path })
+  expect(fetchMediaRecoveryStatus).not.toHaveBeenCalled()
   expect(acquire).not.toHaveBeenCalled()
+})
+
+it.each([
+  { phase: 'unavailable', failure: 'storage-unavailable', warning: messages.capture.storageOff },
+  { phase: 'blocked', failure: 'staging-unproven', warning: messages.capture.storageBlocked },
+  { phase: 'stopped', failure: '', warning: messages.capture.storageBlocked },
+] as const)('keeps local capture available when storage is $phase', async ({ phase, failure, warning }) => {
+  vi.mocked(fetchMediaRecoveryStatus).mockResolvedValueOnce({ phase, failure, saturated: false, completed: 0 })
+  mount()
+  expect(await screen.findByText(warning)).toBeVisible()
+  expect(screen.getByText(messages.capture.localOnly)).toBeVisible()
+  expect(screen.getByRole('button', { name: messages.scan.cameraStart })).toBeEnabled()
+  expect(screen.getByLabelText(messages.capture.fileInput)).toBeEnabled()
+  expect(readMediaOwner).not.toHaveBeenCalled()
+  expect(acquire).not.toHaveBeenCalled()
+})
+
+it.each(['idle', 'queued', 'running'] as const)('distinguishes an unreadable status from disabled storage and rechecks only storage: %s', async phase => {
+  vi.mocked(fetchMediaRecoveryStatus).mockRejectedValueOnce(new Error('private detail'))
+    .mockResolvedValueOnce({ phase, failure: '', saturated: false, completed: 0 })
+  mount()
+  expect(await screen.findByText(messages.capture.storageUnknown)).toBeVisible()
+  expect(document.body).not.toHaveTextContent('private detail')
+  expect(fetchMediaRecoveryStatus).toHaveBeenCalledTimes(1)
+  fireEvent.click(screen.getByRole('button', { name: messages.capture.checkStorage }))
+  await waitFor(() => expect(screen.queryByText(messages.capture.localOnly)).not.toBeInTheDocument())
+  expect(fetchMediaRecoveryStatus).toHaveBeenCalledTimes(2)
+  expect(screen.getByRole('button', { name: messages.scan.cameraStart })).toBeEnabled()
+  expect(readMediaOwner).not.toHaveBeenCalled()
+  expect(acquire).not.toHaveBeenCalled()
+})
+
+it.each([
+  { error: new ApiError('AUTHENTICATION_REQUIRED', { status: 401 }), target: '/login' },
+  { error: new ApiError('PASSWORD_CHANGE_REQUIRED', { status: 403 }), target: '/settings/account' },
+])('clears capture when a storage read requires $target', async ({ error, target }) => {
+  vi.mocked(fetchMediaRecoveryStatus).mockRejectedValueOnce(error)
+  const { router } = mount()
+  await waitFor(() => expect(router.state.location.pathname).toBe(target))
+  expect(screen.queryByRole('button', { name: messages.scan.cameraStart })).not.toBeInTheDocument()
+  expect(screen.queryByText(messages.capture.storageUnknown)).not.toBeInTheDocument()
+})
+
+it('ignores a late storage response after a delivered logout', async () => {
+  let finish!: () => void
+  vi.mocked(fetchMediaRecoveryStatus).mockImplementationOnce(() => new Promise(resolve => {
+    finish = () => resolve({ phase: 'blocked', failure: 'object-unproven', completed: 0, saturated: false })
+  }))
+  mount()
+  expect(await screen.findByText(messages.capture.checkingStorage)).toBeVisible()
+  expect(screen.getByRole('button', { name: messages.capture.checkStorage })).toBeDisabled()
+  expect(screen.getByRole('button', { name: messages.scan.cameraStart })).toBeEnabled()
+  act(() => { notifySessionCleared() })
+  await act(async () => { finish() })
+  expect(await screen.findByText(messages.capture.sessionCleared)).toBeVisible()
+  expect(screen.queryByText(messages.capture.storageBlocked)).not.toBeInTheDocument()
+  expect(screen.queryByRole('button', { name: messages.scan.cameraStart })).not.toBeInTheDocument()
 })

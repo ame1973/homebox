@@ -17,7 +17,7 @@ import type { Output } from './output-preview'
 import { captureOwnerLabel } from './owner-label'
 
 const text = messages.capture, media = messages.media
-export type CaptureTarget = { scope: MediaRouteScope; onDenied: (mandatory: boolean) => void }
+export type CaptureTarget = { scope: MediaRouteScope; uploadPaused?: boolean; onDenied: (mandatory: boolean) => void }
 type Attach = Extract<MediaCommand, { kind: 'attach' }>
 type Step = { kind: 'upload'; owner: MediaOwner; key: string } | { kind: 'uploaded'; receipt: MediaUploadResult }
   | { kind: 'attach'; receipt: MediaUploadResult; command: Attach }
@@ -34,7 +34,7 @@ function feedback(error: ApiError, upload: boolean) {
 
 // This review owns one immutable rendered Blob. Do not put the bytes, key or
 // receipt in router state, persistent storage or a background mutation queue.
-export function CaptureSave({ target: { scope: { kind, id }, onDenied }, output, active, description, cover, order, onBack, onLinked }: {
+export function CaptureSave({ target: { scope: { kind, id }, onDenied, uploadPaused }, output, active, description, cover, order, onBack, onLinked }: {
   target: CaptureTarget; output: Omit<Output, 'url'>; active: boolean; description: string; cover: boolean; order: number
   onBack: () => void; onLinked: () => void
 }) {
@@ -44,6 +44,7 @@ export function CaptureSave({ target: { scope: { kind, id }, onDenied }, output,
   const task = useRef<AbortController | null>(null), image = useRef<HTMLImageElement>(null), heading = useRef<HTMLHeadingElement>(null)
   const owner = step?.kind === 'attach' ? step.command.owner.owner : step?.kind === 'upload' ? step.owner : undefined
   const key = step?.kind === 'upload' ? step.key : step?.kind === 'attach' ? step.command.key : undefined
+  const paused = step?.kind === 'upload' && uploadPaused
   const sending = step?.kind === 'upload' || step?.kind === 'attach'
 
   useLayoutEffect(() => {
@@ -80,7 +81,7 @@ export function CaptureSave({ target: { scope: { kind, id }, onDenied }, output,
   }, [active])
 
   async function proceed() {
-    if (!step || task.current || !active || !decoded || !navigator.onLine || document.visibilityState !== 'visible') return
+    if (!step || paused || task.current || !active || !decoded || !navigator.onLine || document.visibilityState !== 'visible') return
     const controller = new AbortController(), { signal } = controller
     task.current = controller; setBusy(true); setError(undefined)
     let sent = false
@@ -150,7 +151,7 @@ export function CaptureSave({ target: { scope: { kind, id }, onDenied }, output,
     {error && <p role="alert">{feedback(error, step?.kind === 'upload')}{error.retryAfterSeconds && ` ${messages.auth.seconds}${error.retryAfterSeconds}`}</p>}
     {uncertain && <p role="alert">{text.uncertain}</p>}
     <div className="flex flex-wrap gap-3">
-      {step && !busy && <Button type="button" className={control} disabled={!online || !active || !decoded} onClick={() => void proceed()}>{uncertain ? text.retryOriginal : step.kind === 'upload' ? text.confirmUpload : step.kind === 'uploaded' ? text.reviewLink : media.confirmAttach}</Button>}
+      {step && !busy && <Button type="button" className={control} disabled={paused || !online || !active || !decoded} onClick={() => void proceed()}>{uncertain ? text.retryOriginal : step.kind === 'upload' ? text.confirmUpload : step.kind === 'uploaded' ? text.reviewLink : media.confirmAttach}</Button>}
       {busy && sending && <Button type="button" variant="outline" className={control} onClick={() => task.current?.abort()}>{text.stopWaiting}</Button>}
       {!uncertain && !(busy && sending) && <Button type="button" variant="outline" className={control} onClick={onBack}>{step && step.kind !== 'upload' ? text.skipLink : text.returnEdit}</Button>}
     </div>

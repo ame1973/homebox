@@ -30,7 +30,31 @@ async function prepare(page: Page, application: Application, camera = false) {
   return path
 }
 
-test('disabled upload explains the rejection without losing the album', async ({ page, application }) => {
+test('warns before file selection when storage is unavailable and keeps local editing on recheck', async ({ page, application }) => {
+  await provision(page, application)
+  const writes: string[] = []
+  page.on('request', request => {
+    if (request.method() !== 'GET' && new URL(request.url()).pathname.startsWith('/api/v1/media')) writes.push(request.method())
+  })
+  await page.goto('/photos/capture?owner_type=item&owner_id=fixture')
+  await expect(page.getByText(text.storageOff)).toBeVisible()
+  await expect(button(page, messages.scan.cameraStart)).toBeEnabled()
+  await page.getByLabel(text.fileInput).setInputFiles({ name: 'local.png', mimeType: 'image/png', buffer: png })
+  await page.getByRole('textbox', { name: text.description }).fill('仍在編輯')
+  await button(page, text.showOutput).click()
+  await expect(page.getByRole('img', { name: text.outputImage })).toBeVisible()
+  await expect(button(page, text.prepareSave)).toBeDisabled()
+  const check = page.waitForResponse(reply => reply.url().endsWith('/api/v1/system/media-recovery'))
+  await button(page, text.checkStorage).click()
+  expect((await check).status()).toBe(200)
+  await expect(page.getByText(text.storageOff)).toBeVisible()
+  await expect(button(page, text.prepareSave)).toBeDisabled()
+  await expect(page.getByRole('textbox', { name: text.description })).toHaveValue('仍在編輯')
+  expect(writes).toHaveLength(0)
+})
+
+test('a healthy recovery snapshot does not override a disabled upload route', async ({ page, application }) => {
+  await page.route('**/api/v1/system/media-recovery', route => route.fulfill({ json: { phase: 'idle', completed: 0, saturated: false, failure: '' } }))
   await prepare(page, application)
   await button(page, text.confirmUpload).click()
   await expect(page.getByText(text.uploadDisabled)).toBeVisible()
@@ -175,6 +199,17 @@ test.describe('reviewed capture', () => {
       await expect(page.getByText(text.uncertain)).toBeVisible()
       await page.getByRole('link', { name: text.back }).click()
       await button(page, text.stay).click()
+      // A new status after reconnect must not replace or replay the uncertain upload.
+      const status = '**/api/v1/system/media-recovery'
+      await page.route(status, route => route.fulfill({ json: { phase: 'blocked', completed: 0, saturated: false, failure: 'recovery-failed' } }))
+      await page.context().setOffline(true)
+      await expect(page.getByText(text.offline, { exact: true })).toBeVisible()
+      await page.context().setOffline(false)
+      await expect(page.getByText(text.storageBlocked)).toBeVisible()
+      await expect(button(page, text.retryOriginal)).toBeDisabled()
+      await page.unroute(status)
+      await button(page, text.checkStorage).click()
+      await expect(button(page, text.retryOriginal)).toBeEnabled()
       expect(keys).toHaveLength(1)
       await button(page, text.retryOriginal).click()
     }

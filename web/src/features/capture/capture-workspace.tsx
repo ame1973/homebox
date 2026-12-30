@@ -375,7 +375,7 @@ export function CaptureWorkspace({ active, target }: { active: boolean; target?:
         {selected && size && <div className="min-w-0 space-y-4 border-t pt-5">
           <h3 ref={previewHeading} tabIndex={-1} className="rounded-sm text-xl font-semibold focus-visible:outline-2 focus-visible:outline-ring">{text.selected}：{text.photo} {index + 1}</h3>
           <OutputPreview key={JSON.stringify([selected.id, urls[selected.id], selected.geometry, locked])} photo={selected} locked={locked}
-            onSave={target && validText(selected.description, 0, 10_000) ? ({ blob, width, height, bytes, format }) => {
+            saveDisabled={target?.uploadPaused} onSave={target && validText(selected.description, 0, 10_000) ? ({ blob, width, height, bytes, format }) => {
               if (enabled.current && !locked && document.visibilityState === 'visible') setReview({ blob, width, height, bytes, format })
             } : undefined}>
             {urls[selected.id] ? <svg role="img" aria-label={text.preview} viewBox={`0 0 ${size.width} ${size.height}`} width={size.width} height={size.height} className="h-auto max-h-[32rem] w-full overflow-hidden rounded-md bg-muted">

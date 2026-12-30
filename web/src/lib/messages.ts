@@ -335,6 +335,9 @@ export const messages = {
   capture: {
     title: '拍攝或選擇照片', intro: '使用相機拍攝；相機無法使用時也可選擇圖片檔案。可在本頁調整順序、封面、說明與裁切，不會變更物品或庫存。',
     unsavedTitle: '逐張儲存照片', unsavedHelp: '選好照片後按「預覽輸出」，確認上傳後再新增關聯。離開、重新載入、切到背景或登出會清除暫存照片及重試資料，不會撤回已送出的請求。',
+    checkingStorage: '正在檢查照片儲存服務…', checkStorage: '重新檢查儲存服務',
+    storageOff: '目前沒有可用的照片儲存服務。請確認伺服器已啟用私密照片上傳。', storageBlocked: '照片儲存服務暫停中。請檢查照片復原狀態。',
+    storageUnknown: '無法確認照片儲存狀態，請稍後重新檢查。', localOnly: '仍可在本頁拍照、選檔、編輯和預覽。重新檢查不會送出照片。',
     owner: '預計關聯的資料', ownerHelp: '上傳與關聯分開確認。關聯前會重新讀取這筆資料。', back: '回到照片關聯清單', invalidRoute: '找不到有效的所屬資料，請從物品、個體或位置的照片關聯頁開啟。',
     checkOwner: '核對關聯對象', checkingOwner: '正在核對關聯對象…', checkedOwner: '上次核對結果',
     ownerMissing: '找不到這筆資料。請確認關聯對象；暫存照片不會自動改到其他對象。', ownerFailed: '目前無法核對，請稍後再試。',

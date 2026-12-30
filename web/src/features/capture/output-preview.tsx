@@ -11,7 +11,7 @@ export type Output = { blob: Blob; url: string; format: string; bytes: number; w
 
 // The workspace unmounts this preview on suspension, session loss or selection
 // change. Never replace the editable frame with a lossy rendered derivative.
-export function OutputPreview({ photo, locked, children, onSave }: { onSave?: (output: Output) => void; photo: CapturePhoto; locked: boolean; children: ReactNode }) {
+export function OutputPreview({ photo, locked, children, saveDisabled, onSave }: { saveDisabled?: boolean; onSave?: (output: Output) => void; photo: CapturePhoto; locked: boolean; children: ReactNode }) {
   const [output, setOutput] = useState<Output>()
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState<string>()
@@ -63,7 +63,7 @@ export function OutputPreview({ photo, locked, children, onSave }: { onSave?: (o
         onClick={() => { if (busy || output) close(); else void preview() }}>
         {busy ? text.cancelOutput : output ? text.closeOutput : text.showOutput}
       </Button>
-      {output && onSave && <Button type="button" className={`${control} w-full`} disabled={locked} onClick={() => onSave(output)}>{text.prepareSave}</Button>}
+      {output && onSave && <Button type="button" className={`${control} w-full`} disabled={locked || saveDisabled} onClick={() => onSave(output)}>{text.prepareSave}</Button>}
       <p className="text-sm leading-relaxed text-muted-foreground">{text.outputHelp}</p>
       {busy && <p role="status">{text.preparingOutput}</p>}
       {error && <p role="alert" className="text-sm text-destructive">{error}</p>}
