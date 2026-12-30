@@ -24,6 +24,7 @@ def main():
     excluded = {
         ".env", "CLAUDE.md", "dev/notes.txt", "web/.npmrc", "web/.env.local",
         "web/src/credentials.json", "web/src/secrets.json", "web/src/image.jpeg",
+        "web/public/owner-reset.txt", "server/internal/bootstrap.token",
         "web/src/private.png", "web/src/private.webp", "web/public/icons/private.png",
         "web/node_modules/package/index.js", "web/dist/index.html", "web/test-results/result.txt",
         "server/internal/.env", "server/internal/private.key", "server/internal/private.pem",

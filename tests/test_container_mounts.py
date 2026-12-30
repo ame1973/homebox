@@ -7,8 +7,36 @@ import unittest
 
 from tests.container_smoke import (
     PUBLIC_FILES, browser_item, browser_locations, browser_room_label, check_balances, check_mounts, check_replacement, check_shell_html, database_identity,
-    check_link_page, check_upgrade, check_uploaded_set, photo_link, placed_unit, seed_photo, shared_barcode, shell_entries, uploaded_photo, verification_delay,
+    check_link_page, check_upgrade, check_uploaded_set, owner_reset_delivery, photo_link, placed_unit, seed_photo, shared_barcode,
+    shell_entries, uploaded_photo, verification_delay,
 )
+
+
+class OwnerResetTests(unittest.TestCase):
+    def test_delivery_must_be_private_and_absent_from_command_output(self):
+        from subprocess import CompletedProcess
+
+        with tempfile.TemporaryDirectory() as directory:
+            data = Path(directory)
+            output = data / "owner-reset.txt"
+            synthetic = "A" * 26
+            output.touch(mode=0o600)
+            output.write_text(synthetic + "\n")
+            metadata = dict(username="fixture-owner", must_change_password=True, recovery_file="/data/owner-reset.txt")
+            result = CompletedProcess([], 0, json.dumps(metadata), "")
+            self.assertEqual(owner_reset_delivery(data, result), synthetic)
+            for invalid in (CompletedProcess([], 0, result.stdout, synthetic),
+                            CompletedProcess([], 0, json.dumps(dict(metadata, extra=synthetic)), ""),
+                            CompletedProcess([], 0, json.dumps(dict(metadata, must_change_password=False)), "")):
+                with self.assertRaises(AssertionError):
+                    owner_reset_delivery(data, invalid)
+            output.chmod(0o644)
+            with self.assertRaises(AssertionError):
+                owner_reset_delivery(data, result)
+            output.chmod(0o600)
+            (data / "alias").hardlink_to(output)
+            with self.assertRaises(AssertionError):
+                owner_reset_delivery(data, result)
 
 
 class RoomLabelTests(unittest.TestCase):

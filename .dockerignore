@@ -30,6 +30,8 @@
 # Exclude common private and generated files; review the allowed source directories.
 **/.env*
 **/.npmrc
+**/bootstrap.token
+**/owner-reset.txt
 **/credentials*.json
 **/secret*.json
 **/id_rsa

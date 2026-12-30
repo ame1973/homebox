@@ -471,7 +471,27 @@ def verify_upgraded_inventory(request, expected, quantity, revision):
     return csrf, owner
 
 
-def main(image, candidate=None, *, photo=False, recovery=None, shell=False, browser=False, upload=False, upgrade=False):
+def owner_reset_delivery(data, result):
+    path = data / "owner-reset.txt"
+    info = path.lstat()
+    expect(stat.S_ISREG(info.st_mode) and info.st_nlink == 1 and info.st_uid == os.geteuid()
+           and stat.S_IMODE(info.st_mode) == 0o600 and info.st_size == 27,
+           "invalid private reset delivery")
+    value = path.read_bytes()
+    expect(re.fullmatch(rb"[A-Z2-7]{26}\n", value), "invalid temporary password format")
+    temporary = value[:-1].decode("ascii")
+    expect(temporary not in result.stdout and temporary not in result.stderr, "reset exposed its private delivery")
+    metadata = json.loads(result.stdout)
+    expect(metadata["username"] == "fixture-owner" and metadata["must_change_password"] is True
+           and metadata["recovery_file"] == "/data/owner-reset.txt", "unexpected reset metadata")
+    return temporary
+
+
+def main(image, candidate=None, *, photo=False, recovery=None, shell=False, browser=False, upload=False, upgrade=False,
+         owner_reset=False):
+    if owner_reset:
+        expect(not (candidate or photo or recovery or browser or upload or upgrade), "owner reset requires one local image")
+        photo = True
     if upgrade:
         expect(not (candidate or photo or recovery or browser or upload), "upgrade requires one image and inventory only")
     pair_upload = upload and candidate is not None
@@ -1030,6 +1050,37 @@ def main(image, candidate=None, *, photo=False, recovery=None, shell=False, brow
                 replace(previous)
                 expect(verify_holdings(original) == original_revision, "recreation changed the Item revision")
                 print("PASS: same-image recreation, offline database check and fresh login with persistent inventory")
+                if owner_reset:
+                    reset = [*cli, "auth", "reset-password", *database, "--output", "/data/owner-reset.txt",
+                             "--confirm", "RESET_PASSWORD"]
+                    output = data / "owner-reset.txt"
+                    locked = run(reset, env=env, expected=None)
+                    expect(locked.returncode != 0 and "database is already owned" in locked.stderr
+                           and not output.exists(), "owner reset did not respect the running service lock")
+                    expect(verify_holdings(original) == original_revision, "locked reset changed inventory access")
+                    stop()
+                    result = run(reset, env=env, expected=None)
+                    expect(result.returncode == 0, "offline reset failed")
+                    temporary = owner_reset_delivery(data, result)
+                    start(previous)
+                    # Keep the pre-reset session until the server itself refuses it.
+                    expect(any(cookie.name == "homebox_session" for cookie in cookies), "missing pre-reset session")
+                    require_anonymous_rejection()
+                    request("POST", "/api/v1/auth/login", payload={"username": "fixture-owner", "password": temporary})
+                    for path in (f"/api/v1/inventory?item_id={item['id']}", content, membership):
+                        denied = request("GET", path, expected_status=403)
+                        expect(denied["error"]["code"] == "PASSWORD_CHANGE_REQUIRED", "expected mandatory rotation")
+                    replacement = secrets.token_hex(24)
+                    request("POST", "/api/v1/auth/password", csrf=request("GET", "/api/v1/auth/csrf")["token"],
+                            payload={"old_password": temporary, "new_password": replacement})
+                    require_anonymous_rejection()
+                    request("POST", "/api/v1/auth/login", payload={"username": "fixture-owner", "password": replacement})
+                    output.unlink()
+                    verify_photo()
+                    expect(verify_holdings(original) == original_revision, "reset changed retained inventory")
+                    restart()
+                    expect(verify_holdings(original) == original_revision, "post-reset inventory changed on restart")
+                    print("PASS: locked reset refused, offline owner reset, HTTPS rotation and unchanged Stock and private PNG")
                 print("NOT VERIFIED: image upgrade or rollback")
             print("PASS: expected writable data and read-only TLS bind mounts, stable database inode per installation")
             if pair_upload:
@@ -1057,6 +1108,9 @@ if __name__ == "__main__":
     shell = args[:1] == ["--shell"]
     if shell:
         args = args[1:]
+    owner_reset = args[:1] == ["--owner-reset"]
+    if owner_reset:
+        args = args[1:]
     upgrade = args[:1] == ["--upgrade"]
     if upgrade:
         args = args[1:]
@@ -1073,10 +1127,12 @@ if __name__ == "__main__":
     if photo:
         args = args[1:]
     if (len(args) not in (1, 2) or any(arg.startswith("-") for arg in args)
+            or owner_reset and (len(args) != 1 or upgrade or browser or photo or upload or recovery is not None)
             or upgrade and (len(args) != 1 or browser or photo or upload or recovery is not None)
             or upload and (photo or len(args) != (1 if browser else 2))):
         raise SystemExit("usage: python tests/container_smoke.py [--shell] ([--browser] [--photo] LOCAL_IMAGE [LOCAL_CANDIDATE]"
-                         " | --upgrade LOCAL_IMAGE"
+                         " | --owner-reset LOCAL_IMAGE | --upgrade LOCAL_IMAGE"
                          " | [--browser] --recovery ABSOLUTE_CLI LOCAL_IMAGE | --browser --upload [--recovery ABSOLUTE_CLI] LOCAL_IMAGE"
                          " | --upload PREVIOUS_LOCAL_IMAGE CANDIDATE_LOCAL_IMAGE)")
-    main(*args, photo=photo, recovery=recovery, shell=shell, browser=browser, upload=upload, upgrade=upgrade)
+    main(*args, photo=photo, recovery=recovery, shell=shell, browser=browser, upload=upload, upgrade=upgrade,
+         owner_reset=owner_reset)

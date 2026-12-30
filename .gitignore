@@ -11,6 +11,8 @@
 /docs/reports/
 
 # Local settings and credentials.
+bootstrap.token
+owner-reset.txt
 .env
 .env.*
 !.env.example

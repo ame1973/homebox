@@ -83,6 +83,20 @@ The service uses a read-only root filesystem, drops Linux capabilities, sets `no
 
 The runtime image has no shell or Node runtime. Stop the service before any offline database command; the database owner lock must not be bypassed. A failed or uncertain write still requires original-key reconciliation; restarting is not proof that a write rolled back. Read [Database Operations](database.md) before migrations or recovery.
 
+## Recover the administrator account
+
+For a forgotten password on an existing installation, use the trusted operator host, the same Compose project, the same reviewed local image and the existing private mounts. Verify the database path and service UID first. This operation replaces the administrator password and revokes all sessions. It does not restore data. Do not run bootstrap or migration for this purpose.
+
+Stop all service instances using this database. Choose an unused output name in the private data directory. Run each step separately and check its result before continuing:
+
+```sh
+docker compose stop homebox
+docker compose run --rm -T --no-deps --pull never homebox auth reset-password --database /data/homebox.sqlite --output /data/owner-reset.txt --confirm RESET_PASSWORD
+docker compose up -d --no-build --pull never --no-deps homebox
+```
+
+Never bypass the database lock. If the command fails or its outcome is unclear, check for a private delivery file before retrying: the change may have committed even if reporting failed. Do not overwrite an existing file. The password is delivered in the service user's `0600` file `owner-reset.txt` under `HOMEBOX_DATA_DIR`, not in command output. Retrieve it privately, sign in over trusted HTTPS, change it immediately and sign in again. The temporary password has no automatic expiry. Remove only the obsolete delivery file after confirming access. See [offline owner recovery](security.md#offline-owner-recovery).
+
 ## Upgrade and recovery limitations
 
 For [local encrypted recovery sets](database.md#create-a-local-encrypted-recovery-set), run the matching host binary with GnuPG against private offline inputs. The minimal runtime image does not include GnuPG. Do not mount a recovery key into the serving container.
@@ -194,6 +208,14 @@ Build a uniquely tagged local image from a clean, reviewed context, then run:
 The single-image test restarts the service, then stops it, runs an offline `db check` and recreates the container from the same image. It verifies the new container ID, requires a fresh login after clearing the test client's cookies, and checks the Item revision, nested locations and stock. For both single- and two-image tests, the engine must report exactly the intended writable `/data` and read-only `/tls` bind mounts, apart from the optional `/tmp` tmpfs entry. The host database must remain the same single-link, service-owned `0600` regular file (device and inode). Use the local Docker engine with direct host paths for this test; a VM that translates bind source names may need independent mount verification.
 
 On 2026-12-29 both drills passed on the development machine with Docker Engine 29.5.3, Compose 5.1.4 and Linux amd64. The candidate used clean `ecf3369` sources built offline with Go 1.27.5 and Node 26.15.0, then packaged in the scratch runtime. This did not test the standard multi-stage build, external trust, cross-schema rollback, private photo persistence or off-host recovery.
+
+### Check offline owner recovery
+
+```sh
+.venv/bin/python -I tests/container_smoke.py --shell --owner-reset UNIQUE_LOCAL_IMAGE_TAG
+```
+
+This single-image drill creates a disposable installation with the same synthetic PNG as `--photo`. It verifies refusal while the server owns the database, then stops the service and runs the offline reset in Compose. Over HTTPS the old session must fail, and the temporary login cannot read inventory, photo bytes or membership before rotation. Fresh login and another restart must preserve the 1,500 g balance, Item revision, link and exact PNG. This checks the HTTPS API, not browser operation or encrypted archive recovery. Do not supply existing data or a password.
 
 ### Check a private photo across recreation
 
