@@ -5,6 +5,33 @@ import { copyFileSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { test } from 'node:test'
+import { fileURLToPath } from 'node:url'
+
+test('Vite rejects unexpected public inputs before copying them into dist', (t) => {
+  // Keep the fixture under web so its copied config resolves the locked plugins.
+  const root = mkdtempSync(fileURLToPath(new URL('./public-build-', import.meta.url)))
+  t.after(() => rmSync(root, { recursive: true, force: true }))
+  copyFileSync(new URL('../vite.config.ts', import.meta.url), join(root, 'vite.config.ts'))
+  writeFileSync(join(root, 'index.html'), '<!doctype html><main>Fixture</main>')
+  const input = join(root, 'public')
+  mkdirSync(join(input, 'icons'), { recursive: true })
+  mkdirSync(join(input, 'licenses'))
+  for (const file of ['favicon.svg', 'manifest.webmanifest', 'icons/homebox.svg', 'icons/homebox-180.png',
+    'icons/homebox-192.png', 'icons/homebox-512.png', 'licenses/ts-custom-error-3.3.1.txt',
+    'licenses/zxing-library-0.23.0.txt', 'licenses/zxing-text-encoding-0.9.0.txt']) {
+    writeFileSync(join(input, file), 'public fixture')
+  }
+  const vite = fileURLToPath(new URL('../node_modules/vite/bin/vite.js', import.meta.url))
+  const build = () => execFileSync(process.execPath, [vite, 'build'], { cwd: root, stdio: 'pipe', timeout: 15000 })
+  for (const name of ['bootstrap.token', 'licenses/owner-reset.txt', 'icons/extra.png']) {
+    writeFileSync(join(input, name), 'synthetic private marker')
+    assert.throws(build, /Unexpected public asset/)
+    assert.ok(!readdirSync(root).includes('dist'))
+    rmSync(join(input, name))
+  }
+  build()
+  assert.equal(readdirSync(join(root, 'dist', 'licenses')).length, 3)
+})
 
 function fixture(t) {
   const root = mkdtempSync(join(tmpdir(), 'homebox-shell-build-'))

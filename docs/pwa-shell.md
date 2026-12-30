@@ -4,6 +4,10 @@ HomeBox's production build creates a versioned service worker for the public app
 
 ## Build and installation boundary
 
+Keep all operator deliveries outside the source and served trees. Before copying `web/public`, the Vite configuration accepts only the expected favicon, manifest, icons and three dependency notices. Extra entries or symbolic links stop the build. Review new public files explicitly; the worker cache list alone does not restrict what ships in `dist`.
+
+The Go server also refuses to start if its frontend inspection finds `bootstrap.token` or `owner-reset.txt` at any depth (case-insensitive). These names are not public HTTP assets. This startup check does not detect arbitrary renamed secrets or later changes. Build from trusted sources and keep deployed assets read-only.
+
 `npm --prefix web run build` enumerates the Vite entry, lazy chunks, emitted workers and a fixed list of public icons and manifest files. It rejects unsafe or unhashed asset paths, missing dependencies, more than 256 resources, an individual file over 4 MiB or more than 16 MiB of public shell bytes. The worker URL and cache name change when the shell, asset bytes, worker source, build generator or web package version changes. The built HTML identifies the root-scoped worker.
 
 The same build writes `/pwa-version.json` with the exact worker URL. The Go server serves only that JSON filename as a public asset with `no-store`; the worker does not cache or answer it. This public descriptor is groundwork for checking the currently deployed shell, not an API compatibility handshake, an atomic deployment guarantee or authorization to replace an existing registration. A successful build must publish the HTML, descriptor, worker and hashed assets together; an incomplete deployment can produce mismatches. The internal browser reader sends one same-origin, cookie-free, non-cached request with an eight-second deadline, validates the status/MIME/cache policy, bounds streamed bytes and accepts only the build's exact versioned path. It does not itself register a worker, retry a request or prove that a version is safe to activate.

@@ -257,7 +257,7 @@ func inspectPublicDirectory(dir *os.File, depth int, remaining *int) (finalErr e
 			return errWebInspection
 		}
 		for _, name := range names {
-			if privateWorkspaceName(name) {
+			if privateWorkspaceName(name) || strings.EqualFold(name, "bootstrap.token") || strings.EqualFold(name, "owner-reset.txt") {
 				return errPrivateWebOverlap
 			}
 			var info unix.Stat_t

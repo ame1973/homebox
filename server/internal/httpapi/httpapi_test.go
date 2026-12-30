@@ -34,6 +34,10 @@ func fixture(t *testing.T) http.Handler {
 		"licenses/ts-custom-error-3.3.1.txt":     {Data: []byte("ts-custom-error license")},
 		"licenses/private.txt":                   {Data: []byte("must not be served")},
 		"licenses/nested/unknown.js":             {Data: []byte("must not be served")},
+		"bootstrap.token":                        {Data: []byte("must not be served")},
+		"owner-reset.txt":                        {Data: []byte("must not be served")},
+		"icons/Bootstrap.Token":                  {Data: []byte("must not be served")},
+		"licenses/OWNER-RESET.TXT":               {Data: []byte("must not be served")},
 		"assets/private.txt":                     {Data: []byte("must not be served")},
 	}})
 	if err != nil {
@@ -87,6 +91,7 @@ func TestPrivateNamespacesTraversalAndUnknownAssetsNeverFallBackToHTML(t *testin
 		"/secrets/private.js", "/dev/README.md", "/.git/config", "/.env", "/assets/../favicon.svg",
 		"/assets/%2e%2e/favicon.svg", "/assets/%5cprivate.js", "/assets/%00private.js",
 		"/assets/private.sqlite", "/assets/private.json", "/web-build.json", "/assets/app-a1b2c3d4.js.map", "/nested/private.html",
+		"/bootstrap.token", "/owner-reset.txt", "/icons/Bootstrap.Token", "/licenses/OWNER-RESET.TXT",
 		"/assets/missing.js", "//api/v1/items",
 	} {
 		t.Run(target, func(t *testing.T) {

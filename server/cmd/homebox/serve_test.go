@@ -249,6 +249,22 @@ func TestServeRejectsRecoveryWorkspaceOverlap(t *testing.T) {
 	}
 }
 
+func TestServeRejectsOperatorDeliveriesInFrontend(t *testing.T) {
+	for _, name := range []string{"bootstrap.token", "owner-reset.txt", "icons/Bootstrap.Token", "licenses/OWNER-RESET.TXT"} {
+		t.Run(name, func(t *testing.T) {
+			database, web := serverFixture(t)
+			path := filepath.Join(web, name)
+			if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
+				t.Fatal(err)
+			}
+			if err := os.WriteFile(path, []byte("fixture"), 0o600); err != nil {
+				t.Fatal(err)
+			}
+			requirePrivateWebStartupRejected(t, database, web, "")
+		})
+	}
+}
+
 func TestPublicDirectoryInspectionLimits(t *testing.T) {
 	web := t.TempDir()
 	deep := filepath.Join(web, strings.Repeat("d/", 32))
