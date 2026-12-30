@@ -7,7 +7,7 @@ import unittest
 
 from tests.container_smoke import (
     PUBLIC_FILES, browser_item, browser_locations, browser_room_label, check_balances, check_mounts, check_replacement, check_shell_html, database_identity,
-    check_upgrade, check_uploaded_set, photo_link, placed_unit, seed_photo, shared_barcode, shell_entries, uploaded_photo, verification_delay,
+    check_link_page, check_upgrade, check_uploaded_set, photo_link, placed_unit, seed_photo, shared_barcode, shell_entries, uploaded_photo, verification_delay,
 )
 
 
@@ -180,6 +180,24 @@ class PhotoLinkTests(unittest.TestCase):
         self.assertEqual(photo_link(page, "item", 1, "digest", media["id"]), link)
         with self.assertRaises(AssertionError):
             photo_link(page, "item", 1, "digest")
+
+    def test_recovered_shared_membership_requires_all_exact_link_views(self):
+        media = dict(id="shared", revision=4, sha256="digest")
+        rows = [dict(id=f"link-{kind}", revision=1, media_id="shared", media=media, owner_type=kind,
+                     owner_id=f"owner-{kind}", description=kind, is_cover=kind == "unit", sort_order=index)
+                for index, kind in enumerate(("item", "unit", "location"))]
+        page = dict(data=list(reversed(rows)), next_cursor=None)
+        check_link_page(page, rows)
+        check_link_page(dict(data=[], next_cursor=None), [])
+        for invalid in (dict(page, data=rows[:-1]), dict(page, data=[rows[0], rows[1], rows[1]]),
+                        dict(page, next_cursor="more")):
+            with self.assertRaises(AssertionError):
+                check_link_page(invalid, rows)
+        for change in (dict(id="replacement"), dict(owner_id="other"), dict(owner_type="location"),
+                       dict(revision=2), dict(media=dict(media, revision=3)), dict(media=dict(media, sha256="other")),
+                       dict(description="other"), dict(is_cover=False), dict(sort_order=0)):
+            with self.subTest(change=change), self.assertRaises(AssertionError):
+                check_link_page(dict(page, data=[rows[0], dict(rows[1], **change), rows[2]]), rows)
 
     def test_exact_first_attachment_only(self):
         media = dict(id="photo", revision=2, sha256="digest")

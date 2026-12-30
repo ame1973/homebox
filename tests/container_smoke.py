@@ -176,7 +176,7 @@ def prepare_recovery(binary, root, source, *, uploaded):
             raise RuntimeError(f"private recovery fixture failed at db {verb}") from None
 
     def check_media(report):
-        expect(report["original_references"] == 1 and report["owner_links"] == 1
+        expect(report["original_references"] == 1 and report["owner_links"] == (3 if uploaded else 1)
                and report["thumbnail_references"] == int(uploaded), "unexpected recovery media claims")
 
     snapshot = offline("snapshot", "--database", source / "homebox.sqlite", "--confirm", "DATABASE_ONLY")
@@ -345,13 +345,13 @@ def check_replacement(units, matches, expected_unit, codes):
            and all(row in matches["matches"] for row in expected), "shared barcode matches changed after image switch")
 
 
-def placed_unit(page, item_id, box_id, serial):
+def placed_unit(page, item_id, box_id, serial, *, revision=1):
     rows = page["data"]
     expect(page["next_cursor"] is None and len(rows) == 1, "expected one stored Unit")
     unit = rows[0]
     expect(unit["id"] and unit["asset_code"] and unit["serial_number"] == serial
            and unit["item_id"] == item_id and unit["location_id"] == box_id
-           and unit["status"] == "stored" and unit["revision"] == 1, "unexpected Unit placement")
+           and unit["status"] == "stored" and unit["revision"] == revision, "unexpected Unit placement")
     return unit
 
 
@@ -384,6 +384,13 @@ def photo_link(page, item_id, media_revision, digest, media_id="photo"):
            and row["media"]["sha256"] == digest and row["is_cover"] is False and row["sort_order"] == 0
            and row["description"] == "", "unexpected photo or Item link")
     return row
+
+
+def check_link_page(page, expected):
+    by_id = {row["id"]: row for row in expected}
+    expect(page["next_cursor"] is None and len(page["data"]) == len(expected) == len(by_id)
+           and all(by_id) and {row["id"]: row for row in page["data"]} == by_id,
+           "unexpected shared photo membership")
 
 
 def browser_locations(page):
@@ -641,7 +648,8 @@ def main(image, candidate=None, *, photo=False, recovery=None, shell=False, brow
                     time.sleep(delay)
                 with response:
                     raw = response.read()
-                    expect(response.status == expected_status, f"{method} {path} returned {response.status}, expected {expected_status}")
+                    expect(response.status == expected_status,
+                           f"{method} request returned {response.status}, expected {expected_status}")
                     if upload_png is not None:
                         expect(response.headers.get("ETag") == '"1"' and response.headers.get("Cache-Control") == "no-store",
                                "unexpected upload receipt headers")
@@ -764,10 +772,22 @@ def main(image, candidate=None, *, photo=False, recovery=None, shell=False, brow
             def read_link():
                 return photo_link(request("GET", membership), item["id"], 1, digest, media_id)
 
+            shared_links = []
+
             def verify_photo():
-                row = read_link()
-                expect(row["id"] == link["id"] and row["revision"] == link["revision"], "photo link changed")
-                expect(request("GET", content) == json.dumps(str(row["media"]["revision"])), "photo revision mismatch")
+                if shared_links:
+                    check_link_page(request("GET", membership), shared_links)
+                    for row in shared_links:
+                        path = f"/api/v1/media/links?owner_type={row['owner_type']}&owner_id={row['owner_id']}"
+                        check_link_page(request("GET", path), [row])
+                    # A Unit attachment must not create a link on its parent Item.
+                    check_link_page(request("GET", f"/api/v1/media/links?owner_type=item&owner_id={camera['id']}"), [])
+                    expected_revision = 4
+                else:
+                    row = read_link()
+                    expect(row["id"] == link["id"] and row["revision"] == link["revision"], "photo link changed")
+                    expected_revision = row["media"]["revision"]
+                expect(request("GET", content) == json.dumps(str(expected_revision)), "photo revision mismatch")
 
             if photo:
                 if browser:
@@ -870,6 +890,31 @@ def main(image, candidate=None, *, photo=False, recovery=None, shell=False, brow
                 expect(registered == original_revision + 1, "unexpected Stock Item revision after barcode registration")
                 original_revision = registered
 
+            if upload and recovery is not None:
+                # Share the browser upload without replacing its original Item link.
+                # Attaching to the Unit also advances its location ancestry, so read
+                # the box proof only after the Unit command has completed.
+                final_media = dict(media, revision=4)
+                shared_links.append(dict(link, media=final_media))
+                for kind, field, resource, owner_id in (
+                    ("unit", "item_unit_id", "units", unit["id"]),
+                    ("location", "location_id", "locations", box["id"]),
+                ):
+                    path = f"/api/v1/{resource}/{owner_id}"
+                    owner = request("GET", path)
+                    expect(owner["id"] == owner_id, "unexpected shared photo owner")
+                    metadata = dict(description=f"Fixture {kind}", sort_order=len(shared_links), is_cover=kind == "unit")
+                    attached = request("POST", membership, csrf=csrf, revision=1 + len(shared_links),
+                                       payload={field: owner_id, "owner_revision": owner["revision"], **metadata})
+                    expected = dict(id=attached["id"], revision=1, media_id=media_id,
+                                    owner_type=kind, owner_id=owner_id, **metadata)
+                    expect(attached == expected, "unexpected shared link receipt")
+                    shared_links.append(dict(expected, media=final_media))
+                    expect(request("GET", path)["revision"] == owner["revision"] + 1,
+                           "shared attachment did not advance its owner once")
+                unit = dict(unit, revision=unit["revision"] + 1)
+                verify_photo()
+
             if candidate is not None:
                 def verify_identities(expected_unit):
                     matches = request("GET", f"/api/v1/search/barcodes?value={value}&symbology=UPC_A")
@@ -949,7 +994,7 @@ def main(image, candidate=None, *, photo=False, recovery=None, shell=False, brow
                     if browser:
                         browser_holdings(False, changed)
                         print("PASS: fresh Chromium logins, reviewed mobile transfer, desktop text search and balances after restart")
-                        expect(placed_unit(request("GET", units), camera["id"], box["id"], serial) == unit,
+                        expect(placed_unit(request("GET", units), camera["id"], box["id"], serial, revision=unit["revision"]) == unit,
                                "Unit changed after replacement or restart")
                         browser_check(lookupUnit=unit)
                         print("PASS: exact desktop serial lookup and original Unit identity and placement after restart")
@@ -970,6 +1015,8 @@ def main(image, candidate=None, *, photo=False, recovery=None, shell=False, brow
                     if recovery is not None:
                         stop()
                         checkpoint()
+                        if shared_links:
+                            print("PASS: one uploaded photo, thumbnail and exact Item, Unit and Location links after recovery and restart")
                         print("PASS: local encrypted copy, Docker drill, old session rejection, fresh login, transfer, restart and unchanged checkpoint")
                     print("NOT VERIFIED: image upgrade or rollback")
                 else:
