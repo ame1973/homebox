@@ -65,7 +65,7 @@ export default function CapturePage() {
                 <p className="text-sm leading-relaxed text-muted-foreground">{text.ownerHelp}</p>
                 {active && online && <OwnerCheck key={returnTo} scope={scope} onDenied={setOwnerDenied} />}
               </section>
-              <CaptureWorkspace active={active} />
+              <CaptureWorkspace active={active} target={{ scope, onDenied: setOwnerDenied }} />
             </> : !online && <p role="status">{messages.scan.cameraSession}</p>}
           </>}
   </div>

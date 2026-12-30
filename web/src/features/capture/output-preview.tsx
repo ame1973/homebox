@@ -7,11 +7,11 @@ import { renderCapturedPhoto } from './render'
 
 const text = messages.capture
 
-type Output = { url: string; format: string; bytes: number; width: number; height: number }
+export type Output = { blob: Blob; url: string; format: string; bytes: number; width: number; height: number }
 
 // The workspace unmounts this preview on suspension, session loss or selection
 // change. Never replace the editable frame with a lossy rendered derivative.
-export function OutputPreview({ photo, locked, children }: { photo: CapturePhoto; locked: boolean; children: ReactNode }) {
+export function OutputPreview({ photo, locked, children, onSave }: { onSave?: (output: Output) => void; photo: CapturePhoto; locked: boolean; children: ReactNode }) {
   const [output, setOutput] = useState<Output>()
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState<string>()
@@ -44,7 +44,7 @@ export function OutputPreview({ photo, locked, children }: { photo: CapturePhoto
         return
       }
       url.current = URL.createObjectURL(result.blob)
-      setOutput({ url: url.current, format: result.blob.type === 'image/png' ? 'PNG' : 'JPEG',
+      setOutput({ blob: result.blob, url: url.current, format: result.blob.type === 'image/png' ? 'PNG' : 'JPEG',
         bytes: result.blob.size, width: result.width, height: result.height })
     } catch {
       if (!controller.signal.aborted) setError(text.outputFailed)
@@ -63,6 +63,7 @@ export function OutputPreview({ photo, locked, children }: { photo: CapturePhoto
         onClick={() => { if (busy || output) close(); else void preview() }}>
         {busy ? text.cancelOutput : output ? text.closeOutput : text.showOutput}
       </Button>
+      {output && onSave && <Button type="button" className={`${control} w-full`} disabled={locked} onClick={() => onSave(output)}>{text.prepareSave}</Button>}
       <p className="text-sm leading-relaxed text-muted-foreground">{text.outputHelp}</p>
       {busy && <p role="status">{text.preparingOutput}</p>}
       {error && <p role="alert" className="text-sm text-destructive">{error}</p>}

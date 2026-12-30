@@ -22,7 +22,8 @@ import {
 import { photoDisplaySize, type PhotoGeometry } from './geometry'
 import { normalizeSelectedImage } from './image-normalize'
 import { prepareSelectedImage } from './image-prepare-client'
-import { OutputPreview } from './output-preview'
+import { CaptureSave, type CaptureTarget } from './capture-save'
+import { OutputPreview, type Output } from './output-preview'
 
 const text = messages.capture, cameraText = messages.scan
 
@@ -40,9 +41,9 @@ function previewTransform(value: PhotoGeometry): string {
   return `matrix(1 0 0 1 ${-x} ${-y})`
 }
 
-// The album and object URLs belong to this mounted page only. No operation here
-// stores, uploads, or attaches a photo; the owner must be re-read before writing.
-export function CaptureWorkspace({ active }: { active: boolean }) {
+// Keep the selected output alive during a session refresh, never across suspension.
+export function CaptureWorkspace({ active, target }: { active: boolean; target?: CaptureTarget }) {
+  const [review, setReview] = useState<Omit<Output, 'url'>>()
   const camera = useCameraStream(active)
   const [album, setAlbum] = useState<CaptureAlbum>(emptyCaptureAlbum)
   const [selectedID, setSelectedID] = useState<number>()
@@ -91,7 +92,7 @@ export function CaptureWorkspace({ active }: { active: boolean }) {
     }
     urlRefs.current.clear()
     if (mounted.current) {
-      setAlbum(albumRef.current); setSelectedID(undefined); setURLs({}); setCrops({}); setCropError(false)
+      setReview(undefined); setAlbum(albumRef.current); setSelectedID(undefined); setURLs({}); setCrops({}); setCropError(false)
       setCaptureError(undefined); setFileError(undefined); setFileRemaining(false); setConfirmation(undefined); setPlaybackError(false)
     }
   }, [cancelPending, stopCamera])
@@ -145,7 +146,7 @@ export function CaptureWorkspace({ active }: { active: boolean }) {
     const destination = restoreFocus.current === 'preview' ? previewHeading.current : restoreFocus.current === 'start' ? startButton.current
       : restoreFocus.current === 'file' && fileInput.current && !fileInput.current.disabled ? fileInput.current : cameraHeading.current
     if (destination) { restoreFocus.current = undefined; destination.focus() }
-  }, [locked, selectedID, album])
+  }, [locked, selectedID, album, review])
   useEffect(() => {
     const element = video.current
     if (!stream || !element) return
@@ -325,7 +326,12 @@ export function CaptureWorkspace({ active }: { active: boolean }) {
 
   const index = selected ? album.photos.findIndex((photo) => photo.id === selected.id) : -1
   return <>
-    {!active ? <p role="status" className="min-h-24 py-4">{text.inactive}</p> : <div className="min-w-0 space-y-7">
+    {!active && <p role="status" className="min-h-24 py-4">{text.inactive}</p>}
+    {review && target && selected ? <div hidden={!active}>
+      <CaptureSave target={target} output={review} active={active} description={selected.description} cover={album.coverID === selected.id} order={index}
+        onBack={() => { restoreFocus.current = 'preview'; setReview(undefined) }}
+        onLinked={() => { setReview(undefined); remove(); setNotice(text.linked) }} />
+    </div> : active && <div className="min-w-0 space-y-7">
     {notice && <Alert role="status" className="p-4"><AlertDescription className="text-base">{notice}</AlertDescription></Alert>}
     <div className="grid min-w-0 items-start gap-7 lg:grid-cols-2">
       <section aria-labelledby="capture-camera-title" className="min-w-0 space-y-4 rounded-lg border p-5 sm:p-6">
@@ -368,7 +374,10 @@ export function CaptureWorkspace({ active }: { active: boolean }) {
         </li>)}</ol>}
         {selected && size && <div className="min-w-0 space-y-4 border-t pt-5">
           <h3 ref={previewHeading} tabIndex={-1} className="rounded-sm text-xl font-semibold focus-visible:outline-2 focus-visible:outline-ring">{text.selected}：{text.photo} {index + 1}</h3>
-          <OutputPreview key={JSON.stringify([selected.id, urls[selected.id], selected.geometry, locked])} photo={selected} locked={locked}>
+          <OutputPreview key={JSON.stringify([selected.id, urls[selected.id], selected.geometry, locked])} photo={selected} locked={locked}
+            onSave={target && validText(selected.description, 0, 10_000) ? ({ blob, width, height, bytes, format }) => {
+              if (enabled.current && !locked && document.visibilityState === 'visible') setReview({ blob, width, height, bytes, format })
+            } : undefined}>
             {urls[selected.id] ? <svg role="img" aria-label={text.preview} viewBox={`0 0 ${size.width} ${size.height}`} width={size.width} height={size.height} className="h-auto max-h-[32rem] w-full overflow-hidden rounded-md bg-muted">
               <image href={urls[selected.id]} width={selected.frame.width} height={selected.frame.height} preserveAspectRatio="none" transform={previewTransform(selected.geometry)} />
             </svg> : <p role="status">{text.noPreview}</p>}
