@@ -6,9 +6,20 @@ import tempfile
 import unittest
 
 from tests.container_smoke import (
-    PUBLIC_FILES, browser_item, browser_locations, check_balances, check_mounts, check_replacement, check_shell_html, database_identity,
+    PUBLIC_FILES, browser_item, browser_locations, browser_room_label, check_balances, check_mounts, check_replacement, check_shell_html, database_identity,
     check_upgrade, check_uploaded_set, photo_link, placed_unit, seed_photo, shared_barcode, shell_entries, uploaded_photo, verification_delay,
 )
+
+
+class RoomLabelTests(unittest.TestCase):
+    def test_requires_only_the_exact_local_room_url(self):
+        origin = 'https://127.0.0.1:8443'
+        label = origin + '/l/room'
+        self.assertEqual(browser_room_label(label, origin, 'room'), label)
+        for other in ('', 'https://outside.example/l/room', origin + '/u/room', origin + '/l/box',
+                      label + '?extra=1', label + '#extra', label + '\n'):
+            with self.subTest(other=other), self.assertRaisesRegex(AssertionError, 'unexpected room label'):
+                browser_room_label(other, origin, 'room')
 
 
 class UpgradeTests(unittest.TestCase):

@@ -4,6 +4,7 @@ import assert from 'node:assert/strict'
 import { createHash, X509Certificate } from 'node:crypto'
 import { readFileSync } from 'node:fs'
 import { chromium, expect } from '@playwright/test'
+import { BinaryBitmap, HybridBinarizer, QRCodeReader, RGBLuminanceSource } from '@zxing/library'
 import { unitLookup } from '../src/features/scan/unit-lookup-messages.ts'
 import { messages } from '../src/lib/messages.ts'
 import { runInBootstrapWindow } from './e2e/bootstrap-clock.ts'
@@ -600,7 +601,91 @@ async function consumeFromRoom(page, origin, item, room, revision, row, writes) 
   assert.deepEqual(request.postDataJSON(), { item_id: item, source_location_id: room, quantity_base: 125, note: '' })
 }
 
-async function exercise({ port, certificate, setup, item, box, room, revision, transfer, photo, attach, placeSerial, lookupUnit, shared, consume }) {
+async function makeRoomLabel(page, origin, room) {
+  stage = 'generate room label'
+  await page.goto(`/locations/${room}`)
+  await expect(page.getByRole('heading', { level: 1, name: 'Fixture room', exact: true })).toBeVisible()
+  const create = page.getByRole('button', { name: messages.qr.create, exact: true })
+  await expect(create).toHaveAttribute('aria-disabled', 'false')
+  await create.click()
+  const svg = page.getByRole('img', { name: messages.qr.locationImage })
+  await expect(svg).toBeVisible()
+  stage = 'decode room label'
+  // Decode the rendered modules, not the address printed beside the image.
+  const { width, pixels } = await svg.evaluate(async element => {
+    const label = element.cloneNode(true)
+    const modules = Number(label.getAttribute('viewBox')?.split(/\s+/)[2])
+    if (!Number.isInteger(modules) || modules < 29 || modules > 185) throw new Error('Invalid label size')
+    const width = modules * 4
+    label.setAttribute('width', String(width)); label.setAttribute('height', String(width))
+    const url = URL.createObjectURL(new Blob([new XMLSerializer().serializeToString(label)], { type: 'image/svg+xml' }))
+    try {
+      const image = new Image(); image.src = url; await image.decode()
+      const canvas = document.createElement('canvas'); canvas.width = canvas.height = width
+      const ctx = canvas.getContext('2d')
+      ctx.drawImage(image, 0, 0)
+      const rgba = ctx.getImageData(0, 0, width, width).data
+      return { width, pixels: Array.from({ length: width * width }, (_, i) => rgba[i * 4]) }
+    } finally { URL.revokeObjectURL(url) }
+  })
+  const source = new RGBLuminanceSource(new Uint8ClampedArray(pixels), width, width)
+  const decoded = new QRCodeReader().decode(new BinaryBitmap(new HybridBinarizer(source))).getText()
+  assert.equal(decoded, `${origin}/l/${room}`)
+  await expect(page.getByText(decoded, { exact: true })).toBeVisible()
+  return decoded
+}
+
+async function openRoomLabel(page, origin, room, box, item, label) {
+  stage = 'manual room label'
+  assert.equal(label, `${origin}/l/${room}`)
+  const { scan, locations } = messages
+  await page.getByRole('link', { name: scan.nav, exact: true }).click()
+  await expect(page).toHaveURL(`${origin}/scan`)
+  const path = `/locations/${room}`, reads = []
+  page.on('request', request => {
+    const url = new URL(request.url())
+    if (url.pathname === '/api/v1/search/barcodes' || url.pathname.startsWith(`/api/v1${path}`)) reads.push(url.pathname)
+  })
+  await page.getByRole('combobox', { name: scan.symbology }).selectOption('QR_CODE')
+  const input = page.getByRole('textbox', { name: scan.input })
+  await input.fill('https://outside.example/l/fixture')
+  await expect(page.getByText(scan.nativeUntrustedQR, { exact: true })).toBeVisible()
+  await expect(page.locator('form a')).toHaveCount(0)
+  await input.fill(label)
+  const open = page.getByRole('link', { name: scan.nativeOpenLocation, exact: true })
+  await expect(open).toHaveAttribute('href', path)
+  await expect(page).toHaveURL(`${origin}/scan`)
+  assert.deepEqual(reads, [])
+  await open.click()
+  stage = 'open room detail'
+  await expect(page).toHaveURL(origin + path)
+  await expect(page.getByRole('heading', { level: 1, name: 'Fixture room', exact: true })).toBeVisible()
+  const panel = page.getByRole('region', { name: locations.contentsTitle, exact: true })
+  for (const scope of ['subtree', 'direct']) {
+    stage = `${scope} room contents`
+    const control = scope === 'subtree' ? panel.getByRole('button', { name: locations.contentsOpen })
+      : panel.getByRole('radio', { name: locations.contentsDirect, exact: true })
+    await expect(control).toHaveAttribute('aria-disabled', 'false')
+    const pending = page.waitForResponse(reply => new URL(reply.url()).pathname === `/api/v1${path}/contents`)
+    await control.click()
+    const reply = await pending
+    assert.equal(reply.status(), 200)
+    assert.equal(reply.headers()['cache-control'], 'no-store')
+    assert.equal(new URL(reply.url()).searchParams.get('scope'), scope)
+    const current = await reply.json()
+    assert.equal(current.location_id, room)
+    assert.equal(current.scope, scope)
+    assert.equal(current.next_cursor, null)
+    const expected = [[item, room, 375, 'g', 2]]
+    if (scope === 'subtree') expected.push([item, box, 1000, 'g', 2])
+    assert.deepEqual(current.stock.map(row => [row.item_id, row.location_id, row.quantity_base, row.base_unit, row.revision]).sort(), expected.sort())
+    await expect(panel.getByText('375 "g"', { exact: true })).toBeVisible()
+    await expect(panel.getByText('1,000 "g"', { exact: true })).toHaveCount(scope === 'subtree' ? 1 : 0)
+  }
+  assert(reads.includes(`/api/v1${path}`) && !reads.includes('/api/v1/search/barcodes'))
+}
+
+async function exercise({ port, certificate, setup, item, box, room, revision, transfer, photo, attach, placeSerial, lookupUnit, shared, consume, roomLabel }) {
   assert.equal(process.versions.node, readFileSync(new URL('../../.node-version', import.meta.url), 'utf8').trim())
   assert(Number.isInteger(port) && port > 0 && port <= 65535)
   const origin = `https://127.0.0.1:${port}`
@@ -646,7 +731,7 @@ async function exercise({ port, certificate, setup, item, box, room, revision, t
       if (url.origin !== origin) return
       if (url.pathname.startsWith('/api/v1/media/') && url.pathname.endsWith('/content')) photoReads.push(url.pathname)
       if (url.pathname === '/api/v1/inventory' && request.method() === 'GET') inventoryReads.push(url.searchParams.get('item_id'))
-      if (/^\/api\/v1\/(items|units|inventory|stock|media|barcodes)(\/|$)/.test(url.pathname) && request.method() !== 'GET') writes.push(request)
+      if (/^\/api\/v1\/(items|units|inventory|stock|media|barcodes|locations)(\/|$)/.test(url.pathname) && request.method() !== 'GET') writes.push(request)
     })
     stage = 'anonymous deep link'
     const entry = shared ? '/scan' : mobile ? route : '/items'
@@ -666,6 +751,12 @@ async function exercise({ port, certificate, setup, item, box, room, revision, t
       await page.getByRole('link', { name: messages.scan.nav, exact: true }).click()
     }
     await expect(page).toHaveURL(origin + entry)
+    let decoded
+    if (shared && consume) {
+      decoded = await makeRoomLabel(page, origin, room)
+      await page.getByRole('link', { name: messages.scan.nav, exact: true }).click()
+      await expect(page).toHaveURL(`${origin}/scan`)
+    }
     if (shared) await findSharedStock(page, origin, item, shared, inventoryReads)
     else if (!mobile) await findStock(page, origin, item, revision, inventoryReads)
     await expect(page).toHaveURL(origin + route)
@@ -719,8 +810,14 @@ async function exercise({ port, certificate, setup, item, box, room, revision, t
     if (shared) {
       assert.equal(typeof consume, 'boolean')
       if (consume) await consumeFromRoom(page, origin, item, room, revision, row, writes)
+      else {
+        await openRoomLabel(page, origin, room, box, item, roomLabel)
+        assert.equal(writes.length, 0)
+      }
     }
     await context.close()
+    // Private pipe to the parent drill only, never a diagnostic.
+    if (decoded) process.stdout.write(decoded)
   } finally {
     await browser.close()
   }

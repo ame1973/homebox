@@ -304,6 +304,11 @@ def verification_delay(method, status, retry_after):
     return int(retry_after)
 
 
+def browser_room_label(output, origin, room_id):
+    expect(output == f"{origin}/l/{room_id}", "unexpected room label from browser")
+    return output
+
+
 def browser_item(page):
     rows = page["data"]
     expect(page["next_cursor"] is None and len(rows) == 1, "expected one browser-created Item")
@@ -704,6 +709,9 @@ def main(image, candidate=None, *, photo=False, recovery=None, shell=False, brow
                     if not re.fullmatch(r"Container browser failed at [a-z ]{1,40}", diagnostic):
                         diagnostic = "Container browser failed; check locked Node, dependencies and Chromium"
                     raise RuntimeError(diagnostic)
+                if fixture.get("consume") is True:
+                    return browser_room_label(result.stdout, origin, fixture["room"])
+                expect(not result.stdout, "unexpected browser output")
 
             def restart_service():
                 run([*compose, "restart", "homebox"], env=env, timeout=90)
@@ -946,14 +954,16 @@ def main(image, candidate=None, *, photo=False, recovery=None, shell=False, brow
                         browser_check(lookupUnit=unit)
                         print("PASS: exact desktop serial lookup and original Unit identity and placement after restart")
                         time.sleep(max(0, barcode_not_before - time.monotonic()))
-                        browser_check(item=item["id"], transfer=False, shared=shared, consume=True,
-                                      room=room["id"], revision=changed)
+                        label = browser_check(item=item["id"], transfer=False, shared=shared, consume=True,
+                                              room=room["id"], revision=changed)
                         consumed = {box["id"]: (1000, 2), room["id"]: (375, 2)}
                         expect(verify_holdings(consumed) == changed + 1, "unexpected Item revision after consumption")
                         print("PASS: exact shared UPC-A, rejected overdraw and one reviewed 125 g room consumption")
                         restart()
                         expect(verify_holdings(consumed) == changed + 1, "consumption lost or repeated on restart")
-                        browser_check(item=item["id"], transfer=False, shared=shared, consume=False)
+                        browser_check(item=item["id"], transfer=False, shared=shared, consume=False,
+                                      room=room["id"], box=box["id"], roomLabel=label)
+                        print("PASS: original room QR after fresh login, external URL rejected and 375 g direct stock")
                         print("PASS: fresh barcode lookup after restart, 1000 g in the box and 375 g in the room")
                         if photo:
                             print("PASS: explicit Item photo decode, digest, cross-tab logout and 401 in both browsers")
