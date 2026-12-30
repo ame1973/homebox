@@ -17,6 +17,33 @@ async function signIn(page, password) {
   await page.getByRole('button', { name: auth.login, exact: true }).click()
 }
 
+async function openPublicHome(page, origin, destination) {
+  stage = 'public home page'
+  const requests = []
+  const record = request => {
+    const url = new URL(request.url())
+    if (url.pathname.startsWith('/api/')) requests.push([request.method(), request.url()])
+  }
+  page.on('request', record)
+  const health = page.waitForResponse(`${origin}/api/v1/health/live`)
+  await page.goto('/')
+  await expect(page).toHaveURL(`${origin}/`)
+  const response = await health
+  assert.equal(response.status(), 200)
+  assert.equal(response.headers()['cache-control'], 'no-store')
+  await expect(page.getByText(messages.connection.ok, { exact: true })).toBeVisible()
+  assert(await page.evaluate(() => window.isSecureContext && document.documentElement.scrollWidth <= innerWidth))
+  const setup = page.getByRole('link', { name: auth.firstTime, exact: true })
+  const login = page.getByRole('link', { name: auth.login, exact: true })
+  await expect(setup).toHaveAttribute('href', '/setup')
+  await expect(login).toHaveAttribute('href', '/login')
+  assert(!(await page.context().cookies()).some(cookie => cookie.name === 'homebox_session'))
+  page.off('request', record)
+  assert.deepEqual(requests, [['GET', `${origin}/api/v1/health/live`]])
+  await (destination === '/setup' ? setup : login).click()
+  await expect(page).toHaveURL(origin + destination)
+}
+
 async function setupAdmin(page, origin, { token, expires }) {
   const posts = []
   page.on('request', request => {
@@ -24,9 +51,8 @@ async function setupAdmin(page, origin, { token, expires }) {
   })
   const input = label => page.getByLabel(new RegExp(`^${label}`))
   const session = async () => (await page.context().cookies()).filter(cookie => cookie.name === 'homebox_session')
+  await openPublicHome(page, origin, '/setup')
   stage = 'administrator setup'
-  await page.goto('/setup')
-  await expect(page).toHaveURL(`${origin}/setup`)
   assert(await page.evaluate(() => window.isSecureContext))
   await input(auth.bootstrap).fill(token)
   await input(auth.username).fill('fixture-owner')
@@ -624,13 +650,21 @@ async function exercise({ port, certificate, setup, item, box, room, revision, t
     })
     stage = 'anonymous deep link'
     const entry = shared ? '/scan' : mobile ? route : '/items'
-    await page.goto(entry)
+    const fromHome = shared && consume === false
+    if (fromHome) await openPublicHome(page, origin, '/login')
+    else await page.goto(entry)
     await expect(page).toHaveURL(`${origin}/login`)
     await expect(page.getByText(/Fixture item/)).toHaveCount(0)
     await expect(page.locator('a[href$="/holdings"]')).toHaveCount(0)
     assert(await page.evaluate(() => window.isSecureContext))
     stage = 'login'
     await signIn(page, 'fixture-new-password')
+    if (fromHome) {
+      stage = 'scan from account after restart'
+      await expect(page).toHaveURL(`${origin}/settings/account`)
+      await expect(page.getByRole('button', { name: auth.logout, exact: true })).toBeEnabled()
+      await page.getByRole('link', { name: messages.scan.nav, exact: true }).click()
+    }
     await expect(page).toHaveURL(origin + entry)
     if (shared) await findSharedStock(page, origin, item, shared, inventoryReads)
     else if (!mobile) await findStock(page, origin, item, revision, inventoryReads)
