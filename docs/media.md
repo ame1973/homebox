@@ -127,6 +127,8 @@ Set `HOMEBOX_MEDIA_UPLOADS=true` for the [Compose service](container.md) to enab
 
 Use a completed administrator session, exact Origin, CSRF token, compatible client version and original idempotency key. Send one `file` part without query parameters or `If-Match`. A successful response returns verified metadata and its strong ETag. The original and re-encoded image must each fit the 32 MiB delivery limit. Oversize images return 413, unsupported part types 415 and invalid image bytes 422. A busy image slot or blocked recovery returns 503; status is a point-in-time check, not a guarantee against a later recovery failure. Check **Photo recovery status** and storage before retrying. Never replace the key for an uncertain outcome.
 
+An exact retry against the same database after a normal service restart returns the original receipt, not the current state. For example, an upload can still return revision 1 after a separate attachment has advanced the photo to revision 2. Read the current photo and links before planning another change. A revoked session cannot retrieve a receipt. The capture screen discards retry data on logout and does not reconstruct it after sign-in.
+
 The Chromium SDK fixture sends a generated PNG to a real server, checks for no implicit links, attaches it separately via API and decodes its pixels on the photo page after restart. The separate [capture-screen journey](#save-a-photo) exercises the actual controls with synthetic inputs.
 
 ## Browser review sources

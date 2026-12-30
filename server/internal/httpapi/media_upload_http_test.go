@@ -2,6 +2,7 @@ package httpapi
 
 import (
 	"encoding/json"
+	"fmt"
 	"io"
 	"net/http"
 	"os"
@@ -9,6 +10,7 @@ import (
 	"testing"
 	"testing/fstest"
 
+	"homebox/internal/password"
 	"homebox/internal/store"
 )
 
@@ -106,6 +108,77 @@ func TestMediaUploadHTTPPublicationAndReplay(t *testing.T) {
 	expectError(t, respond(handler, r), 401, "AUTHENTICATION_REQUIRED")
 	if !revoked {
 		t.Fatal("expected session revocation during multipart read")
+	}
+}
+
+func TestMediaUploadHTTPFrozenReceiptsAfterReopen(t *testing.T) {
+	db, auth, files, cookie, csrf, path := recoveryHTTPFixture(t, true)
+	handler := managedUploadHandler(t, auth, files)
+	owner := catalogReply(t, respond(handler, domainRequest(http.MethodPost, "/api/v1/items", `{"name":"Fixture"}`, cookie, csrf, "retry-item-key", "")))
+	part := uploadPart("file", "fixture.webp", "image/webp", uploadWebPFixture(t))
+	upload := func() *http.Request {
+		return managedUploadRequest(t, cookie, csrf, "retry-upload-key", part)
+	}
+	reply := respond(handler, upload())
+	var receipt store.Media
+	if json.Unmarshal(reply.Body.Bytes(), &receipt) != nil || receipt.ID == "" || receipt.Verification != "verified" {
+		t.Fatal("expected a verified upload", reply.Code)
+	}
+	mediaHTTPResource(t, reply, receipt.ID, 1)
+	links := "/api/v1/media/" + receipt.ID + "/links"
+	body := fmt.Sprintf(`{"item_id":%q,"owner_revision":%d}`, owner.ID, owner.Revision)
+	attach := func() store.MediaLink {
+		t.Helper()
+		r := domainRequest(http.MethodPost, links, body, cookie, csrf, "retry-link-key", `"1"`)
+		response := respond(handler, r)
+		var link store.MediaLink
+		if response.Code != http.StatusOK || json.Unmarshal(response.Body.Bytes(), &link) != nil || link.ID == "" ||
+			link.OwnerType != "item" || link.OwnerID != owner.ID || link.MediaID != receipt.ID || link.Revision != 1 {
+			t.Fatal("unexpected attachment receipt", response.Code)
+		}
+		return link
+	}
+	link := attach()
+	waitRecoveryHTTPPhase(t, files, "idle")
+	if _, err := auth.Logout(t.Context(), cookie.Value, "retry-logout-key"); err != nil {
+		t.Fatal(err)
+	}
+	if err := db.Close(); err != nil {
+		t.Fatal(err)
+	}
+
+	reopened, err := store.Open(t.Context(), store.Config{Path: path})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer reopened.Close()
+	auth, err = reopened.NewAuth(store.AuthConfig{PasswordParams: password.Params{MemoryKiB: 19 * 1024, Iterations: 2, Parallelism: 1}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	files, err = reopened.StartMediaFiles(t.Context(), auth)
+	if err != nil {
+		t.Fatal(err)
+	}
+	waitRecoveryHTTPPhase(t, files, "idle")
+	handler = managedUploadHandler(t, auth, files)
+	expectError(t, respond(handler, upload()), 401, "AUTHENTICATION_REQUIRED")
+	cookie, csrf = testCredentials(t, auth, changedPassword)
+	// The original proofs are stale for a new write, but valid for the exact receipts.
+	if mediaHTTPResource(t, respond(handler, upload()), receipt.ID, 1) != receipt || attach() != link {
+		t.Fatal("reopening changed a frozen receipt")
+	}
+	part.body = part.body[:len(part.body)-1]
+	expectError(t, respond(handler, upload()), 409, "IDEMPOTENCY_CONFLICT")
+	current := receipt
+	current.Revision++
+	page := globalMediaHTTPPage(t, respond(handler, domainRequest(http.MethodGet, "/api/v1/media", "", cookie, "", "", "")))
+	if page.NextCursor != nil || len(page.Data) != 1 || page.Data[0] != current {
+		t.Fatal("expected one current photo at the post-attachment revision")
+	}
+	membership := mediaHTTPPage(t, respond(handler, domainRequest(http.MethodGet, links, "", cookie, "", "", "")))
+	if membership.NextCursor != nil || len(membership.Data) != 1 || membership.Data[0].MediaLink != link || membership.Data[0].Media != current {
+		t.Fatal("replay changed the current photo membership")
 	}
 }
 
