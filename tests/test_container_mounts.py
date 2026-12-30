@@ -7,7 +7,7 @@ import unittest
 
 from tests.container_smoke import (
     PUBLIC_FILES, browser_item, browser_locations, browser_unit, check_mounts, check_shell_html, database_identity,
-    photo_link, seed_photo, shell_entries, verification_delay,
+    photo_link, seed_photo, shared_barcode, shell_entries, verification_delay,
 )
 
 
@@ -22,6 +22,21 @@ class VerificationDelayTests(unittest.TestCase):
             self.assertIsNone(verification_delay(method, 429, "30"))
         for status in (200, 401, 403, 503):
             self.assertIsNone(verification_delay("GET", status, "30"))
+
+
+class SharedBarcodeTests(unittest.TestCase):
+    def test_shared_code_keeps_two_independent_item_and_row_identities(self):
+        value = "036000291452"
+        stock = dict(id="a", item_id="item", revision=1, symbology="UPC_A", raw_value=value, normalized_value=value)
+        camera = dict(stock, id="b", item_id="camera")
+        self.assertEqual(shared_barcode(value, stock, camera, "item", "camera"),
+                         dict(value=value, stockBarcode="a", cameraBarcode="b", camera="camera"))
+        for change in (dict(id=""), dict(id="a"), dict(item_id="item"), dict(revision=2), dict(symbology="OTHER"),
+                       dict(raw_value=value[1:]), dict(normalized_value=value[1:])):
+            with self.subTest(change=change), self.assertRaises(AssertionError):
+                shared_barcode(value, stock, dict(camera, **change), "item", "camera")
+        with self.assertRaises(AssertionError):
+            shared_barcode(value, stock, dict(camera, item_id="item"), "item", "item")
 
 
 class BrowserUnitTests(unittest.TestCase):

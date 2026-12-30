@@ -305,6 +305,14 @@ def browser_item(page):
     return item
 
 
+def shared_barcode(value, stock, camera, stock_id, camera_id):
+    expect(stock_id != camera_id and stock["id"] != camera["id"], "shared barcode identities must differ")
+    for row, owner in ((stock, stock_id), (camera, camera_id)):
+        expect(row["id"] and row["item_id"] == owner and row["revision"] == 1 and row["symbology"] == "UPC_A"
+               and row["raw_value"] == row["normalized_value"] == value, "unexpected shared barcode")
+    return {"value": value, "stockBarcode": stock["id"], "cameraBarcode": camera["id"], "camera": camera_id}
+
+
 def browser_unit(page, item_id, box_id, serial):
     rows = page["data"]
     expect(page["next_cursor"] is None and len(rows) == 1, "expected one browser-created Unit")
@@ -632,6 +640,20 @@ def main(image, candidate=None, *, photo=False, recovery=None, shell=False, brow
                 unit = browser_unit(request("GET", units), camera["id"], box["id"], serial)
                 print("PASS: reviewed individual Item and Unit placement with independent box and serial check")
 
+                # Register two independent rows through the authenticated API before moving the database.
+                value = "036000291452"
+
+                def register(owner, proof):
+                    return request("POST", f"/api/v1/items/{owner}/barcodes", csrf=csrf, revision=proof,
+                                   payload={"symbology": "UPC_A", "raw_value": value})
+
+                stock_code = register(item["id"], original_revision)
+                camera_code = register(camera["id"], camera["revision"])
+                shared = shared_barcode(value, stock_code, camera_code, item["id"], camera["id"])
+                registered = verify_holdings(original)
+                expect(registered == original_revision + 1, "unexpected Stock Item revision after barcode registration")
+                original_revision = registered
+
             def stop():
                 expect_locked()
                 run(["docker", "stop", "--time", "15", container_id], env=env, timeout=30)
@@ -687,6 +709,9 @@ def main(image, candidate=None, *, photo=False, recovery=None, shell=False, brow
                 expect(changed > revision, "transfer did not advance the Item revision")
                 if recovery is not None or browser:
                     restart()
+                    # The desktop checks share a peer with shell and independent API verification.
+                    # Pace the third fresh login into the next one-minute request window.
+                    barcode_not_before = time.monotonic() + 61
                     expect(verify_holdings(moved) == changed, "transfer lost on restart")
                     if browser:
                         browser_holdings(False, changed)
@@ -695,6 +720,9 @@ def main(image, candidate=None, *, photo=False, recovery=None, shell=False, brow
                                "Unit changed after replacement or restart")
                         browser_check(lookupUnit=unit)
                         print("PASS: exact desktop serial lookup and original Unit identity and placement after restart")
+                        time.sleep(max(0, barcode_not_before - time.monotonic()))
+                        browser_check(item=item["id"], transfer=False, shared=shared)
+                        print("PASS: exact shared UPC-A, independent barcode identities and selected Stock balances after restart")
                         if photo:
                             print("PASS: explicit Item photo decode, digest, cross-tab logout and 401 in both browsers")
                     if recovery is not None:

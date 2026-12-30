@@ -288,6 +288,44 @@ async function findUnit(page, origin, unit) {
   assert.equal(posts[0], reply.request())
 }
 
+async function findSharedStock(page, origin, item, shared, inventoryReads) {
+  stage = 'shared barcode lookup'
+  const { value, camera, stockBarcode, cameraBarcode } = shared
+  const { scan } = messages
+  await page.getByRole('combobox', { name: scan.symbology }).selectOption('UPC_A')
+  await page.getByRole('textbox', { name: scan.input }).fill(value)
+  const response = page.waitForResponse(reply => new URL(reply.url()).pathname === '/api/v1/search/barcodes')
+  await page.getByRole('button', { name: scan.search, exact: true }).click()
+  const reply = await response
+  const url = new URL(reply.url())
+  assert.equal(url.origin, origin)
+  assert.equal(reply.request().method(), 'GET')
+  assert.equal(url.searchParams.get('value'), value)
+  assert.equal(url.searchParams.get('symbology'), 'UPC_A')
+  assert.equal(reply.status(), 200)
+  assert.equal(reply.headers()['cache-control'], 'no-store')
+  const result = await reply.json()
+  assert.equal(result.next_cursor, null)
+  assert.equal(result.matches.length, 2)
+  const list = page.getByRole('list', { name: scan.results, exact: true })
+  await expect(list.getByRole('listitem')).toHaveCount(2)
+  for (const [id, barcode, name] of [[item, stockBarcode, 'Fixture item'], [camera, cameraBarcode, 'Fixture camera']]) {
+    assert.deepEqual(result.matches.find(match => match.item_id === id), {
+      item_id: id, barcode_id: barcode, symbology: 'UPC_A', normalized_value: value,
+    })
+    const row = list.getByRole('listitem').filter({ has: page.getByRole('heading', { name: JSON.stringify(name), exact: true }) })
+    await expect(row).toContainText(JSON.stringify(barcode))
+    await expect(row.getByRole('link', { name: `${holdings.nav}：${JSON.stringify(name)} ${JSON.stringify(id)}`, exact: true }))
+      .toHaveAttribute('href', `/items/${id}/holdings`)
+  }
+  stage = 'select stock by barcode'
+  await expect(page).toHaveURL(`${origin}/scan`)
+  assert.deepEqual(inventoryReads, [])
+  await list.locator(`a[href="/items/${item}/holdings"]`).click()
+  await expect(page).toHaveURL(`${origin}/items/${item}/holdings`)
+  assert(!JSON.stringify(await page.evaluate(() => history.state)).includes(value))
+}
+
 async function findStock(page, origin, item, revision, inventoryReads) {
   const text = messages.catalog
   const field = page.getByRole('searchbox', { name: text.search, exact: true })
@@ -431,7 +469,7 @@ async function verifyPhoto(page, origin, item, photo, reads) {
   assert.equal(await page.evaluate(async url => (await fetch(url, { cache: 'no-store' })).status, content), 401)
 }
 
-async function exercise({ port, certificate, setup, item, box, room, revision, transfer, photo, attach, placeSerial, lookupUnit }) {
+async function exercise({ port, certificate, setup, item, box, room, revision, transfer, photo, attach, placeSerial, lookupUnit, shared }) {
   assert.equal(process.versions.node, readFileSync(new URL('../../.node-version', import.meta.url), 'utf8').trim())
   assert(Number.isInteger(port) && port > 0 && port <= 65535)
   const origin = `https://127.0.0.1:${port}`
@@ -477,20 +515,20 @@ async function exercise({ port, certificate, setup, item, box, room, revision, t
       if (url.origin !== origin) return
       if (url.pathname.startsWith('/api/v1/media/') && url.pathname.endsWith('/content')) photoReads.push(url.pathname)
       if (url.pathname === '/api/v1/inventory' && request.method() === 'GET') inventoryReads.push(url.searchParams.get('item_id'))
-      if (/^\/api\/v1\/(items|units|inventory|stock|media)(\/|$)/.test(url.pathname) && request.method() !== 'GET') writes.push(request)
+      if (/^\/api\/v1\/(items|units|inventory|stock|media|barcodes)(\/|$)/.test(url.pathname) && request.method() !== 'GET') writes.push(request)
     })
     stage = 'anonymous deep link'
-    await page.goto(mobile ? route : '/items')
+    const entry = shared ? '/scan' : mobile ? route : '/items'
+    await page.goto(entry)
     await expect(page).toHaveURL(`${origin}/login`)
     await expect(page.getByText(/Fixture item/)).toHaveCount(0)
     await expect(page.locator('a[href$="/holdings"]')).toHaveCount(0)
     assert(await page.evaluate(() => window.isSecureContext))
     stage = 'login'
     await signIn(page, 'fixture-new-password')
-    if (!mobile) {
-      await expect(page).toHaveURL(`${origin}/items`)
-      await findStock(page, origin, item, revision, inventoryReads)
-    }
+    await expect(page).toHaveURL(origin + entry)
+    if (shared) await findSharedStock(page, origin, item, shared, inventoryReads)
+    else if (!mobile) await findStock(page, origin, item, revision, inventoryReads)
     await expect(page).toHaveURL(origin + route)
     await expect(page.getByRole('heading', { name: '"Fixture item"', exact: true })).toBeVisible()
     const row = name => page.locator('li').filter({ has: page.getByRole('heading', { name: JSON.stringify(name), exact: true }) })
