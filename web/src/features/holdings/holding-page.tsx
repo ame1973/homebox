@@ -91,6 +91,15 @@ function HoldingPageContent({ mode, action }: { mode: Mode; action?: StockAction
   const canWrite = permitted && validPath && !reading && !readError && !!data.data && !!locations.data && compatible
   const currentReview = !!operation.command && !reading && !readError && holdingCommandCurrent(operation.command, data.data?.item, data.data?.kind === 'unit' ? data.data.unit : undefined, locations.data)
   const formMode = mode !== 'item' && mode !== 'unit'
+  // A throttled follow-up read does not undo an acknowledged write. Withhold
+  // cached balances and placements, but keep an initialized editor mounted.
+  const rateNotice = readError instanceof ApiError && readError.status === 429 ? <Alert role="alert" className="p-4">
+    <AlertTitle>{text.readRate}</AlertTitle>
+    <AlertDescription className="text-base leading-relaxed">
+      <p>{text.readRateHelp}</p>
+      {readError.retryAfterSeconds !== undefined && <p>{messages.auth.seconds}{readError.retryAfterSeconds}</p>}
+    </AlertDescription>
+  </Alert> : null
   const title = mode === 'item' ? text.nav : mode === 'create-unit' ? text.createUnit : mode === 'edit-unit' ? text.editUnit : mode === 'move-unit' ? text.moveUnit : mode === 'status-unit' ? text.statusUnit : mode === 'stock' && action ? text.actions[action] : text.unitDetail
   function removeUnit() {
     if (!canWrite || !unit || !item || !locations.data) return
@@ -109,10 +118,12 @@ function HoldingPageContent({ mode, action }: { mode: Mode; action?: StockAction
     {route.state?.holdingNotice === 'confirmed' && <Alert role="status" className="p-4"><AlertDescription className="text-base">{text.done}</AlertDescription></Alert>}
     <MutationNotice operation={operation} online={permitted} onReadCurrent={readCurrent} />
     {transitioning || denied || initializing || pending && (!metadata || !locations.data) ? <p role="status" className="flex min-h-28 items-center gap-3"><LoaderCircle aria-hidden="true" className="size-6 animate-spin motion-reduce:animate-none" />{auth.isPending || denied || transitioning ? text.checking : text.loading}</p>
-      : !validPath ? <HoldingError error={new ApiError('INVALID_HOLDING_URL')} /> : fatal ? <HoldingError error={fatal} />
+      : !validPath ? <HoldingError error={new ApiError('INVALID_HOLDING_URL')} />
+        : rateNotice && (!formMode || !metadata || !locations.data || fatal) ? rateNotice
+        : fatal ? <HoldingError error={fatal} />
         : !metadata || !locations.data ? missing ? <section className="space-y-3"><h2 className="text-xl font-semibold">{text.missing}</h2><p>{text.missingHelp}</p></section> : <p role="status">{text.offlineHelp}</p>
           : <>
-            {readError && <HoldingError error={readError} />}
+            {rateNotice ?? (readError && <HoldingError error={readError} />)}
             <section className="min-w-0 space-y-3"><h2 className="whitespace-pre-wrap text-xl font-semibold [overflow-wrap:anywhere]">{JSON.stringify(item!.name)}</h2><p className="text-sm text-muted-foreground [overflow-wrap:anywhere]">{text.owner}：{item!.id}；{text.version}：{item!.revision}</p>{metadata.kind === 'stock' && <Measurement item={metadata.item} />}</section>
             {(missing || wrongMode) && <Alert role="alert" className="p-4"><AlertTitle>{missing ? text.missing : text.trackingError}</AlertTitle><AlertDescription className="text-base">{missing ? text.missingHelp : text.wrongMode}</AlertDescription></Alert>}
             {mode === 'item' && metadata.kind !== 'unit' && <HoldingList data={metadata} locations={locations.data} navigationState={navigationState} canWrite={canWrite} />}

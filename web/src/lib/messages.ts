@@ -469,6 +469,7 @@ export const messages = {
     nav: '個體與數量庫存', units: '個體清單', stock: '位置數量庫存', unitDetail: '個體資料', createUnit: '新增個體', editUnit: '編輯個體文字', moveUnit: '移動個體', statusUnit: '變更個體狀態', deleteUnit: '刪除此個體紀錄',
     intro: '依照實際個體或位置餘額整理物品。數量一律標示基礎單位；移動、消耗與處置都必須先檢查再確認。',
     back: '回到此物品的庫存', refresh: '重新讀取庫存與位置', loading: '正在讀取完整庫存與位置…', checking: '正在確認登入狀態…',
+    readRate: '請求過於頻繁，暫時無法核對最新庫存與位置', readRateHelp: '請稍候再按「重新讀取庫存與位置」。這只會更新畫面，不會重送變更。',
     originalSource: '原先的來源位置', currentSource: '目前的來源位置', moveChangedHelp: '請核對個體的來源位置。選擇保留或放棄輸入後，仍須重新檢查並確認才會移動。',
     unitCount: '完整個體筆數：', stockCount: '完整位置餘額筆數：', search: '篩選已讀取的個體或位置', searchHelp: '只篩選此物品的完整已讀資料，不會查詢未審閱文字或合計不同單位。',
     emptyUnits: '此物品還沒有個體', emptyUnitsHelp: '新增一個實際個體後，會取得伺服器指派的獨立代碼。', emptyStock: '此物品還沒有位置餘額', emptyStockHelp: '先明確入庫，或以有原因的盤點建立位置；不會把不存在的餘額當成已有零庫存。', noMatches: '沒有符合的資料，請調整篩選。',
