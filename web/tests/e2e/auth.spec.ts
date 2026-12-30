@@ -1,7 +1,7 @@
 import AxeBuilder from '@axe-core/playwright'
 import { test, expect, type Application } from './auth-fixture.ts'
 import { runInBootstrapWindow } from './bootstrap-clock.ts'
-import { provision } from './domain-helpers.ts'
+import { noOverflow, provision, writeContext } from './domain-helpers.ts'
 import { messages } from '../../src/lib/messages.ts'
 
 // Credential bodies/cookies must not enter traces, videos, or automatic failure images.
@@ -81,6 +81,61 @@ test('real setup, mandatory rotation, fresh login and explicit logout', async ({
   await expect(page.getByLabel(messages.connectivityIndicator.label)).toHaveCount(0)
   expect(posts).toEqual(['/api/v1/auth/setup', '/api/v1/auth/login', '/api/v1/auth/password', '/api/v1/auth/login', '/api/v1/auth/logout'])
   expect((await context.cookies()).filter((cookie) => cookie.name === 'homebox_session')).toHaveLength(0)
+})
+
+test('offline owner recovery requires rotation before reopening unchanged Stock', async ({ page, application }) => {
+  await provision(page, application)
+  const create = async (path: string, data: object, revision?: number) => {
+    const response = await page.request.post(`/api/v1/${path}`, { headers: await writeContext(page, application.url, revision), data })
+    expect(response.status()).toBe(200)
+    return response.json()
+  }
+  const room = await create('locations', { name: '儲藏室', code: 'ROOM' })
+  const item = await create('items', { name: '小麥粉', tracking_mode: 'quantity', unit_code: 'kg', base_unit: 'g', scale_factor: 1000 })
+  await create('stock/receive', { item_id: item.id, target_location_id: room.id, quantity_base: 750 }, item.revision)
+  const inventory = `/api/v1/inventory?item_id=${item.id}`
+  const route = `/items/${item.id}/holdings`
+  const before = await page.request.get(inventory)
+  expect(before.status()).toBe(200)
+  const stock = await before.json()
+  expect(stock.data).toHaveLength(1)
+  expect(stock.data[0]).toMatchObject({ item_id: item.id, location_id: room.id, quantity_base: 750, revision: 1 })
+
+  // Keep the original browser cookie. Only the offline operation revokes access.
+  const temporary = await application.restartAfterOwnerReset()
+  expect((await page.request.get(inventory)).status()).toBe(401)
+  const posts: string[] = []
+  page.on('request', request => { if (request.method() === 'POST') posts.push(new URL(request.url()).pathname) })
+  await page.goto(route)
+  await expect(page).toHaveURL(`${application.url}/login`)
+  await expect(page.getByText(text.recoveryHelp)).toBeVisible()
+  await login(page, temporary)
+  await expect(page.getByText(text.mandatory, { exact: true })).toBeVisible()
+  await expect(page.getByText('750 "g"', { exact: true })).toHaveCount(0)
+  const denied = await page.request.get(inventory)
+  expect(denied.status()).toBe(403)
+  expect((await denied.json()).error.code).toBe('PASSWORD_CHANGE_REQUIRED')
+
+  const replacement = crypto.randomUUID()
+  await input(page, text.oldPassword).fill(temporary)
+  await input(page, text.newPassword).fill(replacement)
+  await input(page, text.confirmation).fill(replacement)
+  await page.getByRole('button', { name: text.changePassword, exact: true }).click()
+  await expect(page.getByText(text.passwordDone, { exact: true })).toBeVisible()
+  expect((await page.request.get(inventory)).status()).toBe(401)
+  await input(page, text.username).fill('owner')
+  await input(page, text.password).fill(replacement)
+  await page.getByRole('button', { name: text.login, exact: true }).click()
+  await expect(page).toHaveURL(application.url + route)
+  const row = page.getByRole('listitem').filter({ has: page.getByRole('heading', { name: '"儲藏室"', exact: true }) })
+  await expect(row.getByText('750 "g"', { exact: true })).toBeVisible()
+  await noOverflow(page)
+  expect(posts).toEqual(['/api/v1/auth/login', '/api/v1/auth/password', '/api/v1/auth/login'])
+  await page.goto('about:blank')
+  await application.restart()
+  const after = await page.request.get(inventory)
+  expect(after.status()).toBe(200)
+  expect(await after.json()).toEqual(stock)
 })
 
 test('warns beside logout after a throttled attempt and requires fresh confirmation', async ({ page, application }) => {

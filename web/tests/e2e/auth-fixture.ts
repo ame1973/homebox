@@ -7,7 +7,11 @@ import { fileURLToPath } from 'node:url'
 import { cleanupPrivateApplication, stopPrivateServer } from './private-application.ts'
 import { waitForBootstrapWindow } from './bootstrap-clock.ts'
 
-export type Application = { url: string; restart: () => Promise<void>; restartFromArchive: () => Promise<() => void>; bootstrapToken: string; readonly database: string; bootstrapExpiresAt: string; bootstrapFixtureCheckedAt: number }
+export type Application = {
+  url: string; restart: () => Promise<void>; restartFromArchive: () => Promise<() => void>
+  restartAfterOwnerReset: () => Promise<string>
+  bootstrapToken: string; readonly database: string; bootstrapExpiresAt: string; bootstrapFixtureCheckedAt: number
+}
 
 // Private per-test stores avoid sharing a setup token/account/rate window across
 // viewports or bypassing the production limiter with a test-only HTTP endpoint.
@@ -74,6 +78,22 @@ export const test = base.extend<{ application: Application; mediaUploads: boolea
         await stopPrivateServer(child)
         await relaunch()
       }
+      async function restartAfterOwnerReset() {
+        if (database !== original || applicationDatabaseFixture) throw new Error('Expected a fresh private fixture')
+        await stopPrivateServer(child)
+        const output = join(directory, 'owner-reset.txt')
+        // Only the disposable store and a private delivery file are passed to the CLI.
+        // Suppress command output and keep the temporary password out of diagnostics.
+        let temporary: string
+        try {
+          execFileSync(homeboxBinary, ['auth', 'reset-password', '--database', original, '--output', output,
+            '--confirm', 'RESET_PASSWORD'], { stdio: 'ignore', timeout: 15_000 })
+          temporary = readFileSync(output, 'utf8').trim()
+          rmSync(output)
+        } catch { throw new Error('Private offline owner recovery failed') }
+        await relaunch()
+        return temporary
+      }
       async function restartFromArchive() {
         if (database !== original || process.env.HOMEBOX_TEST_ARCHIVE_CLI !== '1') throw new Error('Recovery fixture not available')
         const { prepareBrowserDrill } = await import('./recovery-drill.ts')
@@ -85,7 +105,7 @@ export const test = base.extend<{ application: Application; mediaUploads: boolea
       }
       if (await waitForBootstrapWindow(expires)) console.warn('Private bootstrap clock was before issuance; waited before the first setup request')
       const bootstrapFixtureCheckedAt = Date.now()
-      await provideFixture({ url: ready.public_origin, restart, restartFromArchive, bootstrapToken: readFileSync(tokenFile, 'utf8').trim(), get database() { return database }, bootstrapExpiresAt: expires, bootstrapFixtureCheckedAt })
+      await provideFixture({ url: ready.public_origin, restart, restartFromArchive, restartAfterOwnerReset, bootstrapToken: readFileSync(tokenFile, 'utf8').trim(), get database() { return database }, bootstrapExpiresAt: expires, bootstrapFixtureCheckedAt })
     } catch (error) {
       failure = { error }
       throw error
