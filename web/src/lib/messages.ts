@@ -350,6 +350,7 @@ export const messages = {
     uploaded: '已收到上傳確認，尚未新增關聯。', uploadedHelp: '可稍後從「關聯既有照片」選取這筆紀錄，不必再次上傳。',
     reviewLink: '核對最新資料與照片', linking: '正在建立關聯…', linked: '已收到新增關聯的確認。請回到照片關聯清單查看最新照片。',
     returnEdit: '返回編輯', skipLink: '暫不關聯，返回編輯', retryOriginal: '以原請求重試', uncertain: '無法確認是否完成。請保留此頁，核對後只用原請求重試，不會自動重送。',
+    linkRate: '請求過於頻繁。照片已上傳，不必重新上傳。請保留此頁，稍後再按「確認新增關聯」。',
     saveRate: '請求過於頻繁，請稍後再試。', stale: '照片或關聯對象已變更。請重新核對最新資料後再決定是否新增關聯。',
     stopWaiting: '停止等候', busyService: '照片服務暫時無法處理，請稍後再試，或查看照片復原狀態。', saveError: '無法完成這個步驟。請核對資料和網路連線後再試。',
     outputFailed: '無法產生輸出預覽，暫存照片仍可編輯。', outputTimeout: '輸出預覽逾時。請重新載入後再試；重新載入會清除暫存照片。',

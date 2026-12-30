@@ -293,6 +293,8 @@ When a focused button disappears during a request, focus returns to the review h
 
 To finish a deferred attachment after signing in again, open the intended owner's **照片關聯** → **關聯既有照片** → **瀏覽既有照片**. Choose the ID shown in the upload acknowledgement and use **查看照片** to verify the image. Leaving capture discards the temporary album, not the acknowledged upload. Enter the description and cover choice again, check the owner and photo, then confirm the link. You do not need to upload the file again.
 
+If you see a rate limit at **確認新增關聯**, the photo has already been uploaded. Keep the review open, wait the suggested number of seconds, then use the same confirmation. Do not upload the image again. If the outcome is uncertain, use only the original request as described below.
+
 A lost reply or stopping the wait does not undo a request. Stay on the page and use **以原請求重試** to send the same output and key, or the same link body, revisions and separate key. There is no automatic replay. Leaving, hiding the page, reloading or losing the session discards the retry state. Check the owner links and existing-photo picker before starting again. There is no persistent offline draft or image search.
 
 The capture-save Chromium tests exercise a generated camera stream and a rotated PNG, separate reviews, lost replies, stale data, disabled intake and reopening after restart. Other Go/Chromium tests use synthetic JPEG/PNG/WebP files and fake-video pixels, verify both session-clear transports and actual BFCache, and check 320px/200% light/dark accessibility without issuing a Media write. Browser emulation, synthetic files and fake video do not establish physical phone, operating-system file-picker or permission-prompt, container or power-loss acceptance.

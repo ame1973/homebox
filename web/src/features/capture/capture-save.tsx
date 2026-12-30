@@ -22,10 +22,10 @@ type Attach = Extract<MediaCommand, { kind: 'attach' }>
 type Step = { kind: 'upload'; owner: MediaOwner; key: string } | { kind: 'uploaded'; receipt: MediaUploadResult }
   | { kind: 'attach'; receipt: MediaUploadResult; command: Attach }
 
-function feedback(error: ApiError, upload: boolean) {
-  if (upload && error.status === 404) return text.uploadDisabled
+function feedback(error: ApiError, step: Step | undefined, uncertain: boolean) {
+  if (step?.kind === 'upload' && error.status === 404) return text.uploadDisabled
   if (error.status === 413) return text.fileErrors['too-large']
-  if (error.status === 429) return text.saveRate
+  if (error.status === 429) return step?.kind === 'attach' && !uncertain ? text.linkRate : text.saveRate
   if (error.status === 503) return text.busyService
   if (error.code === 'MEDIA_COVER_CONFLICT') return media.coverConflict
   if (error.code === 'REVISION_CONFLICT') return text.stale
@@ -160,7 +160,7 @@ export function CaptureSave({ target: { scope: { kind, id }, onDenied, uploadPau
     </div>}
     {key && <p className="text-sm text-muted-foreground">{media.requestKey}：{key}</p>}
     {busy && <p role="status">{!step ? text.checkingOwner : step.kind === 'uploaded' ? media.mediaLoading : step.kind === 'upload' ? text.uploading : text.linking}</p>}
-    {error && <p role="alert">{feedback(error, step?.kind === 'upload')}{error.retryAfterSeconds && ` ${messages.auth.seconds}${error.retryAfterSeconds}`}</p>}
+    {error && <p role="alert">{feedback(error, step, uncertain)}{error.retryAfterSeconds && ` ${messages.auth.seconds}${error.retryAfterSeconds}`}</p>}
     {uncertain && <p role="alert">{text.uncertain}</p>}
     <div className="flex flex-wrap gap-3">
       {step && !busy && <Button type="button" className={control} disabled={paused || !online || !active || !decoded} onClick={event => void proceed(event.currentTarget)}>{uncertain ? text.retryOriginal : step.kind === 'upload' ? text.confirmUpload : step.kind === 'uploaded' ? text.reviewLink : media.confirmAttach}</Button>}

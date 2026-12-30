@@ -60,6 +60,115 @@ async function createPlace(page: Page, kind: 'room' | 'box', name: string) {
   return currentID(page)
 }
 
+test.describe('first inventory with private photos', () => {
+  test.use({ mediaUploads: true })
+
+  test('creates Stock and a reviewed photo from home and finds both after restart', async ({ page, application }) => {
+    test.setTimeout(100_000)
+    const { media, capture } = messages
+    const writes: string[] = [], originals: string[] = []
+    page.on('request', request => {
+      const path = new URL(request.url()).pathname
+      if (!path.startsWith('/api/v1/media')) return
+      if (request.method() !== 'GET') writes.push(`${request.method()} ${path}`)
+      else if (path.endsWith('/content')) originals.push(path)
+    })
+    await page.goto('/')
+    await setUpOwner(page, application)
+    await link(page, locations.nav).click()
+    await createPlace(page, 'room', '廚房')
+    const box = await createPlace(page, 'box', '食品箱')
+    await link(page, catalog.create).click()
+    const name = '早餐燕麥'
+    await field(page, catalog.fields.name).fill(name)
+    await field(page, catalog.fields.tracking_mode).selectOption('quantity')
+    await field(page, catalog.fields.unit_code).fill('kg')
+    await field(page, catalog.fields.base_unit).fill('g')
+    await field(page, catalog.fields.scale_factor).fill('1000')
+    await review(page, catalog, catalog.confirmCreate)
+    await expect(link(page, holdings.actions.receive)).toBeVisible()
+    const item = currentID(page)
+    await link(page, holdings.actions.receive).click()
+    await page.getByRole('combobox', { name: holdings.fields.target_location_id, exact: true }).selectOption(box)
+    await field(page, holdings.fields.quantity_base).fill('750')
+    await review(page, holdings, holdings.confirms.receive)
+    const row = page.getByRole('listitem').filter({ has: page.getByRole('heading', { name: '"食品箱"', exact: true }) })
+    await expect(row.getByText('750 "g"', { exact: true })).toBeVisible()
+    const photos = link(page, media.nav)
+    await expect(photos).toHaveAttribute('href', `/photos?owner_type=item&owner_id=${item}`)
+    await photos.click()
+    await link(page, media.capture).click()
+    const png = await page.evaluate(() => {
+      const canvas = document.createElement('canvas')
+      canvas.width = 32; canvas.height = 24
+      const ctx = canvas.getContext('2d')!
+      ctx.fillStyle = '#307040'; ctx.fillRect(0, 0, canvas.width, canvas.height)
+      return canvas.toDataURL('image/png').split(',')[1]!
+    })
+    await page.getByLabel(capture.fileInput).setInputFiles({ name: 'oats.png', mimeType: 'image/png', buffer: Buffer.from(png, 'base64') })
+    const description = '燕麥包裝'
+    await field(page, capture.description).fill(description)
+    await button(page, capture.showOutput).click()
+    await button(page, capture.prepareSave).click()
+    const upload = page.getByRole('region', { name: capture.uploadTitle })
+    await expect(upload).toContainText(JSON.stringify(item))
+    expect(writes).toEqual([])
+    await button(page, capture.confirmUpload).click()
+    await button(page, capture.reviewLink).click()
+    const attachment = page.getByRole('region', { name: media.attachReviewTitle })
+    await expect(attachment).toContainText(JSON.stringify(item))
+    await expect(attachment).toContainText(JSON.stringify(description))
+    expect(writes).toEqual(['POST /api/v1/media'])
+    const key = await attachment.getByText(media.requestKey).innerText()
+    const preflight = page.waitForResponse(reply => reply.url().endsWith('/api/v1/auth/csrf'))
+    const saved = page.waitForResponse(reply => reply.request().method() === 'POST' && reply.url().endsWith('/links'), { timeout: 75_000 })
+    await button(page, media.confirmAttach).click()
+    const csrf = await preflight
+    if (csrf.status() === 429) {
+      const seconds = Number(csrf.headers()['retry-after'])
+      expect(Number.isInteger(seconds) && seconds > 0 && seconds <= 60).toBe(true)
+      await expect(attachment.getByRole('alert')).toHaveText(`${capture.linkRate} ${auth.seconds}${seconds}`)
+      // Wait only for a rejected preflight. Never replay a POST on a timer.
+      await new Promise(resolve => setTimeout(resolve, seconds * 1000))
+      expect(writes).toEqual(['POST /api/v1/media'])
+      await expect(attachment.getByText(media.requestKey)).toHaveText(key)
+      await expect(attachment).toContainText(JSON.stringify(description))
+      await button(page, media.confirmAttach).click()
+    } else expect(csrf.status()).toBe(200)
+    await expect(page.getByText(capture.linked)).toBeVisible()
+    const response = await saved
+    expect(response.status()).toBe(200)
+    expect(key).toBe(`${media.requestKey}：${response.request().headers()['idempotency-key']}`)
+    expect(response.request().postDataJSON()).toMatchObject({ item_id: item, owner_revision: 2, description })
+    const photo = await response.json()
+    await page.goto('about:blank')
+    await application.restart()
+    await page.goto('/')
+    await link(page, catalog.nav).click()
+    await page.getByRole('searchbox', { name: catalog.search, exact: true }).fill('燕麥')
+    await button(page, catalog.apply).click()
+    await expect(page).toHaveURL(/\bq=/)
+    await link(page, `${holdings.stock}：${JSON.stringify(item)}`).click()
+    await expect(row.getByText('750 "g"', { exact: true })).toBeVisible()
+    await photos.click()
+    const preview = button(page, `${media.preview} ${JSON.stringify(photo.id)}`)
+    await expect(preview).toBeEnabled()
+    expect(originals).toEqual([])
+    await preview.click()
+    const image = page.getByRole('img', { name: description, exact: true })
+    await expect(image).toBeVisible()
+    expect(await image.evaluate(async (node: HTMLImageElement) => {
+      await node.decode()
+      const ctx = document.createElement('canvas').getContext('2d')!
+      ctx.drawImage(node, 0, 0)
+      return [node.naturalWidth, node.naturalHeight, ...ctx.getImageData(16, 12, 1, 1).data]
+    })).toEqual([32, 24, 48, 112, 64, 255])
+    expect(originals).toEqual([`/api/v1/media/${photo.media_id}/content`])
+    expect(writes).toEqual(['POST /api/v1/media', `POST /api/v1/media/${photo.media_id}/links`])
+    await noOverflow(page)
+  })
+})
+
 for (const quantity of [false, true]) {
   test(`sets up, places, moves and reopens ${quantity ? 'Stock' : 'a Unit'} after a real server restart`, async ({ page, application }) => {
     test.setTimeout(100_000)

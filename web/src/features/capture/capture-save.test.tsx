@@ -95,6 +95,26 @@ it('keeps the original Blob and key through response loss and a second failed pr
   expect(readOwnerMedia).not.toHaveBeenCalled(); expect(attachMedia).not.toHaveBeenCalled()
 })
 
+it('distinguishes a throttled link preflight from an uncertain attachment retry', async () => {
+  const rate = new ApiError('RATE_LIMITED', { status: 429, retryAfterSeconds: 5 })
+  mount(); await click(text.confirmUpload); await click(text.reviewLink)
+  const key = (await screen.findByText(media.requestKey, { exact: false })).textContent
+  vi.mocked(fetchCSRF).mockRejectedValueOnce(rate)
+  await click(media.confirmAttach)
+  expect(await screen.findByRole('alert')).toHaveTextContent(`${text.linkRate} ${messages.auth.seconds}5`)
+  expect(attachMedia).not.toHaveBeenCalled()
+  vi.mocked(attachMedia).mockRejectedValueOnce(new ApiError('REQUEST_TIMEOUT'))
+  await click(media.confirmAttach)
+  await screen.findByText(text.uncertain)
+  expect(key).toBe(`${media.requestKey}：${vi.mocked(attachMedia).mock.calls[0]![2].idempotencyKey}`)
+  vi.mocked(fetchCSRF).mockRejectedValueOnce(rate)
+  await click(text.retryOriginal)
+  await screen.findByText(text.saveRate, { exact: false })
+  expect(screen.queryByText(text.linkRate, { exact: false })).toBeNull()
+  expect(screen.getByText(text.uncertain)).toBeVisible()
+  expect(attachMedia).toHaveBeenCalledOnce(); expect(uploadMedia).toHaveBeenCalledOnce()
+})
+
 it('reviews fresh revisions and freezes separate attachment metadata and proofs for retry', async () => {
   vi.mocked(readOwnerMedia).mockResolvedValue({ owner: { ...owner, value: { ...owner.value, revision: 9 } }, links: [] })
   vi.mocked(attachMedia).mockRejectedValueOnce(new ApiError('REQUEST_TIMEOUT')).mockResolvedValue({ id: 'link', media_id: 'photo', revision: 1, owner_type: 'location', owner_id: 'room', is_cover: true, description: ' reviewed ', sort_order: 2 })
