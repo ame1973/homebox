@@ -4,7 +4,9 @@
 
 A delivered session-clear notification closes the current purchase or Asset view, including correction history, editors and review dialogs. It cancels outstanding reads, clears the tab's query cache and discards volatile retry keys. The sign-in link returns to the purchase or Asset list. Check current financial records and correction history before starting another command. A sent change may have completed and will not be replayed automatically.
 
-Cross-tab notification is best effort. Browser messaging or transient storage events must reach the open tab. This does not erase browser history, guarantee cleanup of suspended pages or remotely wipe a device.
+Cross-tab notification is best effort. Browser messaging or transient storage events must reach the open tab. This does not erase browser history or remotely wipe a device.
+
+On `pagehide`, purchase and Asset pages (including corrections and Item purchase history) discard displayed private data, forms, reviews and retry keys before the document is suspended. When the browser restores the document from its back-forward cache, HomeBox rechecks the session. Choose Continue to read current data on the original route. Signing in again from the restore prompt returns to the corresponding list without passing filters, cursors or record IDs to login. The original URL may still be in browser history. Check whether a previously sent change took effect before entering a new one.
 
 ## Availability
 

@@ -7,6 +7,8 @@ import * as auth from '@/lib/api/auth'
 import { ApiError } from '@/lib/api/client'
 import { messages } from '@/lib/messages'
 import { createQueryClient } from '@/lib/query'
+import App from '@/App'
+import { financialRestore } from '@/features/financial-corrections/restore-messages'
 import { holdingRestore } from '@/features/holdings/restore-messages'
 import { locationRestore } from '@/features/locations/session-messages'
 import { RestoreGate } from './restore-gate'
@@ -25,6 +27,25 @@ function mount(restored = true, generation = 0, returnPath = '/items/new') {
   disposers.push(() => { view.unmount(); client.clear() })
   return { client, onLeave, rerender: (active: boolean, version: number) => view.rerender(element(active, version)) }
 }
+
+it.each([
+  ['/purchases?merchant=Private', '/purchases'], ['/purchases/p/allocate/i', '/purchases'],
+  ['/purchases/p/line-corrections/edit?line=secret', '/purchases'], ['/items/i/purchases', '/purchases'],
+  ['/ITEMS/i/%70urchases/', '/purchases'], ['/assets', '/assets'], ['/assets/u/summary', '/assets'],
+  ['/assets/u/disposal-corrections', '/assets'], ['/%61ssets/u/costs/new/', '/assets'],
+])('gates suspended financial route %s and passes only the list to login', async (path, list) => {
+  const client = createQueryClient()
+  const router = createMemoryRouter([{ path: '*', element: <App /> }], { initialEntries: [path] })
+  const view = render(<QueryClientProvider client={client}><RouterProvider router={router} /></QueryClientProvider>)
+  disposers.push(() => { view.unmount(); router.dispose(); client.clear() })
+  act(() => { window.dispatchEvent(new Event('pagehide')) })
+  expect(screen.getByRole('heading', { name: financialRestore.title })).toHaveFocus()
+  expect(screen.getByText(messages.scan.restoreWaiting)).toBeVisible()
+  vi.mocked(auth.fetchAdmin).mockRejectedValue(new ApiError('AUTHENTICATION_REQUIRED', { status: 401 }))
+  act(() => { window.dispatchEvent(new PageTransitionEvent('pageshow', { persisted: true })) })
+  await userEvent.setup().click(await screen.findByRole('link', { name: messages.scan.signIn }))
+  expect(router.state.location.state).toEqual({ notice: 'expired', returnTo: list })
+})
 
 it('waits for pageshow and a fresh completed-session read before allowing continuation', async () => {
   let finish!: (value: auth.Admin) => void

@@ -53,6 +53,8 @@ function suspensionKind(path: string, scanMarker: boolean): RestoreKind | undefi
   // Keep encoded slashes inside a single identity segment.
   try { path = decodeURI(path) } catch { /* Match the original path on malformed input. */ }
   if (/^\/photos(?:\/(?:attach|edit))?\/*$/i.test(path)) return 'media'
+  if (/^\/assets(?:\/|$)/i.test(path)) return 'assets'
+  if (/^\/purchases(?:\/|$)/i.test(path) || /^\/items\/[^/]+\/purchases\/*$/i.test(path)) return 'purchases'
   if (isHoldingPath(path)) return 'holding'
   if (isLocationPath(path)) return 'location'
   if (/^\/items\/new\/*$/i.test(path)) return scanMarker ? 'scan' : 'item'
@@ -130,7 +132,10 @@ export default function App() {
   useEffect(() => {
     retainBarcodeHandoff(location.state?.scanToken, location.pathname + location.search + location.hash)
   }, [location.pathname, location.search, location.hash, location.state])
-  if (restoration !== 'active') return <RestoreGate kind={restoreKind} restored={restoration === 'checking'} generation={restoreGeneration} returnPath={restoreKind === 'catalog' ? location.pathname : location.pathname + location.search} onLeave={() => {
+  // Keep financial filters and record IDs out of the session check and login handoff.
+  const returnPath = restoreKind === 'purchases' || restoreKind === 'assets' ? `/${restoreKind}`
+    : restoreKind === 'catalog' ? location.pathname : location.pathname + location.search
+  if (restoration !== 'active') return <RestoreGate kind={restoreKind} restored={restoration === 'checking'} generation={restoreGeneration} returnPath={returnPath} onLeave={() => {
     if (restoreKind === 'location') setLocationState((current) => current.key === location.key ? { ...current, resumed: true } : { key: location.key, scope: 'subtree', resumed: true })
     restoreGuard.current = false; restoreFocus.current = true; setRestoration('active')
   }} />
