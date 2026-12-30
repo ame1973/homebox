@@ -56,6 +56,8 @@ test('redacts photos and a pending frame before BFCache and ignores its late enc
   await page.evaluate(() => { window.__capturePageBF.release?.() })
   await page.getByRole('button', { name: camera.restoreContinue }).click()
   await expect(page.getByRole('button', { name: camera.cameraStart })).toBeEnabled()
+  await expect(page.getByText(text.storageOff)).toBeVisible()
+  await page.unrouteAll({ behavior: 'wait' })
   await expect(page.getByText(text.empty)).toBeVisible()
   await expect(page.getByRole('img', { name: text.preview })).toHaveCount(0)
   expect(await page.evaluate(() => window.__capturePageBF.created.length)).toBe(1)

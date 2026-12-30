@@ -42,6 +42,30 @@ function mount() {
   return view
 }
 
+it('returns focus to the heading after a lost reply, not the retry action', async () => {
+  vi.mocked(uploadMedia).mockRejectedValueOnce(new ApiError('NETWORK_ERROR'))
+  mount()
+  const confirm = await screen.findByRole('button', { name: text.confirmUpload })
+  confirm.focus(); fireEvent.click(confirm)
+  await screen.findByRole('button', { name: text.retryOriginal })
+  expect(screen.getByRole('heading', { name: text.uploadTitle })).toHaveFocus()
+  expect(uploadMedia).toHaveBeenCalledOnce()
+})
+
+it('leaves focus on the return action if the user moved there during the membership check', async () => {
+  let resolve!: (value: { owner: typeof owner; links: [] }) => void
+  vi.mocked(readOwnerMedia).mockReturnValueOnce(new Promise(done => { resolve = done }))
+  mount(); await click(text.confirmUpload)
+  const review = await screen.findByRole('button', { name: text.reviewLink })
+  review.focus(); fireEvent.click(review)
+  const back = screen.getByRole('button', { name: text.skipLink })
+  back.focus()
+  await act(async () => resolve({ owner, links: [] }))
+  expect(screen.getByRole('heading', { name: media.attachReviewTitle })).toBeVisible()
+  expect(back).toHaveFocus()
+  expect(attachMedia).not.toHaveBeenCalled()
+})
+
 it('shows the location code from each reviewed snapshot even when the name stays the same', async () => {
   vi.mocked(readOwnerMedia).mockResolvedValue({ owner: { ...owner, value: { ...owner.value, revision: 7, code: 'NEW' } }, links: [] })
   mount()

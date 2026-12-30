@@ -80,8 +80,20 @@ export function CaptureSave({ target: { scope: { kind, id }, onDenied, uploadPau
     if (!active) task.current?.abort()
   }, [active])
 
-  async function proceed() {
+  // The pending state removes the action. Restore its lost focus, but never
+  // move away from another control the user reached while waiting.
+  const restoreHeading = useRef(false)
+  useLayoutEffect(() => {
+    if (busy && active) return
+    if (restoreHeading.current && active && document.visibilityState === 'visible' && document.activeElement === document.body) {
+      heading.current?.focus()
+    }
+    restoreHeading.current = false
+  }, [active, busy])
+
+  async function proceed(trigger: HTMLButtonElement) {
     if (!step || paused || task.current || !active || !decoded || !navigator.onLine || document.visibilityState !== 'visible') return
+    restoreHeading.current = document.activeElement === trigger
     const controller = new AbortController(), { signal } = controller
     task.current = controller; setBusy(true); setError(undefined)
     let sent = false
@@ -151,7 +163,7 @@ export function CaptureSave({ target: { scope: { kind, id }, onDenied, uploadPau
     {error && <p role="alert">{feedback(error, step?.kind === 'upload')}{error.retryAfterSeconds && ` ${messages.auth.seconds}${error.retryAfterSeconds}`}</p>}
     {uncertain && <p role="alert">{text.uncertain}</p>}
     <div className="flex flex-wrap gap-3">
-      {step && !busy && <Button type="button" className={control} disabled={paused || !online || !active || !decoded} onClick={() => void proceed()}>{uncertain ? text.retryOriginal : step.kind === 'upload' ? text.confirmUpload : step.kind === 'uploaded' ? text.reviewLink : media.confirmAttach}</Button>}
+      {step && !busy && <Button type="button" className={control} disabled={paused || !online || !active || !decoded} onClick={event => void proceed(event.currentTarget)}>{uncertain ? text.retryOriginal : step.kind === 'upload' ? text.confirmUpload : step.kind === 'uploaded' ? text.reviewLink : media.confirmAttach}</Button>}
       {busy && sending && <Button type="button" variant="outline" className={control} onClick={() => task.current?.abort()}>{text.stopWaiting}</Button>}
       {!uncertain && !(busy && sending) && <Button type="button" variant="outline" className={control} onClick={onBack}>{step && step.kind !== 'upload' ? text.skipLink : text.returnEdit}</Button>}
     </div>

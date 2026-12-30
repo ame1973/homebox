@@ -1,3 +1,4 @@
+import AxeBuilder from '@axe-core/playwright'
 import type { Page } from '@playwright/test'
 import { messages } from '../../src/lib/messages.ts'
 import { test, expect, type Application } from './auth-fixture.ts'
@@ -64,6 +65,67 @@ test('a healthy recovery snapshot does not override a disabled upload route', as
 
 test.describe('reviewed capture', () => {
   test.use({ mediaUploads: true })
+
+  test('keeps keyboard focus through both reviews and returns to editing without a link', async ({ page, application }) => {
+    const writes: string[] = []
+    page.on('request', request => {
+      const path = new URL(request.url()).pathname
+      if (request.method() !== 'GET' && path.startsWith('/api/v1/media')) writes.push(`${request.method()} ${path}`)
+    })
+    await prepare(page, application)
+    await page.locator('html').evaluate(element => { element.style.fontSize = '200%' })
+    async function review(title: string) {
+      const region = page.getByRole('region', { name: title, exact: true })
+      await expect(region.getByRole('heading', { name: title })).toBeFocused()
+      for (const colorScheme of ['light', 'dark'] as const) {
+        await page.emulateMedia({ colorScheme })
+        await expect(page.locator('html')).toHaveAttribute('data-theme', colorScheme)
+        await noOverflow(page)
+        for (const action of await region.getByRole('button').all()) {
+          expect(await action.evaluate(el => el.scrollWidth <= el.clientWidth && el.clientHeight >= 48)).toBe(true)
+        }
+        expect((await new AxeBuilder({ page }).withTags(['wcag2a', 'wcag2aa', 'wcag21aa', 'wcag22aa']).analyze()).violations).toEqual([])
+      }
+    }
+    async function tab(name: string, key = 'Tab') {
+      await expect(button(page, name)).toBeEnabled()
+      await page.keyboard.press(key)
+      await expect(button(page, name)).toBeFocused()
+    }
+    async function returnToEditor() {
+      await page.keyboard.press('Enter')
+      await expect(page.getByRole('heading', { name: `${text.selected}：${text.photo} 1` })).toBeFocused()
+      await expect(page.getByRole('textbox', { name: text.description })).toHaveValue('已旋轉的照片')
+      await expect(button(page, text.clearCover)).toHaveAttribute('aria-pressed', 'true')
+    }
+    await review(text.uploadTitle)
+    await tab(text.confirmUpload)
+    await tab(text.returnEdit)
+    await returnToEditor()
+    await tab(text.showOutput)
+    await page.keyboard.press('Enter')
+    await tab(text.prepareSave)
+    await page.keyboard.press('Enter')
+    await expect(page.getByRole('heading', { name: text.uploadTitle })).toBeFocused()
+    await tab(text.confirmUpload)
+    expect(writes).toEqual([])
+    const upload = page.waitForResponse(response => response.url().endsWith('/api/v1/media') && response.request().method() === 'POST')
+    await page.keyboard.press('Enter')
+    const image = await (await upload).json()
+    await review(text.uploaded)
+    await tab(text.reviewLink)
+    await page.keyboard.press('Enter')
+    await review(media.attachReviewTitle)
+    await tab(media.confirmAttach)
+    await tab(text.skipLink)
+    await tab(media.confirmAttach, 'Shift+Tab')
+    await tab(text.skipLink)
+    await returnToEditor()
+    expect(writes).toEqual(['POST /api/v1/media'])
+    const links = await page.request.get(`/api/v1/media/${image.id}/links`)
+    expect(links.status()).toBe(200)
+    expect((await links.json()).data).toEqual([])
+  })
 
   test('falls back to the file picker after camera denial and reopens the reviewed photo after restart', async ({ page, application }) => {
     await provision(page, application)
@@ -270,12 +332,16 @@ test.describe('reviewed capture', () => {
     }
     await expect(page.getByText(text.uploaded)).toBeVisible()
     await button(page, text.reviewLink).click()
-    await expect(page.getByRole('heading', { name: media.attachReviewTitle })).toBeVisible()
+    const heading = page.getByRole('heading', { name: media.attachReviewTitle })
+    await expect(heading).toBeFocused()
     await noOverflow(page)
     expect(keys).toHaveLength(camera ? 1 : 2)
-    await button(page, media.confirmAttach).click()
+    await page.keyboard.press('Tab')
+    await expect(button(page, media.confirmAttach)).toBeFocused()
+    await page.keyboard.press('Enter')
     if (!camera) {
       await expect(page.getByText(text.uncertain)).toBeVisible()
+      await expect(heading).toBeFocused()
       await button(page, text.retryOriginal).click()
     }
     await expect(page.getByText(text.linked)).toBeVisible()
