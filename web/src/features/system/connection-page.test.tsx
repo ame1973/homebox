@@ -1,4 +1,5 @@
 import { QueryClientProvider } from '@tanstack/react-query'
+import { MemoryRouter } from 'react-router'
 import { render, screen } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
@@ -12,7 +13,15 @@ const client = createQueryClient()
 const mock = vi.mocked(fetchHealth)
 beforeEach(() => { mock.mockReset() })
 afterEach(() => client.clear())
-function show() { render(<QueryClientProvider client={client}><ConnectionPage /></QueryClientProvider>) }
+function show() { render(<QueryClientProvider client={client}><MemoryRouter><ConnectionPage /></MemoryRouter></QueryClientProvider>) }
+
+it('offers login and first-time setup without waiting for health or probing the account', () => {
+  mock.mockReturnValue(new Promise(() => {}))
+  show()
+  expect(screen.getByRole('link', { name: messages.auth.login })).toHaveAttribute('href', '/login')
+  expect(screen.getByRole('link', { name: messages.auth.firstTime })).toHaveAttribute('href', '/setup')
+  expect(client.getQueryCache().getAll().map(query => query.queryKey)).toEqual([['health', 'live']])
+})
 
 it('shows loading feedback and disables duplicate requests', () => {
   mock.mockReturnValue(new Promise(() => {}))

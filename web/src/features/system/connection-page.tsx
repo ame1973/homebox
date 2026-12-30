@@ -1,4 +1,5 @@
 import { useQuery } from '@tanstack/react-query'
+import { Link } from 'react-router'
 import { CircleCheck, LoaderCircle, RefreshCw, ShieldCheck, TriangleAlert, WifiOff } from 'lucide-react'
 import { Button } from '@/components/ui/button'
 import { Card, CardContent, CardFooter, CardHeader } from '@/components/ui/card'
@@ -22,6 +23,12 @@ export default function ConnectionPage() {
         <p className="flex max-w-prose items-start gap-3 text-sm leading-relaxed text-muted-foreground">
           <ShieldCheck className="mt-0.5 size-5 shrink-0" aria-hidden="true" />{text.privacy}
         </p>
+        <div className="flex flex-wrap gap-3">
+          <Button asChild className="h-auto min-h-12 px-6 py-3 text-base"><Link to="/login">{messages.auth.login}</Link></Button>
+          <Button asChild variant="outline" className="h-auto min-h-12 whitespace-normal py-3 text-base leading-normal">
+            <Link to="/setup">{messages.auth.firstTime}</Link>
+          </Button>
+        </div>
       </section>
       <Card className="min-h-80 [--card-spacing:--spacing(6)]">
         <CardHeader><h2 className="text-base font-medium">{text.heading}</h2></CardHeader>

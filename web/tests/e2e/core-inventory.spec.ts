@@ -1,4 +1,4 @@
-import type { Page } from '@playwright/test'
+import type { Page, Request } from '@playwright/test'
 import { messages } from '../../src/lib/messages.ts'
 import { test, expect, type Application } from './auth-fixture.ts'
 import { runInBootstrapWindow } from './bootstrap-clock.ts'
@@ -21,7 +21,8 @@ async function login(page: Page, password: string) {
 
 async function setUpOwner(page: Page, application: Application) {
   const initial = crypto.randomUUID(), replacement = crypto.randomUUID()
-  await page.goto('/setup')
+  await link(page, auth.firstTime).click()
+  await expect(page).toHaveURL(`${application.url}/setup`)
   await field(page, auth.bootstrap).fill(application.bootstrapToken)
   await field(page, auth.username).fill('owner')
   await field(page, auth.password).fill(initial)
@@ -62,6 +63,19 @@ async function createPlace(page: Page, kind: 'room' | 'box', name: string) {
 for (const quantity of [false, true]) {
   test(`sets up, places, moves and reopens ${quantity ? 'Stock' : 'a Unit'} after a real server restart`, async ({ page, application }) => {
     test.setTimeout(100_000)
+    // Check the public entry separately from the existing setup-to-move budget.
+    const entryRequests: string[] = []
+    const recordEntry = (request: Request) => {
+      const url = new URL(request.url())
+      if (url.pathname.startsWith('/api/')) entryRequests.push(`${request.method()} ${url.pathname}${url.search}`)
+    }
+    page.on('request', recordEntry)
+    await page.goto('/')
+    await expect(page.getByText(messages.connection.ok, { exact: true })).toBeVisible()
+    await expect(link(page, auth.firstTime)).toHaveAttribute('href', '/setup')
+    await noOverflow(page)
+    page.off('request', recordEntry)
+    expect(entryRequests).toEqual(['GET /api/v1/health/live'])
     let retryAt = 0, requests = 0
     page.on('request', (request) => {
       if (new URL(request.url()).pathname.startsWith('/api/v1/')) requests++
@@ -160,7 +174,9 @@ for (const quantity of [false, true]) {
     }
     await page.goto('about:blank')
     await application.restart()
-    await page.goto('/login')
+    await page.goto('/')
+    await link(page, auth.login).click()
+    await expect(page).toHaveURL(`${application.url}/login`)
     await login(page, password)
     await link(page, catalog.nav).click()
     await page.getByRole('searchbox', { name: catalog.search, exact: true }).fill(name)
