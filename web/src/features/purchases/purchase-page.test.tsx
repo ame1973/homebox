@@ -86,6 +86,22 @@ async function refresh(work: ReturnType<typeof mount>) { await act(async () => {
 function fillHeader() { fill(text.fields.merchant_name, '  Exact new merchant é 😀  '); fill(text.fields.purchased_at, purchase.purchased_at); fill(text.fields.currency, 'JPY'); fill(text.fields.receipt_note, '  Exact\nreceipt  ') }
 function fillLine(named = false) { select(text.fields.allocation, named ? 'unit' : 'none'); if (named) select(text.fields.item_unit_id, unit.id); fill(text.fields.quantity_base, named ? '1' : '1500'); fill(text.fields.paid_minor, '123'); fill(text.fields.note, '  Exact allocation é\n  ') }
 
+it('clears cached filters and ignores late list results on a delivered session change', async () => {
+  let finish!: (result: Awaited<ReturnType<typeof api.fetchPurchasesPage>>) => void
+  vi.mocked(api.fetchPurchasesPage).mockReturnValueOnce(new Promise(resolve => { finish = resolve }))
+  const { client, router } = mount('/purchases?merchant=Private', { purchaseCursors: [null] })
+  await waitFor(() => expect(api.fetchPurchasesPage).toHaveBeenCalledOnce())
+  const signal = vi.mocked(api.fetchPurchasesPage).mock.calls[0]![1]
+  act(() => { window.dispatchEvent(new StorageEvent('storage', { key: 'homebox:session-cleared', newValue: 'cleared' })) })
+  expect(signal.aborted).toBe(true)
+  await act(async () => finish({ data: [purchase], next_cursor: null }))
+  expect(screen.getByText(messages.owned.sessionClearedHelp)).toBeVisible()
+  expect(screen.queryByText(JSON.stringify(purchase.merchant_name))).toBeNull()
+  expect(client.getQueryCache().getAll()).toHaveLength(0)
+  await userEvent.setup().click(screen.getByRole('link', { name: messages.scan.signIn }))
+  expect(router.state.location.state).toEqual({ notice: 'expired', returnTo: '/purchases' })
+})
+
 it('exposes the real global list and all filter criteria without uncontracted text search or duplicate totals', async () => {
   mount('/purchases?currency=JPY&limit=1', { purchaseCursors: [null] })
   expect(await screen.findByRole('link', { name: JSON.stringify(purchase.merchant_name) })).toHaveAttribute('href', '/purchases/purchase')

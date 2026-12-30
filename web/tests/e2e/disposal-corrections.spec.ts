@@ -4,6 +4,7 @@ import type { components } from '../../src/lib/api/schema.d.ts'
 import { messages } from '../../src/lib/messages.ts'
 import { test, expect } from './auth-fixture.ts'
 import { noOverflow, provision, watchDomainWrites, writeContext } from './domain-helpers.ts'
+import { checkFinancialLogout } from './financial-session.ts'
 
 const text = messages.disposalCorrections, assetText = messages.assets
 const instant = '2026-11-07T10:00:00.123456789+08:00'
@@ -135,4 +136,17 @@ test('keeps long review and confirmation accessible at 200 percent text in both 
     await expect(confirm).toBeFocused(); await expect(confirm).toBeInViewport(); expect(await confirm.evaluate((element) => element.scrollWidth <= element.clientWidth)).toBe(true); await page.screenshot({ path: info.outputPath(`disposal-confirm-${theme}.png`) }); await page.keyboard.press('Escape'); await expect(dialog).toHaveCount(0)
   }
   await page.getByRole('link', { name: assetText.backDetail, exact: true }).click(); const leave = page.getByRole('alertdialog'); await expect(leave.getByText(text.leaveHelp, { exact: true })).toBeVisible(); await leave.getByRole('button', { name: text.stay, exact: true }).click(); await expect(input(page, text.proceeds)).toHaveValue('0'); expect(writes).toHaveLength(0)
+})
+
+test('clears disposal-corrections on confirmed cross-tab logout without replay', async ({ page, application }) => {
+  await provision(page, application)
+  const { unit } = await seed(page, application.url)
+  const writes = watchDomainWrites(page, ['/api/v1/units'])
+  await page.goto(`/assets/${unit.id}/disposal-corrections`)
+  await select(page, text.action).selectOption('void')
+  await input(page, text.reason).fill('未送出的處置更正原因')
+  await page.getByRole('button', { name: text.review, exact: true }).click()
+  await expect(page.getByRole('alertdialog')).toBeVisible()
+  await checkFinancialLogout(page, '/assets', '未送出的處置更正原因')
+  expect(writes).toHaveLength(0)
 })

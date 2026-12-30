@@ -4,6 +4,8 @@
 
 ## Browser routes and usage
 
+When a session-clear notification reaches an open purchase page, it removes the current list, detail, drafts and review dialog. The sign-in link returns to the purchase list without transferring filters, cursors or command data. A request already sent may have committed; check the purchase and its allocations before submitting anything again. See [financial session cleanup](financial-corrections.md#session-cleanup) for delivery limits.
+
 Complete administrator setup, mandatory password change and a fresh login first. Open **Purchases** in the main navigation, or **This item's purchases** from a catalog Item. Phone, tablet and desktop share all routes and capabilities below. These are browser routes, not `/api/v1` endpoints:
 
 | Browser route | Purpose |

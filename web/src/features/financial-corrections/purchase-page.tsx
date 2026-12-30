@@ -18,11 +18,16 @@ import { PurchaseError } from '@/features/purchases/purchase-error'
 import { PurchaseCorrectionEditor } from './purchase-editor'
 import { samePurchaseCorrectionSource } from './purchase-editor-model'
 import { PurchaseCorrectionReview } from './purchase-review'
+import { SessionClearBoundary } from '@/features/catalog/session-clear-boundary'
 import { useCorrectionMutation } from './use-correction-mutation'
 
 const text = messages.purchaseCorrections, purchase = messages.purchases
 
 export default function PurchaseCorrectionPage() {
+  return <SessionClearBoundary resolveReturnPath={() => '/purchases'}><PurchaseCorrectionContent /></SessionClearBoundary>
+}
+
+function PurchaseCorrectionContent() {
   const route = useLocation(), navigate = useNavigate(), client = useQueryClient(), { id = '' } = useParams()
   const online = useOnline(), [transitioning, setTransitioning] = useState(false), [targetID, setTargetID] = useState<string | null>(null), [remembered, setRemembered] = useState<PurchaseCorrectionSource>()
   const lineID = purchaseCorrectionLine(route.search), validPath = purchaseReturnPath(route.pathname + route.search) !== undefined && lineID !== undefined

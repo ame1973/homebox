@@ -9,6 +9,7 @@ import { MutationNotice, mutationControl as control } from '@/components/mutatio
 import { fetchAdmin } from '@/lib/api/auth'
 import { fetchAssetsPage } from '@/lib/api/assets'
 import { ApiError } from '@/lib/api/client'
+import { SessionClearBoundary } from '@/features/catalog/session-clear-boundary'
 import { assetListRoute, assetNavigationState, assetQuery, assetReturnPath, assetRoute, assetSummaryQuery, assetSummaryRoute } from '@/lib/asset-navigation'
 import { catalogNavigationState, catalogRoute } from '@/lib/catalog-navigation'
 import { unitRoute } from '@/lib/holding-navigation'
@@ -32,7 +33,11 @@ import { useAssetMutation } from './use-asset-mutation'
 const text = messages.assets
 export type AssetPageMode = 'list' | 'detail' | 'edit' | 'usage' | 'usage-new' | 'costs' | 'costs-new' | 'retire' | 'dispose' | 'summary'
 type View = Readonly<{ scope: 'profile'; source: AssetProfileSource }> | Readonly<{ scope: 'usage'; source: AssetUsageSource }> | Readonly<{ scope: 'costs'; source: AssetCostsSource }> | Readonly<{ scope: 'lifecycle'; source: AssetLifecycleSource }> | Readonly<{ scope: 'summary'; source: AssetDetail }>
-export default function AssetPage({ mode }: { mode: AssetPageMode }) {
+export default function AssetPage(props: { mode: AssetPageMode }) {
+  return <SessionClearBoundary resolveReturnPath={() => '/assets'}><AssetPageContent {...props} /></SessionClearBoundary>
+}
+
+function AssetPageContent({ mode }: { mode: AssetPageMode }) {
   const route = useLocation(), navigate = useNavigate(), client = useQueryClient(), { id = '' } = useParams()
   const online = useOnline(), point = mode !== 'list', formMode = ['edit', 'usage-new', 'costs-new', 'retire', 'dispose'].includes(mode)
   const [transitioning, setTransitioning] = useState(false), [remembered, setRemembered] = useState<View>()

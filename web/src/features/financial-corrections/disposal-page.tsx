@@ -8,6 +8,7 @@ import { Card, CardContent } from '@/components/ui/card'
 import { MutationNotice, mutationControl as control } from '@/components/mutation-review'
 import { fetchAdmin } from '@/lib/api/auth'
 import { ApiError } from '@/lib/api/client'
+import { SessionClearBoundary } from '@/features/catalog/session-clear-boundary'
 import { assetNavigationState, assetReturnPath, assetRoute } from '@/lib/asset-navigation'
 import { catalogNavigationState, catalogRoute } from '@/lib/catalog-navigation'
 import { unitRoute } from '@/lib/holding-navigation'
@@ -26,6 +27,10 @@ import { useCorrectionMutation } from './use-correction-mutation'
 
 const text = messages.disposalCorrections, asset = messages.assets
 export default function DisposalCorrectionPage() {
+  return <SessionClearBoundary resolveReturnPath={() => '/assets'}><DisposalCorrectionContent /></SessionClearBoundary>
+}
+
+function DisposalCorrectionContent() {
   const route = useLocation(), navigate = useNavigate(), client = useQueryClient(), { id = '' } = useParams()
   const online = useOnline(), [transitioning, setTransitioning] = useState(false), [remembered, setRemembered] = useState<DisposalCorrectionSource>()
   const validPath = assetReturnPath(route.pathname + route.search) !== undefined

@@ -1,5 +1,13 @@
 # Audited Financial Corrections
 
+## Session cleanup
+
+A delivered session-clear notification closes the current purchase or Asset view, including correction history, editors and review dialogs. It cancels outstanding reads, clears the tab's query cache and discards volatile retry keys. The sign-in link returns to the purchase or Asset list. Check current financial records and correction history before starting another command. A sent change may have completed and will not be replayed automatically.
+
+Cross-tab notification is best effort. Browser messaging or transient storage events must reach the open tab. This does not erase browser history, guarantee cleanup of suspended pages or remotely wipe a device.
+
+## Availability
+
 **Availability: all five protected financial-correction HTTP operations, stateless browser adapters, bracketed correction sources, raw form/proposal models and volatile original-key commands/controller are implemented.** Migrations 0017/0018 and the private `Purchases.CorrectLine/PageLineCorrections` and `Assets.GetDisposalRecord/CorrectDisposal/PageDisposalCorrections` services provide their authoritative decisions and authenticated history. The HTTP handlers enforce the existing protected session/Origin/CSRF/version/key boundary, strict nested JSON, original independent proofs and final SQL authorization. Verified TLS/cookie-jar tests and a compiled-server/socket contract check exercise the actual endpoints. The adapters validate complete original contexts, exact replies and independent proofs without hidden refresh or replay; strict type/runtime and private actual-SDK/Go browser tests cover them. Responsive Purchase allocation and retained-Disposal financial history/correction screens compose those boundaries.
 
 This closes an interface gap in the read-only source requirements without weakening posted-history immutability. The root OpenAPI now contains 147 operations and 178 schemas, including later Media reads, an exact-identity Unit read and two contracted MediaLink identity-write aliases, while preserving all original 103 operation identities and every version-one offline payload. Specification revision v0.9.3 is not an application release.

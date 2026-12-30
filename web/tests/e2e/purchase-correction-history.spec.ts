@@ -4,6 +4,7 @@ import type { components } from '../../src/lib/api/schema.d.ts'
 import { messages } from '../../src/lib/messages.ts'
 import { test, expect } from './auth-fixture.ts'
 import { noOverflow, provision, watchDomainWrites, writeContext } from './domain-helpers.ts'
+import { checkFinancialLogout } from './financial-session.ts'
 
 const text = messages.purchaseCorrectionHistory, purchaseText = messages.purchases
 const input = (page: Page, label: string) => page.getByLabel(new RegExp(`^${label}`))
@@ -130,5 +131,16 @@ test('keeps long exact financial history accessible at 200 percent text in both 
     expect(await amount.evaluate((element) => { const range = document.createRange(); range.setStart(element.firstChild!, 0); range.setEnd(element.firstChild!, String(Number.MAX_SAFE_INTEGER).length); return range.getClientRects().length })).toBeLessThanOrEqual(2)
     await page.screenshot({ path: info.outputPath(`purchase-history-detail-${theme}.png`) })
   }
+  expect(writes).toHaveLength(0)
+})
+
+test('clears purchase-correction-history on confirmed cross-tab logout without replay', async ({ page, application }) => {
+  await provision(page, application)
+  const { purchase, line } = await seed(page, application.url)
+  await correct(page, application.url, purchase.id, line, 'void', '採購更正歷史原因')
+  const writes = watchDomainWrites(page, ['/api/v1/purchases'])
+  await page.goto(`/purchases/${purchase.id}/line-corrections`)
+  await page.locator('details').filter({ has: page.locator('summary', { hasText: text.void }) }).locator('summary').click()
+  await checkFinancialLogout(page, '/purchases', '採購更正歷史原因')
   expect(writes).toHaveLength(0)
 })

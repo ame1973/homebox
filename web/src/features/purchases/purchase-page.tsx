@@ -16,6 +16,7 @@ import { messages } from '@/lib/messages'
 import { purchaseAllocationRoute, purchaseCorrectionHistoryRoute, purchaseCursorTrail, purchaseListRoute, purchaseNavigationState, purchaseQuery, purchaseReturnPath, purchaseRoute, purchaseSelectionRoute } from '@/lib/purchase-navigation'
 import { useOnline } from '@/lib/use-online'
 import { clearSessionQueries } from '@/features/auth/use-auth-action'
+import { SessionClearBoundary } from '@/features/catalog/session-clear-boundary'
 import { CatalogFilters } from '@/features/catalog/filters'
 import { catalogDisplay } from '@/features/catalog/display'
 import { readLocationTree } from '@/features/locations/tree'
@@ -33,7 +34,11 @@ import { usePurchaseMutation } from './use-purchase-mutation'
 const text = messages.purchases
 export type PurchaseMode = 'list' | 'create' | 'detail' | 'edit' | 'select-item' | 'allocate' | 'item'
 type View = (PurchaseDetail & { kind: 'detail' }) | (ItemPurchases & { kind: 'item' }) | (Readonly<{ purchase: Purchase }> & { kind: 'selection' }) | PurchaseAllocationContext
-export default function PurchasePage({ mode }: { mode: PurchaseMode }) {
+export default function PurchasePage(props: { mode: PurchaseMode }) {
+  return <SessionClearBoundary resolveReturnPath={() => '/purchases'}><PurchasePageContent {...props} /></SessionClearBoundary>
+}
+
+function PurchasePageContent({ mode }: { mode: PurchaseMode }) {
   const route = useLocation(), navigate = useNavigate(), client = useQueryClient(), { id = '', itemID = '' } = useParams()
   const online = useOnline(), [transitioning, setTransitioning] = useState(false), [remembered, setRemembered] = useState<View>()
   const selection = mode === 'select-item', filters = mode === 'list' || selection, point = !['list', 'create'].includes(mode)

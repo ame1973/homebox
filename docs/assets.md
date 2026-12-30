@@ -4,6 +4,8 @@
 
 ## Browser routes and usage
 
+When a session-clear notification reaches an open Asset page, it clears the displayed records, drafts and review dialog. The sign-in link returns to the Asset list without transferring filters, cursors or command data. Check the Unit and financial records after signing in: leaving a review cannot undo a request already sent. See [financial session cleanup](financial-corrections.md#session-cleanup) for delivery limits.
+
 Complete administrator setup, the mandatory password change and a fresh login first. Open **Assets** in the main navigation to browse existing profiles, or open **Asset** from an actual individual Unit's detail to inspect or explicitly enable its financial profile. Creating an Item, Unit or Purchase never enables a profile automatically. Phone, tablet and desktop share all routes and actions below. These are browser routes, not `/api/v1` endpoints; `UNIT_ID` is the actual Unit identity, including supported imported `new`/`tree` values.
 
 | Browser route | Purpose |

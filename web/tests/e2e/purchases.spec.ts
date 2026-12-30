@@ -5,6 +5,7 @@ import type { components } from '../../src/lib/api/schema.d.ts'
 import { messages } from '../../src/lib/messages.ts'
 import { test, expect } from './auth-fixture.ts'
 import { noOverflow, provision, watchDomainWrites, writeContext } from './domain-helpers.ts'
+import { checkFinancialLogout } from './financial-session.ts'
 
 const text = messages.purchases, cat = messages.catalog
 const input = (page: Page, label: string) => page.getByLabel(new RegExp(`^${label}`))
@@ -234,4 +235,16 @@ test.describe('real retained purchase collections and financial guards', () => {
     expect(writes).toHaveLength(2); expect(writes.map((request) => request.proof)).toEqual(['"1"', '"2"'])
     expect(writes.map((request) => JSON.parse(request.body ?? '{}').item_revision)).toEqual([1, 2]); await accessible(page)
   })
+})
+
+test('clears purchases on confirmed cross-tab logout without replay', async ({ page, application }) => {
+  await provision(page, application)
+  const purchase = await seedPurchase(page, application.url)
+  const writes = watch(page)
+  await page.goto(`/purchases/${purchase.id}/edit`)
+  await input(page, text.fields.receipt_note).fill('未送出的採購備註')
+  await page.getByRole('button', { name: text.review, exact: true }).click()
+  await expect(page.getByRole('alertdialog')).toBeVisible()
+  await checkFinancialLogout(page, '/purchases', '未送出的採購備註')
+  expect(writes).toHaveLength(0)
 })

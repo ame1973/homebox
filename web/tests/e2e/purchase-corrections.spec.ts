@@ -5,6 +5,7 @@ import type { components } from '../../src/lib/api/schema.d.ts'
 import { messages } from '../../src/lib/messages.ts'
 import { test, expect } from './auth-fixture.ts'
 import { noOverflow, provision, watchDomainWrites, writeContext } from './domain-helpers.ts'
+import { checkFinancialLogout } from './financial-session.ts'
 
 const text = messages.purchaseCorrections, purchaseText = messages.purchases, history = messages.purchaseCorrectionHistory, catalog = messages.catalog
 const input = (page: Page, label: string) => page.getByLabel(new RegExp(`^${label}`))
@@ -184,4 +185,17 @@ test.describe('retained body-only Line identity', () => {
     await select(page, text.action).selectOption('void'); await input(page, text.reason).fill('保留既有識別碼'); await page.getByRole('button', { name: text.review, exact: true }).click(); await confirm(page, text.confirmVoid, 'new')
     expect(writes).toHaveLength(1); expect(JSON.parse(writes[0]?.body ?? '{}')).toMatchObject({ line_id: lineID, action: 'void', replacement: null }); const entries = await (await page.request.get('/api/v1/purchases/new/line-corrections')).json(); expect(entries.data).toHaveLength(1); expect((entries.data[0] as Correction).before.id).toBe(lineID)
   })
+})
+
+test('clears purchase-corrections on confirmed cross-tab logout without replay', async ({ page, application }) => {
+  await provision(page, application)
+  const { purchase, line } = await seed(page, application.url)
+  const writes = watchDomainWrites(page, ['/api/v1/purchases'])
+  await openEditor(page, purchase.id, line.id)
+  await select(page, text.action).selectOption('void')
+  await input(page, text.reason).fill('未送出的採購更正原因')
+  await page.getByRole('button', { name: text.review, exact: true }).click()
+  await expect(page.getByRole('alertdialog')).toBeVisible()
+  await checkFinancialLogout(page, '/purchases', '未送出的採購更正原因')
+  expect(writes).toHaveLength(0)
 })

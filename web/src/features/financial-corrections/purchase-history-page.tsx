@@ -7,6 +7,7 @@ import { Button } from '@/components/ui/button'
 import { mutationControl as control } from '@/components/mutation-review'
 import { fetchAdmin } from '@/lib/api/auth'
 import { ApiError } from '@/lib/api/client'
+import { SessionClearBoundary } from '@/features/catalog/session-clear-boundary'
 import { catalogNavigationState } from '@/lib/catalog-navigation'
 import { messages } from '@/lib/messages'
 import { purchaseCorrectionRoute, purchaseNavigationState, purchaseReturnPath, purchaseRoute } from '@/lib/purchase-navigation'
@@ -33,6 +34,10 @@ function History({ source }: { source: PurchaseCorrectionHistory }) {
 }
 
 export default function PurchaseCorrectionHistoryPage() {
+  return <SessionClearBoundary resolveReturnPath={() => '/purchases'}><PurchaseCorrectionHistoryContent /></SessionClearBoundary>
+}
+
+function PurchaseCorrectionHistoryContent() {
   const route = useLocation(), navigate = useNavigate(), client = useQueryClient(), { id = '' } = useParams()
   const online = useOnline(), [remembered, setRemembered] = useState<PurchaseCorrectionHistory>()
   const validPath = purchaseReturnPath(route.pathname + route.search) !== undefined

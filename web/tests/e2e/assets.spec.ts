@@ -5,6 +5,7 @@ import type { components } from '../../src/lib/api/schema.d.ts'
 import { messages } from '../../src/lib/messages.ts'
 import { test, expect } from './auth-fixture.ts'
 import { noOverflow, provision, watchDomainWrites, writeContext } from './domain-helpers.ts'
+import { checkFinancialLogout } from './financial-session.ts'
 
 const text = messages.assets
 const input = (page: Page, label: string) => page.getByLabel(new RegExp(`^${label}`))
@@ -267,4 +268,16 @@ test.describe('complete retained Asset event review', () => {
     await input(page, text.eventSearch).fill('legacy-204'); await expect(page.getByText(new RegExp(`${text.eventID}：legacy-204`))).toBeVisible(); await page.getByRole('link', { name: text.newUsage, exact: true }).click(); await select(page, text.fields.event_type).selectOption('correction'); await select(page, text.fields.correction_of).selectOption('legacy-204'); await input(page, text.fields.delta).fill('-1'); await input(page, text.fields.occurred_at).fill(instant); await page.getByRole('button', { name: text.review, exact: true }).click(); await expect(page.getByRole('alertdialog')).toContainText('legacy-204'); await confirm(page, text.confirms['record-usage'], '/assets/new/usage', text.usage)
     await expect(page.getByText(`${text.eventCount}206`, { exact: true })).toBeVisible(); expect(writes).toHaveLength(1); expect(JSON.parse(writes[0]?.body ?? '{}')).toMatchObject({ correction_of: 'legacy-204', delta: -1 }); await accessible(page)
   })
+})
+
+test('clears assets on confirmed cross-tab logout without replay', async ({ page, application }) => {
+  await provision(page, application)
+  const { unit } = await seed(page, application.url)
+  const writes = watchDomainWrites(page, ['/api/v1/units'])
+  await page.goto(`/assets/${unit.id}/edit`)
+  await input(page, text.fields.manual_acquisition_minor).fill('73649')
+  await page.getByRole('button', { name: text.review, exact: true }).click()
+  await expect(page.getByRole('alertdialog')).toBeVisible()
+  await checkFinancialLogout(page, '/assets', '73649')
+  expect(writes).toHaveLength(0)
 })
