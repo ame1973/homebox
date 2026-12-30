@@ -90,6 +90,48 @@ test('rechecks the capture owner without losing edits and clears the album on ex
   expect(writes).toEqual([])
 })
 
+test('discards a local album when the storage recheck loses access and returns empty after login', async ({ page, application }) => {
+  await installProbe(page)
+  const password = await provision(page, application)
+  const id = await actualItem(page, application.url)
+  const route = `/photos/capture?owner_type=item&owner_id=${id}`
+  const writes = watchDomainWrites(page, ['/api/v1/media', '/api/v1/items', '/api/v1/locations', '/api/v1/units'])
+  await page.goto(route)
+  await expect(page.getByText(text.storageOff)).toBeVisible()
+  await takePhoto(page)
+  const description = page.getByRole('textbox', { name: text.description })
+  await description.fill('private local draft')
+  await page.getByRole('button', { name: text.showOutput }).click()
+  const output = page.getByRole('img', { name: text.outputImage })
+  await expect(output).toBeVisible()
+
+  // Invalidate the real session without notifying the page. The status GET must discover it.
+  expect((await page.request.post('/api/v1/auth/logout', { headers: await writeContext(page, application.url) })).status()).toBe(200)
+  const status = page.waitForResponse(reply => reply.url().endsWith('/api/v1/system/media-recovery'))
+  await page.getByRole('button', { name: text.checkStorage }).click()
+  expect((await status).status()).toBe(401)
+  await expect(page).toHaveURL(`${application.url}/login`)
+  await expect(page.getByRole('alertdialog')).toHaveCount(0)
+  await expect(description).toHaveCount(0)
+  await expect(output).toHaveCount(0)
+  const state = await page.evaluate(() => {
+    const { created, revoked } = window.__capturePageProbe
+    return { login: history.state.usr, count: created.length, cleared: created.every(url => revoked.includes(url)) }
+  })
+  expect(state).toEqual({ login: { notice: 'expired', returnTo: route }, count: 2, cleared: true })
+
+  await page.getByLabel(new RegExp(`^${messages.auth.username}`)).fill('owner')
+  await page.getByLabel(new RegExp(`^${messages.auth.password}`)).fill(password)
+  await page.getByRole('button', { name: messages.auth.login, exact: true }).click()
+  await expect(page).toHaveURL(application.url + route)
+  await expect(page.getByText(text.storageOff)).toBeVisible()
+  await expect(page.getByText(text.empty, { exact: true })).toBeVisible()
+  await expect(description).toHaveCount(0)
+  await expect(output).toHaveCount(0)
+  expect(await page.evaluate(() => window.__capturePageProbe.calls)).toBe(1)
+  expect(writes).toEqual([])
+})
+
 test('captures multiple real fake-camera frames and edits their original-pixel preview without a write', async ({ page, application }) => {
   await installProbe(page)
   await provision(page, application)
