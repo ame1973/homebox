@@ -95,7 +95,10 @@ Use two reviewed local Linux images, previous first, on a disposable test host. 
 
 ```sh
 .venv/bin/python -I tests/container_smoke.py PREVIOUS_LOCAL_IMAGE CANDIDATE_LOCAL_IMAGE
+.venv/bin/python -I tests/container_smoke.py --shell --upload PREVIOUS_LOCAL_IMAGE CANDIDATE_LOCAL_IMAGE
 ```
+
+For the second command, both images must support `HOMEBOX_MEDIA_UPLOADS=true` and the same storage layout. The drill enables uploads only in its temporary project. The previous image uploads a synthetic 64 × 48 PNG and attaches it to the quantity Item. The candidate verifies it, moves the Unit, then uploads a different 2 × 3 PNG and attaches it to the Unit's parent Item. Each upload must start unlinked. After switching back, a fresh login must see both original identities, digests, byte lengths, revisions and distinct Item links. The verifier checks the private response headers and rejects anonymous and cross-origin reads. This uses the HTTPS API, not the single-image `--browser --upload` workflow or the offline `--photo` fixture.
 
 The test resolves both images to distinct local IDs. It initializes only the previous image's test installation, writes nested inventory and restarts. On each switch it checks that the incoming image respects the running owner's lock, stops the owner, requires a successful offline `db check` with unchanged schema, and recreates the service without pulling or building. It verifies the actual image ID, health, runtime restrictions and fresh login. A separate synthetic ledger tests rejection of a newer schema. **Never edit migration records in real data.**
 

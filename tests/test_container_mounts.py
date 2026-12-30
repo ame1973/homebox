@@ -7,7 +7,7 @@ import unittest
 
 from tests.container_smoke import (
     PUBLIC_FILES, browser_item, browser_locations, check_mounts, check_replacement, check_shell_html, database_identity,
-    photo_link, placed_unit, seed_photo, shared_barcode, shell_entries, uploaded_photo, verification_delay,
+    check_uploaded_set, photo_link, placed_unit, seed_photo, shared_barcode, shell_entries, uploaded_photo, verification_delay,
 )
 
 
@@ -95,6 +95,23 @@ class BrowserItemTests(unittest.TestCase):
 
 
 class PhotoLinkTests(unittest.TestCase):
+    def test_rollback_requires_both_distinct_uploaded_originals(self):
+        first = dict(id="previous", revision=1, sha256="a" * 64, bytes=128)
+        second = dict(id="candidate", revision=1, sha256="b" * 64, bytes=80)
+        uploads = [(first, {}), (second, {})]
+        previous, candidate = dict(first, revision=2), dict(second, revision=2)
+        page = dict(data=[candidate, previous], next_cursor=None)
+        check_uploaded_set(page, uploads)
+        for rows in ([previous], [previous, previous], [previous, second], [previous, dict(candidate, bytes=81)],
+                     [previous, dict(candidate, sha256=previous["sha256"])], [candidate, previous, previous]):
+            with self.subTest(rows=rows), self.assertRaises(AssertionError):
+                check_uploaded_set(dict(page, data=rows), uploads)
+        with self.assertRaises(AssertionError):
+            check_uploaded_set(dict(page, next_cursor="more"), uploads)
+        duplicate = dict(second, sha256=first["sha256"])
+        with self.assertRaises(AssertionError):
+            check_uploaded_set(dict(page, data=[previous, dict(duplicate, revision=2)]), [(first, {}), (duplicate, {})])
+
     def test_only_one_verified_upload_can_supply_the_content_path(self):
         media = dict(id="upload-1", revision=2, sha256="a" * 64, width=64, height=48,
                      verification="verified", mime_type="image/png", bytes=128)

@@ -3,6 +3,7 @@
 
 Pass one local image, or two (previous then candidate) for a same-schema round trip.
 Use --browser --upload for a reviewed PNG upload instead of offline seeding.
+Use --upload with two images for one authenticated API upload per image.
 Use --photo only with images supporting authenticated original reads.
 Use --recovery with an absolute trusted CLI path and one matching image.
 This never uses the repository's data directory or an existing Compose project.
@@ -105,6 +106,15 @@ def reject_newer_schema(cli, env, data, schema):
         db.close()
 
 
+# Synthetic 64x48 and 2x3 images from the browser preview and capture fixtures.
+PREVIOUS_PNG = base64.b64decode(
+    "iVBORw0KGgoAAAANSUhEUgAAAEAAAAAwCAIAAAAuKetIAAAAS0lEQVR4nO3PMQ0AMAgAMHxMFyomY/LmAiVY4OFrUgONk3fVq78q"
+    "BAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBASmGmnmQw96+knMAAAAAElFTkSuQmCC", validate=True)
+CANDIDATE_PNG = base64.b64decode(
+    "iVBORw0KGgoAAAANSUhEUgAAAAIAAAADCAYAAAC56t6BAAAAHElEQVR4nAXBAQEAMAjAIHwyo9l8B5EcqnhhtB+Pawm7X97uPgAAAABJRU5ErkJggg==",
+    validate=True)
+
+
 def seed_photo(data):
     # Offline synthetic fixture only. The application—not the host path—sees
     # /data/homebox.sqlite. Do not rebind any existing object store.
@@ -114,10 +124,7 @@ def seed_photo(data):
     objects = directory / "objects"
     directory.mkdir(mode=0o700)
     objects.mkdir(mode=0o700)
-    # Same synthetic 64x48 PNG as the browser preview fixture.
-    png = base64.b64decode(
-        "iVBORw0KGgoAAAANSUhEUgAAAEAAAAAwCAIAAAAuKetIAAAAS0lEQVR4nO3PMQ0AMAgAMHxMFyomY/LmAiVY4OFrUgONk3fVq78q"
-        "BAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBASmGmnmQw96+knMAAAAAElFTkSuQmCC", validate=True)
+    png = PREVIOUS_PNG
     digest = hashlib.sha256(png).hexdigest()
     stamp = "2026-12-29T00:00:00Z"
     payload = {"id": "photo", "sha256": digest, "thumb_url": None, "width": 64, "height": 48,
@@ -332,14 +339,25 @@ def placed_unit(page, item_id, box_id, serial):
     return unit
 
 
+def check_upload(media, revision, size):
+    expect(re.fullmatch(r"[A-Za-z0-9_-]{1,128}", media["id"]) and media["id"] != "photo"
+           and media["revision"] == revision and media["verification"] == "verified" and media["mime_type"] == "image/png"
+           and (media["width"], media["height"]) == size and 0 < media["bytes"] <= 32 * 1024 * 1024
+           and re.fullmatch(r"[a-f0-9]{64}", media["sha256"]), "unexpected uploaded photo")
+
+
 def uploaded_photo(page):
     expect(page["next_cursor"] is None and len(page["data"]) == 1, "expected one uploaded photo")
     media = page["data"][0]
-    expect(re.fullmatch(r"[A-Za-z0-9_-]{1,128}", media["id"]) and media["id"] != "photo"
-           and media["revision"] == 2 and media["verification"] == "verified" and media["mime_type"] == "image/png"
-           and (media["width"], media["height"]) == (64, 48) and 0 < media["bytes"] <= 32 * 1024 * 1024
-           and re.fullmatch(r"[a-f0-9]{64}", media["sha256"]), "unexpected uploaded photo")
+    check_upload(media, 2, (64, 48))
     return media
+
+
+def check_uploaded_set(page, uploads):
+    expected = {media["id"]: dict(media, revision=2) for media, _ in uploads}
+    expect(len(expected) == len(uploads) == len({media["sha256"] for media, _ in uploads})
+           and len(page["data"]) == len(expected) and page["next_cursor"] is None
+           and {row["id"]: row for row in page["data"]} == expected, "uploaded photo set changed")
 
 
 def photo_link(page, item_id, media_revision, digest, media_id="photo"):
@@ -367,9 +385,10 @@ def browser_locations(page):
 
 
 def main(image, candidate=None, *, photo=False, recovery=None, shell=False, browser=False, upload=False):
+    pair_upload = upload and candidate is not None
     if upload:
-        expect(browser and not photo, "upload requires --browser without offline --photo seeding")
-        photo = True
+        expect((browser or pair_upload) and not photo, "upload requires a browser or two images, without --photo")
+        photo = browser  # The image pair tracks two separate API uploads below.
     if browser:
         expect(candidate is None, "browser verification requires a single matching image")
     if recovery is not None:
@@ -497,11 +516,16 @@ def main(image, candidate=None, *, photo=False, recovery=None, shell=False, brow
 
             read_wait_available = browser
 
-            def request(method, path, *, payload=None, csrf=None, revision=None, request_origin=origin, expected_status=200):
+            def request(method, path, *, payload=None, csrf=None, revision=None, request_origin=origin, expected_status=200,
+                        upload_png=None, original=None):
                 nonlocal read_wait_available
                 headers = {"Origin": request_origin}
                 body = None
-                if payload is not None:
+                if upload_png is not None:
+                    headers["Content-Type"] = "multipart/form-data; boundary=homebox-fixture"
+                    body = (b'--homebox-fixture\r\nContent-Disposition: form-data; name="file"; filename="image.png"\r\n'
+                            b'Content-Type: image/png\r\n\r\n' + upload_png + b'\r\n--homebox-fixture--\r\n')
+                elif payload is not None:
                     body = json.dumps(payload).encode()
                     headers["Content-Type"] = "application/json"
                 if csrf is not None:
@@ -525,10 +549,14 @@ def main(image, candidate=None, *, photo=False, recovery=None, shell=False, brow
                 with response:
                     raw = response.read()
                     expect(response.status == expected_status, f"{method} {path} returned {response.status}, expected {expected_status}")
-                    if path == content and expected_status == 200:
+                    if upload_png is not None:
+                        expect(response.headers.get("ETag") == '"1"' and response.headers.get("Cache-Control") == "no-store",
+                               "unexpected upload receipt headers")
+                    if (path == content or original is not None) and expected_status == 200:
+                        size, sha = (original["bytes"], original["sha256"]) if original else (byte_count, digest)
                         expect(response.headers.get("Content-Type") == "image/png" and
-                               response.headers.get("Content-Length") == str(byte_count) and len(raw) == byte_count
-                               and hashlib.sha256(raw).hexdigest() == digest and (upload or raw == png),
+                               response.headers.get("Content-Length") == str(size) and len(raw) == size
+                               and hashlib.sha256(raw).hexdigest() == sha and (upload or raw == png),
                                "unexpected original bytes or type")
                         expect(response.headers.get("Cache-Control") == "no-store" and
                                response.headers.get("X-Content-Type-Options") == "nosniff" and
@@ -540,8 +568,39 @@ def main(image, candidate=None, *, photo=False, recovery=None, shell=False, brow
             content = "/api/v1/media/photo/content"
             membership = "/api/v1/media/photo/links"
 
+            uploads = []
+
+            def verify_uploads():
+                check_uploaded_set(request("GET", "/api/v1/media"), uploads)
+                for saved, attached in uploads:
+                    base = f"/api/v1/media/{saved['id']}"
+                    row = photo_link(request("GET", base + "/links"), attached["owner_id"], 1,
+                                     saved["sha256"], saved["id"])
+                    expect(row["id"] == attached["id"], "uploaded link identity changed")
+                    request("GET", base + "/content", request_origin="https://example.invalid", expected_status=403)
+                    expect(request("GET", base + "/content", original=saved) == '"2"', "uploaded revision changed")
+
+            def upload_and_attach(owner_id, pixels, dimensions, token):
+                owner = request("GET", f"/api/v1/items/{owner_id}")
+                saved = request("POST", "/api/v1/media", csrf=token, upload_png=pixels)
+                check_upload(saved, 1, dimensions)
+                path = f"/api/v1/media/{saved['id']}/links"
+                empty = request("GET", path)
+                expect(empty["data"] == [] and empty["next_cursor"] is None, "implicit upload link")
+                attached = request("POST", path, csrf=token, revision=saved["revision"],
+                                   payload={"item_id": owner_id, "owner_revision": owner["revision"]})
+                expect(attached["owner_id"] == owner_id and attached["media_id"] == saved["id"]
+                       and attached["revision"] == 1, "unexpected upload link")
+                expect(request("GET", f"/api/v1/items/{owner_id}")["revision"] == owner["revision"] + 1,
+                       "upload link did not advance the Item once")
+                uploads.append((saved, attached))
+                verify_uploads()
+
             def require_anonymous_rejection():
                 request("GET", "/api/v1/items", expected_status=401)
+                for saved, _ in uploads:
+                    request("GET", f"/api/v1/media/{saved['id']}/content", expected_status=401)
+                    request("GET", f"/api/v1/media/{saved['id']}/links", expected_status=401)
                 if photo:
                     request("GET", content, expected_status=401)
                     request("GET", membership, expected_status=401)
@@ -580,6 +639,9 @@ def main(image, candidate=None, *, photo=False, recovery=None, shell=False, brow
                 box = request("POST", "/api/v1/locations", payload={"name": "Fixture box", "code": "BOX", "parent_id": room["id"]}, csrf=csrf, revision=room["revision"])
                 item = request("POST", "/api/v1/items", payload={"name": "Fixture item", "tracking_mode": "quantity", "unit_code": "kg", "base_unit": "g", "scale_factor": 1000}, csrf=csrf)
                 request("POST", "/api/v1/stock/receive", payload={"item_id": item["id"], "target_location_id": box["id"], "quantity_base": 1500}, csrf=csrf, revision=item["revision"])
+
+            if pair_upload:
+                upload_and_attach(item["id"], PREVIOUS_PNG, (64, 48), csrf)
 
             def restart_service():
                 run([*compose, "restart", "homebox"], env=env, timeout=90)
@@ -642,6 +704,8 @@ def main(image, candidate=None, *, photo=False, recovery=None, shell=False, brow
                 check_shell()
                 if photo:
                     verify_photo()
+                if pair_upload:
+                    verify_uploads()
 
             restart()
 
@@ -731,6 +795,8 @@ def main(image, candidate=None, *, photo=False, recovery=None, shell=False, brow
                 if photo:
                     request("GET", content, request_origin="https://example.invalid", expected_status=403)
                     verify_photo()
+                if pair_upload:
+                    verify_uploads()
                 check_shell()
                 return request("GET", "/api/v1/auth/csrf")["token"], verify_checkpoint
 
@@ -751,6 +817,8 @@ def main(image, candidate=None, *, photo=False, recovery=None, shell=False, brow
                     result = request("POST", f"/api/v1/units/{unit['id']}/move", csrf=csrf, revision=unit["revision"],
                                      payload={"target_location_id": room["id"]})
                     expect(result == moved_unit, "candidate did not move the original Unit exactly once")
+                    if pair_upload:
+                        upload_and_attach(camera["id"], CANDIDATE_PNG, (2, 3), csrf)
                 if browser:
                     browser_holdings(True, revision)
                 else:
@@ -797,7 +865,10 @@ def main(image, candidate=None, *, photo=False, recovery=None, shell=False, brow
                 print("PASS: same-image recreation, offline database check and fresh login with persistent inventory")
                 print("NOT VERIFIED: image upgrade or rollback")
             print("PASS: expected writable data and read-only TLS bind mounts, stable database inode per installation")
-            if photo:
+            if pair_upload:
+                expect(len(uploads) == 2, "expected both upload generations")
+                print("PASS: HTTPS uploads from both images, separate Item links, digests and access checks after rollback")
+            elif photo:
                 print("PASS: synthetic private PNG and Item link persisted; anonymous and cross-origin reads rejected")
             else:
                 print("NOT VERIFIED: private photo persistence (use --photo with a compatible image)")
@@ -831,7 +902,9 @@ if __name__ == "__main__":
     photo = args[:1] == ["--photo"]
     if photo:
         args = args[1:]
-    if len(args) not in (1, 2) or any(arg.startswith("-") for arg in args) or upload and (not browser or photo):
-        raise SystemExit("usage: python tests/container_smoke.py [--shell] [--browser] ([--photo] LOCAL_IMAGE [LOCAL_CANDIDATE]"
-                         " | --recovery ABSOLUTE_CLI LOCAL_IMAGE | --upload [--recovery ABSOLUTE_CLI] LOCAL_IMAGE)")
+    if (len(args) not in (1, 2) or any(arg.startswith("-") for arg in args)
+            or upload and (photo or len(args) != (1 if browser else 2))):
+        raise SystemExit("usage: python tests/container_smoke.py [--shell] ([--browser] [--photo] LOCAL_IMAGE [LOCAL_CANDIDATE]"
+                         " | [--browser] --recovery ABSOLUTE_CLI LOCAL_IMAGE | --browser --upload [--recovery ABSOLUTE_CLI] LOCAL_IMAGE"
+                         " | --upload PREVIOUS_LOCAL_IMAGE CANDIDATE_LOCAL_IMAGE)")
     main(*args, photo=photo, recovery=recovery, shell=shell, browser=browser, upload=upload)
