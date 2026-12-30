@@ -22,6 +22,8 @@
 /.claude/
 
 # Private runtime data and backups.
+.homebox-recovery/
+*.media/
 .gallerygo/
 /data/
 /backups/

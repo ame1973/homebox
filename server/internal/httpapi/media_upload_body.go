@@ -14,7 +14,7 @@ import (
 const mediaUploadBodyLimit = mediaimage.MaxInputBytes + (64 << 10)
 
 // processMediaUpload is not a route or an authorization check. Call only after
-// admission, including source authorization. The consumer must finish all work
+// admission, including authorization. The consumer must finish all work
 // with the file before returning and must not retain it or queue a background job.
 func processMediaUpload(w http.ResponseWriter, r *http.Request, requestID string, consume func([]byte, string)) {
 	withImageSlot(w, requestID, func() {

@@ -130,7 +130,7 @@ func TestArchiveEncryptedRoundTrip(t *testing.T) {
 	if result["archive_sha256"] != digest {
 		t.Fatal("incorrect ciphertext checksum")
 	}
-	scratch := filepath.Join(privateDirectory(t), ".gallerygo")
+	scratch := filepath.Join(privateDirectory(t), ".homebox-recovery")
 	if err = os.Mkdir(scratch, 0o700); err != nil {
 		t.Fatal(err)
 	}

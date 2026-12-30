@@ -107,7 +107,7 @@ def reject_newer_schema(cli, env, data, schema):
 def seed_photo(data):
     # Offline synthetic fixture only. The application—not the host path—sees
     # /data/homebox.sqlite. Do not rebind any existing object store.
-    expect(data.name == ".gallerygo", "expected a disposable private workspace")
+    expect(data.name == "private-data", "expected a disposable private workspace")
     device, inode = database_identity(data)
     directory = data / "homebox.sqlite.media"
     objects = directory / "objects"
@@ -151,7 +151,7 @@ def prepare_recovery(binary, root, source):
     # Host maintenance only. Keep the key, GnuPG home, encrypted copy and
     # read-only checkpoint outside both service mounts.
     home, keys, destination = root / "gnupg", root / "keys", root / "copy"
-    workspace = root / "restore" / ".gallerygo"
+    workspace = root / "restore" / ".homebox-recovery"
     for folder in (home, keys, destination, workspace.parent, workspace):
         folder.mkdir(mode=0o700)
     key = keys / "drill.key"
@@ -182,7 +182,7 @@ def prepare_recovery(binary, root, source):
     # Move only this stopped synthetic installation, including its snapshot
     # and first ciphertext. Recover using the copy and original digest alone.
     (root / "offline").mkdir(mode=0o700)
-    source.rename(root / "offline" / ".gallerygo")
+    source.rename(root / "offline" / "private-data")
     report = offline("prepare-drill", "--docker", "--archive", destination / "recovery.tar.gpg", "--sha256", digest,
                      "--key-file", key, "--scratch", workspace, "--confirm", "PREPARE_WRITABLE_DRILL")
     expect(all(report[field] is True for field in ("archive_verified", "unencrypted_copy_staged",
@@ -367,7 +367,7 @@ def main(image, candidate=None, *, photo=False, recovery=None, shell=False, brow
     project = "homebox-smoke-" + uuid.uuid4().hex
     with tempfile.TemporaryDirectory(prefix="homebox-container-smoke-") as directory:
         root = Path(directory)
-        data, tls = root / (".gallerygo" if photo else "data"), root / "tls"
+        data, tls = root / ("private-data" if photo else "data"), root / "tls"
         data.mkdir(mode=0o700)
         tls.mkdir(mode=0o700)
         env = os.environ.copy()

@@ -209,9 +209,14 @@ func requireSinglePrivateLink(path string, required bool) error {
 	return nil
 }
 
+func privateWorkspaceName(name string) bool {
+	// Older builds may have left plaintext checkpoints under the former name.
+	return strings.EqualFold(name, store.RecoveryWorkspaceName) || strings.EqualFold(name, ".gallerygo")
+}
+
 func insideRecoveryWorkspace(path string) bool {
 	for _, part := range strings.Split(path, string(filepath.Separator)) {
-		if strings.EqualFold(part, ".gallerygo") {
+		if privateWorkspaceName(part) {
 			return true
 		}
 	}
@@ -239,7 +244,7 @@ func inspectPublicDirectory(dir *os.File, depth int, remaining *int) (finalErr e
 			return errWebInspection
 		}
 		for _, name := range names {
-			if strings.EqualFold(name, ".gallerygo") {
+			if privateWorkspaceName(name) {
 				return errPrivateWebOverlap
 			}
 			var info unix.Stat_t

@@ -182,7 +182,7 @@ class ContainerMountTests(unittest.TestCase):
             root = Path(name)
             with self.assertRaises(AssertionError):
                 seed_photo(root)
-            data = root / ".gallerygo"
+            data = root / "private-data"
             data.mkdir(mode=0o700)
             db = data / "homebox.sqlite"
             db.write_bytes(b"fixture")

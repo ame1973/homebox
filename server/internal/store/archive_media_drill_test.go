@@ -17,7 +17,7 @@ import (
 )
 
 // Only for the small, verified synthetic fixture. The caller has consumed
-// the database member and opened fresh storage under a disposable .gallerygo.
+// the database member and opened fresh storage in a disposable recovery workspace.
 func recoverFixtureObjects(t *testing.T, reader *tar.Reader, storage *mediaStorage) {
 	t.Helper()
 	marker, err := reader.Next()

@@ -7,7 +7,7 @@ Docker is the deployment model for HomeBox. Use the same Compose service on a de
 | `HOMEBOX_DATA_DIR` | `/data` | Persistent, writable by the service UID. Holds `homebox.sqlite`, its sidecars and private application data. |
 | `HOMEBOX_TLS_DIR` | `/tls` | Read-only. Supply `fullchain.pem`, `key.pem` and `ca.pem` before starting. |
 
-The image supplies `/web`. Do not mount source photos, recovery keys or backups into the web root. Neither of the two application mounts designates a photo source. Protect original files on every host; image derivatives belong only in the owning source's `.gallerygo/` directory. This configuration does not enable uploads.
+The image supplies `/web`. Keep photos, recovery keys and backups out of the web root. HomeBox manages private media under `/data/homebox.sqlite.media` alongside the database. Preserve the entire data mount; no separate source-photo mount is required. This configuration does not enable uploads.
 
 ## Validation status
 
@@ -146,7 +146,7 @@ After recreation or [encrypted recovery](#rehearse-encrypted-recovery-in-docker)
 
 After a container restart, a fresh desktop Chromium opens `/items` and signs in without using a saved holdings URL. A search with no matches must remove the previous holdings link. An uppercase fragment of the Item name must then return the same Item ID and the independently verified post-transfer revision. The catalog must not fetch inventory until the user opens the Stock link. The drill checks a single Item-scoped inventory read, 1,000 g in the box and 500 g in the room, with no further inventory writes.
 
-With `--photo` or `--recovery`, both Stock browsers also follow **照片關聯** from the Item's holdings and explicitly preview the linked synthetic image. The test checks the original response digest, `no-store`, 64 × 48 pixel decoding, preview removal after logout in another tab and HTTP 401 on a new content request. The PNG is seeded offline in a disposable `.gallerygo`; attaching it is not an upload test.
+With `--photo` or `--recovery`, both Stock browsers also follow **照片關聯** from the Item's holdings and explicitly preview the linked synthetic image. The test checks the original response digest, `no-store`, 64 × 48 pixel decoding, preview removal after logout in another tab and HTTP 401 on a new content request. The PNG is seeded offline in a private disposable data directory; attaching it is not an upload test.
 
 The verifier compares the full Unit record with the one saved before recreation or recovery. A fresh desktop Chromium signs in at `/scan`, chooses **用個體代碼或序號查詢** and submits the complete serial in a single lookup body. It must find exactly one serial match and open the same Unit, showing the original asset code, serial and box.
 
@@ -174,7 +174,7 @@ With a local image that supports authenticated original reads, opt into the phot
 .venv/bin/python -I tests/container_smoke.py --photo UNIQUE_LOCAL_IMAGE_TAG
 ```
 
-The test mounts a new disposable `.gallerygo` directory at `/data`. It seeds one synthetic PNG and its metadata offline, then creates an Item link through authenticated HTTPS. It checks anonymous rejection, cross-origin rejection, link identity, revisions, full image bytes, digest and private response headers. It repeats authorized reads after restart and after recreation with fresh login. The fixture requires a local bind mount exposing the same database device and inode to the host and container. Never generate or replace ownership markers in an existing installation. This is a test of retained content, not an upload or a procedure for importing photos.
+The test mounts a new disposable private data directory at `/data`. It seeds one synthetic PNG and its metadata offline, then creates an Item link through authenticated HTTPS. It checks anonymous rejection, cross-origin rejection, link identity, revisions, full image bytes, digest and private response headers. It repeats authorized reads after restart and after recreation with fresh login. The fixture requires a local bind mount exposing the same database device and inode to the host and container. Never generate or replace ownership markers in an existing installation. This is a test of retained content, not an upload or a procedure for importing photos.
 
 On 2026-12-29 the single-image photo drill passed on the same development engine using the `ecf3369` runtime described above. The separate two-image rollback drill ran without the photo fixture. Neither test proves recovery on another host or automatic rebinding after moving a database.
 
@@ -182,7 +182,7 @@ The test creates a random Compose project and private temporary directories with
 
 ### Rehearse encrypted recovery in Docker
 
-Use a separate disposable Compose project, a matching local image and offline CLI, and a private loopback HTTPS origin. Do not reuse a live project, origin, data directory, browser profile or TLS directory. Follow the [writable drill prerequisites](database.md#prepare-a-writable-recovery-drill) including the empty private `.gallerygo` workspace, 64 MiB database limit, space checks and separately trusted ciphertext digest. With GnuPG on the maintenance host, run as the same non-root UID used by Compose:
+Use a separate disposable Compose project, a matching local image and offline CLI, and a private loopback HTTPS origin. Do not reuse a live project, origin, data directory, browser profile or TLS directory. Follow the [writable drill prerequisites](database.md#prepare-a-writable-recovery-drill) including the empty private `.homebox-recovery` workspace, 64 MiB database limit, space checks and separately trusted ciphertext digest. With GnuPG on the maintenance host, run as the same non-root UID used by Compose:
 
 ```sh
 ./bin/homebox db prepare-drill --docker --archive "$ARCHIVE" --sha256 "$EXPECTED_SHA256" \

@@ -176,10 +176,10 @@ func TestServeRejectsPrivateDatabaseAndMediaWebOverlap(t *testing.T) {
 }
 
 func TestServeRejectsRecoveryWorkspaceOverlap(t *testing.T) {
-	for _, scenario := range []string{"workspace root", "inside workspace", "resolved alias", "configured alias", "nested workspace", "reserved link", "mixed case"} {
+	for _, scenario := range []string{"workspace root", "inside workspace", "resolved alias", "configured alias", "nested workspace", "reserved link", "mixed case", "legacy workspace"} {
 		t.Run(scenario, func(t *testing.T) {
 			database, web := serverFixture(t)
-			workspace := filepath.Join(filepath.Dir(database), ".gallerygo")
+			workspace := filepath.Join(filepath.Dir(database), ".homebox-recovery")
 			switch scenario {
 			case "workspace root", "inside workspace", "resolved alias":
 				web = workspace
@@ -208,16 +208,20 @@ func TestServeRejectsRecoveryWorkspaceOverlap(t *testing.T) {
 					t.Fatal(err)
 				}
 				web = alias
+			case "legacy workspace":
+				if err := os.Mkdir(filepath.Join(web, ".gallerygo"), 0o700); err != nil {
+					t.Fatal(err)
+				}
 			case "mixed case":
-				if err := os.Mkdir(filepath.Join(web, ".GalleryGo"), 0o700); err != nil {
+				if err := os.Mkdir(filepath.Join(web, ".HomeBox-Recovery"), 0o700); err != nil {
 					t.Fatal(err)
 				}
 			case "nested workspace":
-				if err := os.MkdirAll(filepath.Join(web, "assets", "photos", ".gallerygo", "recovered"), 0o700); err != nil {
+				if err := os.MkdirAll(filepath.Join(web, "assets", "photos", ".homebox-recovery", "recovered"), 0o700); err != nil {
 					t.Fatal(err)
 				}
 			case "reserved link":
-				if err := os.Symlink(workspace, filepath.Join(web, ".gallerygo")); err != nil {
+				if err := os.Symlink(workspace, filepath.Join(web, ".homebox-recovery")); err != nil {
 					t.Fatal(err)
 				}
 			}
@@ -338,10 +342,10 @@ func TestServeRejectsPrivateBackupAndTLSKeyWebAliases(t *testing.T) {
 
 func TestServeAllowsSeparatedSiblingPathsWithSimilarNames(t *testing.T) {
 	database, web := serverFixture(t)
-	if err := os.MkdirAll(filepath.Join(filepath.Dir(web), ".gallerygo", "recovered"), 0o700); err != nil {
+	if err := os.MkdirAll(filepath.Join(filepath.Dir(web), ".homebox-recovery", "recovered"), 0o700); err != nil {
 		t.Fatal(err)
 	}
-	if err := os.Mkdir(filepath.Join(web, ".gallerygo-public"), 0o700); err != nil {
+	if err := os.Mkdir(filepath.Join(web, ".homebox-recovery-public"), 0o700); err != nil {
 		t.Fatal(err)
 	}
 	parent := filepath.Join(filepath.Dir(database), "web-private")

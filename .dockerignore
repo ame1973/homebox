@@ -46,6 +46,8 @@
 **/testdata/**
 **/*.sqlite*
 **/*.tar.gpg
+**/.homebox-recovery/**
+**/*.media/**
 **/.gallerygo/**
 **/*.db
 **/*.db-*

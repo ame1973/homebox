@@ -30,7 +30,7 @@ func verifyArchiveCommand(ctx context.Context, verb string, args []string, stdou
 	archive := flags.String("archive", "", "Private encrypted recovery set")
 	digest := flags.String("sha256", "", "Trusted archive_sha256 saved separately at creation")
 	keyFile := flags.String("key-file", "", "Separate private archive key file")
-	scratch := flags.String("scratch", "", "Empty private .gallerygo in a disposable local source")
+	scratch := flags.String("scratch", "", "Empty private directory named "+store.RecoveryWorkspaceName+" in a disposable workspace")
 	var rehearse, docker bool
 	if drill {
 		flags.BoolVar(&docker, "docker", false, "Bind new drill media to the Compose database at /data/homebox.sqlite")

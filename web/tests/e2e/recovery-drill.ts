@@ -6,13 +6,13 @@ import { join } from 'node:path'
 // Only the stopped per-test store is eligible. No user-supplied paths, key,
 // HTTP test endpoints or real media are used by this browser drill.
 export function prepareBrowserDrill(binary: string, directory: string, privateMedia: boolean) {
-  const source = privateMedia ? join(directory, '.gallerygo') : directory
+  const source = privateMedia ? join(directory, 'private-data') : directory
   const home = mkdtempSync(join(directory, 'gnupg-'))
   const key = join(mkdtempSync(join(directory, 'key-')), 'drill.key')
   const objects = privateMedia ? join(source, 'homebox.sqlite.media', 'objects') : mkdtempSync(join(directory, 'empty-objects-'))
   const expectedMedia = (report: Record<string, unknown>) => report.original_references === (privateMedia ? 1 : 0) &&
     report.owner_links === (privateMedia ? 3 : 0) && report.thumbnail_references === 0
-  const workspace = join(mkdtempSync(join(directory, 'restore-')), '.gallerygo')
+  const workspace = join(mkdtempSync(join(directory, 'restore-')), '.homebox-recovery')
   mkdirSync(workspace, { mode: 0o700 })
   writeFileSync(key, randomBytes(32).toString('hex'), { flag: 'wx', mode: 0o600 })
   function run(verb: string, ...args: string[]): Record<string, unknown> {
@@ -36,7 +36,7 @@ export function prepareBrowserDrill(binary: string, directory: string, privateMe
     // object paths must be absent before reading the local ciphertext copy.
     returned = join(mkdtempSync(join(directory, 'copy-')), 'returned.tar.gpg')
     copyFileSync(archive.archive_path, returned, constants.COPYFILE_EXCL)
-    renameSync(source, join(mkdtempSync(join(directory, 'offline-')), '.gallerygo'))
+    renameSync(source, join(mkdtempSync(join(directory, 'offline-')), 'private-data'))
   }
   const drill = run('prepare-drill', '--archive', returned, '--sha256', archive.archive_sha256, '--key-file', key,
     '--scratch', workspace, '--confirm', 'PREPARE_WRITABLE_DRILL')

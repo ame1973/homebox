@@ -13,8 +13,8 @@ func snapshotMediaFixture(t *testing.T) (DatabaseSnapshot, string, retainedMedia
 	t.Helper()
 	ctx := t.Context()
 	fixture, _ := inventoryFixture(t)
-	// Keep all synthetic image output inside the disposable source tree.
-	root := filepath.Join(privateTempDir(t), ".gallerygo")
+	// Keep all synthetic image output inside the disposable data directory.
+	root := filepath.Join(privateTempDir(t), "private-data")
 	if err := os.Mkdir(root, 0o700); err != nil {
 		t.Fatal(err)
 	}

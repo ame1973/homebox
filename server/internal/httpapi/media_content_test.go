@@ -25,7 +25,7 @@ import (
 	"homebox/internal/store"
 )
 
-// Exercise the internal handoff only in the disposable .gallerygo fixture.
+// Exercise the internal handoff only in the disposable private fixture.
 // Starting the managed service must not enable a public upload route.
 func stageLinkedWebP(t *testing.T, handler http.Handler, files *store.MediaFiles, cookie *http.Cookie, csrf string) (store.Media, store.MediaLink) {
 	t.Helper()

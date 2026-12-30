@@ -19,6 +19,9 @@ import (
 	"golang.org/x/sys/unix"
 )
 
+// RecoveryWorkspaceName is reserved for offline recovery, not normal media storage.
+const RecoveryWorkspaceName = ".homebox-recovery"
+
 const (
 	maxArchiveBytes    = 64 << 30
 	maxArchiveObjects  = 65536
@@ -58,7 +61,7 @@ func processRecoveryArchive(ctx context.Context, path, digest, scratch string, d
 	if err := ctx.Err(); err != nil {
 		return report, err
 	}
-	if !validMediaDigest(digest) || filepath.Base(scratch) != ".gallerygo" {
+	if !validMediaDigest(digest) || filepath.Base(scratch) != RecoveryWorkspaceName {
 		return report, ErrUnsafePath
 	}
 	scratch, err := filepath.Abs(scratch)

@@ -20,7 +20,7 @@ import (
 
 func archiveScratch(t *testing.T) string {
 	t.Helper()
-	dir := filepath.Join(privateTempDir(t), ".gallerygo")
+	dir := filepath.Join(privateTempDir(t), ".homebox-recovery")
 	if err := os.Mkdir(dir, 0o700); err != nil {
 		t.Fatal(err)
 	}
@@ -60,7 +60,7 @@ func TestVerifyArchiveRequiresPinnedInputAndPrivateScratch(t *testing.T) {
 	if err := os.Symlink(path, path+".alias"); err != nil {
 		t.Fatal(err)
 	}
-	alias := filepath.Join(privateTempDir(t), ".gallerygo")
+	alias := filepath.Join(privateTempDir(t), ".homebox-recovery")
 	if err := os.Symlink(scratch, alias); err != nil {
 		t.Fatal(err)
 	}

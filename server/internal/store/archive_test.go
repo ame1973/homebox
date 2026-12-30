@@ -79,7 +79,7 @@ func TestArchiveReferencedMediaAndDatabase(t *testing.T) {
 	if len(files) != len(manifest.Files)+2 || files["objects/"+extra] != nil || len(files["objects/"+unowned.storageKey]) == 0 || len(files["objects/sha256-"+unowned.thumbnail.SHA256]) == 0 {
 		t.Fatal("wrong archive membership")
 	}
-	root := filepath.Join(privateTempDir(t), ".gallerygo")
+	root := filepath.Join(privateTempDir(t), "private-data")
 	if err := os.MkdirAll(filepath.Join(root, "objects"), 0o700); err != nil {
 		t.Fatal(err)
 	}

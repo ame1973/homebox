@@ -22,7 +22,7 @@ const recoveryStatusPath = "/api/v1/system/media-recovery"
 
 func recoveryHTTPFixture(t *testing.T, start bool) (*store.Store, *store.Auth, *store.MediaFiles, *http.Cookie, string, string) {
 	t.Helper()
-	directory := filepath.Join(t.TempDir(), ".gallerygo")
+	directory := filepath.Join(t.TempDir(), "private-data")
 	if err := os.Mkdir(directory, 0o700); err != nil {
 		t.Fatal(err)
 	}

@@ -24,7 +24,7 @@ export const test = base.extend<{ application: Application; applicationDatabaseF
   }, { scope: 'worker' }],
   application: async ({ homeboxBinary, applicationWebDirectory, applicationDatabaseFixture }, provideFixture) => {
     const directory = mkdtempSync(join(tmpdir(), 'homebox-auth-browser-'))
-    const source = applicationDatabaseFixture?.privateMedia ? join(directory, '.gallerygo') : directory
+    const source = applicationDatabaseFixture?.privateMedia ? join(directory, 'private-data') : directory
     const original = join(source, 'homebox.sqlite')
     let database = original
     const tokenFile = join(directory, 'bootstrap.token')
