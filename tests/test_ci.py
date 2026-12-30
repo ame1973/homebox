@@ -78,6 +78,30 @@ class CIConfigurationTests(unittest.TestCase):
             pure_target.group(1),
         )
 
+    def test_daily_backend_check_selects_real_core_journeys_but_not_snapshot_scale(self):
+        makefile = (ROOT / "Makefile").read_text()
+        target = re.search(r"(?m)^test-go-core:\n((?:\t[^\n]+\n)+)", makefile)
+        self.assertIsNotNone(target)
+        recipe = target.group(1)
+        self.assertIn("HOMEBOX_TEST_ARCHIVE_CLI=1", recipe)
+        self.assertIn("-race -p=1 -parallel=1 -count=1 -timeout=5m", recipe)
+        selection = re.search(r"-run '([^']+)'", recipe)
+        self.assertIsNotNone(selection)
+        pattern = re.compile(selection.group(1))
+        for package, journeys in {
+            "cmd/homebox": ["TestArchiveEncryptedRoundTrip"],
+            "internal/httpapi": ["TestHoldingsHTTPAllThirteenOperationsThroughVerifiedTLSAndFreshSession",
+                                 "TestBarcodeSearchHTTPThroughVerifiedTLS", "TestUnitIdentifiersHTTPThroughVerifiedTLS",
+                                 "TestMediaContentThroughTLSAfterReopen"],
+            "internal/store": ["TestVerifyArchiveMediaCLI"],
+        }.items():
+            self.assertIn("./" + package, recipe)
+            tests = {name for path in (ROOT / "server" / package).glob("*_test.go")
+                     for name in re.findall(r"(?m)^func (Test\w+)\(", path.read_text()) if pattern.search(name)}
+            for name in journeys:
+                self.assertIn(name, tests)
+            self.assertNotIn("TestCreateSyncSnapshotScaleFiveThousandItemsFifteenThousandMedia", tests)
+
     def test_frontend_dependencies_are_exact_and_have_no_lifecycle_scripts(self):
         import json
         package = json.loads((ROOT / "web/package.json").read_text())

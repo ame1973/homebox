@@ -11,6 +11,16 @@ test: test-contracts test-go test-web
 test-contracts:
 	uv run --frozen python -m unittest discover -s tests -v
 
+# Daily development check only. The full test-go and test-go-pure targets
+# below remain independent and include the large snapshot fixture.
+.PHONY: test-go-core
+test-go-core:
+	@test -x /usr/bin/gpg || { echo 'The synthetic recovery drill requires /usr/bin/gpg.' >&2; exit 1; }
+	GOMAXPROCS=2 GOTOOLCHAIN=local GOPROXY=off HOMEBOX_TEST_ARCHIVE_CLI=1 \
+		go -C server test -mod=readonly -race -p=1 -parallel=1 -count=1 -timeout=5m \
+		-run '^Test(HTTPLogin|AuthError|LocationHTTP|LocationContentsHTTP|LocationSummaryHTTP|Inventory|HoldingsHTTP|BarcodeSearch|UnitIdentifiersHTTP|UnitLookupHTTP|MediaContent|MediaRecoveryStatusHTTP|MediaUpload|VerifyArchive|DrillMember|Snapshot|Archive|CopyArchive|StageArchive)' \
+		./cmd/homebox ./internal/httpapi ./internal/store
+
 # Keep package processes separate and partition Store cases without disabling
 # in-package parallelism; run the large fixture in its own bounded race phase.
 test-go:
