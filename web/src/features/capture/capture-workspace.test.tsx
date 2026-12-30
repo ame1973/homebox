@@ -382,13 +382,22 @@ it('stops before switching cameras and closes the replacement on request', async
   expect(createURL).not.toHaveBeenCalled()
 })
 
-it('maps permission failures without exposing raw browser diagnostics', async () => {
-  acquire.mockRejectedValueOnce(new DOMException('private camera identifier', 'NotAllowedError'))
+it.each(['NotAllowedError', 'NotFoundError'] as const)('offers the existing file picker only by explicit gesture after %s', async name => {
+  acquire.mockRejectedValueOnce(new DOMException('private camera identifier', name))
   mount()
-  await userEvent.setup().click(screen.getByRole('button', { name: camera.cameraStart }))
-  expect(await screen.findByRole('alert')).toHaveTextContent(camera.cameraErrors['permission-denied'])
-  expect(screen.queryByText('private camera identifier')).not.toBeInTheDocument()
+  const user = userEvent.setup(), input = screen.getByLabelText(text.fileInput)
+  const choose = vi.fn()
+  input.addEventListener('click', choose)
+  expect(screen.queryByRole('button', { name: text.fileFallback })).not.toBeInTheDocument()
+  await user.click(screen.getByRole('button', { name: camera.cameraStart }))
+  expect(await screen.findByRole('alert')).toHaveTextContent(camera.cameraErrors[name === 'NotAllowedError' ? 'permission-denied' : 'not-found'])
+  expect(document.body).not.toHaveTextContent('private camera identifier')
   expect(screen.getByRole('button', { name: camera.cameraStart })).toBeEnabled()
+  expect(choose).not.toHaveBeenCalled()
+  await user.click(screen.getByRole('button', { name: text.fileFallback }))
+  expect(choose).toHaveBeenCalledOnce()
+  expect(input).toHaveFocus()
+  expect(acquire).toHaveBeenCalledOnce()
   expect(createURL).not.toHaveBeenCalled()
 })
 

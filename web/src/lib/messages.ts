@@ -353,7 +353,7 @@ export const messages = {
     saveRate: '請求過於頻繁，請稍後再試。', stale: '照片或關聯對象已變更。請重新核對最新資料後再決定是否新增關聯。',
     stopWaiting: '停止等候', busyService: '照片服務暫時無法處理，請稍後再試，或查看照片復原狀態。', saveError: '無法完成這個步驟。請核對資料和網路連線後再試。',
     outputFailed: '無法產生輸出預覽，暫存照片仍可編輯。', outputTimeout: '輸出預覽逾時。請重新載入後再試；重新載入會清除暫存照片。',
-    fileTitle: '備用：選擇圖片檔案', fileInput: '選擇圖片檔案',
+    fileTitle: '備用：選擇圖片檔案', fileInput: '選擇圖片檔案', fileFallback: '改用檔案選擇',
     fileHelp: '可選 JPEG、PNG 或靜態 WebP，每檔最多 32 MiB；寬高各不超過 16,384 像素，總計不超過 6,400 萬像素。一次可選多張。',
     fileQuality: '選取後會在本機重新編碼並移除原始 EXIF。JPEG 會壓縮，色彩設定或高位元精度可能改變；透明度以瀏覽器畫布精度保留。選擇檔案不會自動上傳。',
     fileProcessing: '正在處理圖片', fileCancel: '取消圖片處理', fileCancelled: '已取消圖片處理；先前加入的照片仍在本頁。', filesAdded: '已加入暫存照片：',

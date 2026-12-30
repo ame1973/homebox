@@ -64,6 +64,61 @@ test('a healthy recovery snapshot does not override a disabled upload route', as
 
 test.describe('reviewed capture', () => {
   test.use({ mediaUploads: true })
+
+  test('falls back to the file picker after camera denial and reopens the reviewed photo after restart', async ({ page, application }) => {
+    await provision(page, application)
+    const item = await page.request.post('/api/v1/items', { headers: await writeContext(page, application.url), data: { name: '相機備援測試' } })
+    expect(item.status()).toBe(200)
+    const { id } = await item.json()
+    const scope = `?owner_type=item&owner_id=${id}`
+    // Restrict this document only; do not replace getUserMedia or the upload service.
+    await page.route(url => url.pathname === '/photos/capture', async route => {
+      const response = await route.fetch()
+      await route.fulfill({ response, headers: { ...response.headers(), 'permissions-policy': 'camera=()' } })
+    })
+    const writes: string[] = []
+    let choosers = 0
+    page.on('filechooser', () => { choosers++ })
+    page.on('request', request => {
+      const path = new URL(request.url()).pathname
+      if (path.startsWith('/api/v1/media') && request.method() !== 'GET') writes.push(path)
+    })
+    await page.goto(`/photos/capture${scope}`)
+    await button(page, messages.scan.cameraStart).click()
+    await expect(page.getByText(messages.scan.cameraErrors['permission-denied'])).toBeVisible()
+    await expect(page.getByLabel(messages.scan.cameraVideo)).toHaveCount(0)
+    await noOverflow(page)
+    expect(choosers).toBe(0)
+    const chooser = page.waitForEvent('filechooser')
+    await button(page, text.fileFallback).click()
+    await (await chooser).setFiles({ name: 'private.png', mimeType: 'image/png', buffer: png })
+    const description = '選檔備援照片'
+    await page.getByRole('textbox', { name: text.description }).fill(description)
+    await button(page, text.showOutput).click()
+    await button(page, text.prepareSave).click()
+    await expect(page.getByRole('region', { name: text.uploadTitle })).toContainText(JSON.stringify(id))
+    expect(writes).toHaveLength(0)
+    await button(page, text.confirmUpload).click()
+    await button(page, text.reviewLink).click()
+    await expect(page.getByRole('region', { name: media.attachReviewTitle })).toContainText(JSON.stringify(id))
+    expect(writes).toEqual(['/api/v1/media'])
+    const pending = page.waitForResponse(reply => reply.request().method() === 'POST' && reply.url().endsWith('/links'))
+    await button(page, media.confirmAttach).click()
+    const link = await (await pending).json()
+    expect(link).toMatchObject({ owner_type: 'item', owner_id: id, description })
+    await expect(page.getByText(text.linked)).toBeVisible()
+    await page.goto('about:blank')
+    await application.restart()
+    await page.goto(`/photos${scope}`)
+    const content = page.waitForResponse(reply => reply.url().endsWith(`/api/v1/media/${link.media_id}/content`))
+    await button(page, `${media.preview} ${JSON.stringify(link.id)}`).click()
+    expect((await content).status()).toBe(200)
+    const image = page.getByRole('img', { name: description })
+    expect(await image.evaluate(async (img: HTMLImageElement) => { await img.decode(); return [img.naturalWidth, img.naturalHeight] })).toEqual([2, 3])
+    expect(choosers).toBe(1)
+    expect(writes).toEqual(['/api/v1/media', `/api/v1/media/${link.media_id}/links`])
+  })
+
   for (const kind of ['unit', 'location'] as const) test(`saves to the exact ${kind} and reopens from its detail page without linking related owners`, async ({ page, application }) => {
     await provision(page, application)
     async function create(path: string, data: object, revision?: number) {

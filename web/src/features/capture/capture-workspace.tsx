@@ -71,6 +71,14 @@ export function CaptureWorkspace({ active, target }: { active: boolean; target?:
   const size = selected && photoDisplaySize(selected.geometry)
   const crop = selectedID === undefined ? emptyCrop() : crops[selectedID] ?? emptyCrop()
   const locked = capturing || !!fileProgress || camera.status === 'active' || camera.status === 'requesting'
+  const fileDisabled = locked || album.photos.length >= maxCapturePhotos || fileTimedOut
+
+  function openFilePicker() {
+    const input = fileInput.current
+    if (!input || input.disabled || !enabled.current || document.visibilityState !== 'visible') return
+    input.focus()
+    input.click()
+  }
 
   const cancelPending = useCallback(() => {
     generation.current++
@@ -349,6 +357,8 @@ export function CaptureWorkspace({ active, target }: { active: boolean; target?:
         <div ref={cameraControls} className="flex flex-wrap gap-2">
           {camera.status === 'idle' || camera.status === 'error' ? <Button ref={startButton} type="button" disabled={album.photos.length >= maxCapturePhotos || timedOut || !!fileProgress} className={`${control} gap-2`} onClick={() => start(null)}><Camera aria-hidden="true" />{cameraText.cameraStart}</Button>
             : <Button type="button" variant="outline" className={control} onClick={stop}>{cameraText.cameraStop}</Button>}
+          {camera.status === 'error' && <Button type="button" variant="outline" className={control} disabled={fileDisabled}
+            aria-describedby="capture-file-help capture-file-quality" onClick={openFilePicker}>{text.fileFallback}</Button>}
           {camera.status === 'active' && <><Button type="button" disabled={capturing || timedOut || playbackError} className={control} onClick={() => { void capture() }}>{text.take}</Button>
             <Button type="button" variant="outline" disabled={capturing} className={`${control} gap-2`} onClick={switchCamera}><SwitchCamera aria-hidden="true" />{cameraText.cameraSwitch}</Button></>}
         </div>
@@ -358,7 +368,7 @@ export function CaptureWorkspace({ active, target }: { active: boolean; target?:
           <p id="capture-file-quality" className="text-sm leading-relaxed">{text.fileQuality}</p>
           <label htmlFor="capture-file-input" className="block text-base font-medium">{text.fileInput}</label>
           <Input ref={fileInput} id="capture-file-input" type="file" accept="image/jpeg,image/png,image/webp" multiple
-            disabled={locked || album.photos.length >= maxCapturePhotos || fileTimedOut} onChange={chooseFiles}
+            disabled={fileDisabled} onChange={chooseFiles}
             aria-describedby={`capture-file-help capture-file-quality${fileError ? ' capture-file-error' : ''}`}
             aria-invalid={!!fileError} className="h-auto min-h-12 max-w-full py-2 text-[0px]! file:mr-0 file:h-auto file:min-h-10 file:max-w-full file:whitespace-normal file:text-base" />
           {fileProgress && <div className="flex flex-wrap items-center gap-3"><p role="status" className="text-sm">{text.fileProcessing} {fileProgress.current} / {fileProgress.total}</p>
