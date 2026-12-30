@@ -102,6 +102,14 @@ class CIConfigurationTests(unittest.TestCase):
                 self.assertIn(name, tests)
             self.assertNotIn("TestCreateSyncSnapshotScaleFiveThousandItemsFifteenThousandMedia", tests)
 
+    def test_frontend_ci_keeps_browser_diagnostics_out_of_uploaded_evidence(self):
+        workflow = yaml.safe_load((ROOT / ".github/workflows/ci.yml").read_text())
+        steps = workflow["jobs"]["frontend"]["steps"]
+        uploads = [step["with"]["path"] for step in steps if step.get("uses", "").startswith("actions/upload-artifact@")]
+        self.assertEqual(["web/coverage/lcov.info"], uploads)
+        self.assertIn("npm --prefix web run test:e2e -- --reporter=./scripts/ci-reporter.mjs",
+                      [step.get("run") for step in steps])
+
     def test_frontend_dependencies_are_exact_and_have_no_lifecycle_scripts(self):
         import json
         package = json.loads((ROOT / "web/package.json").read_text())

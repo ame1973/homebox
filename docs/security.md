@@ -86,4 +86,6 @@ These are startup checks for known paths, not a complete audit of all files the 
 
 Never put credentials, CSRF tokens, or provider secrets in browser persistent storage, URLs, QR labels, or logs. Browser offline data is disposable plaintext from the unlocked-device threat-model perspective, not a backup or remotely erasable vault.
 
+CI uploads only `web/coverage/lcov.info` as frontend evidence. The browser reporter logs attempt counts, the overall outcome and unexpected results by spec file and line, not assertion text, test titles, worker output or attachments. Reproduce failures locally with the same locked dependencies. Treat local Playwright reports, screenshots, traces and failure contexts as private even with synthetic fixtures. Do not attach them to issues or commits. This reporter does not sanitize output from other tools or replace safe logging in application and test code.
+
 Frontend runtime and development dependency audits are separate; current tooling advisories and audit commands are documented in [Web Client](../web/README.md). Do not replace a failed compatibility check with a forced dependency override.
