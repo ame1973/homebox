@@ -2,6 +2,7 @@ import { describe, expect, it } from 'vitest'
 import BarcodeFormat from '@zxing/library/esm/core/BarcodeFormat'
 import EncodeHintType from '@zxing/library/esm/core/EncodeHintType'
 import QRCodeWriter from '@zxing/library/esm/core/qrcode/QRCodeWriter'
+import { decodeRoomLabel } from '../../tests/container-qr'
 import { decodeZXing } from './scan-zxing-core'
 import { encodeQRLabel } from './qr-label-encode'
 
@@ -95,6 +96,27 @@ describe('ZXing pixel decoder', () => {
       { format: 'EAN_13', rawValue: '0042100005264' }, { format: 'UPC_A', rawValue: '042100005264' },
       { format: 'QR_CODE', rawValue: qr.target.url },
     ])
+  })
+
+  // These fixed labels reproduce first-direction checksum and finder misses.
+  it.each([34, 209, 237])('reads the same room label in the camera worker and Compose verifier (%i)', index => {
+    const origin = `https://127.0.0.1:${42000 + index}`
+    const id = `62aca93f-e021-426f-86d9-${String(index).padStart(12, '0')}`
+    const qr = encodeQRLabel('location', id, origin)
+    const width = qr.size * 4, pixels = new Uint8ClampedArray(width * width)
+    for (let y = 0; y < width; y++) for (let x = 0; x < width; x++) {
+      pixels[y * width + x] = qr.modules[Math.floor(y / 4) * qr.size + Math.floor(x / 4)] ? 0 : 255
+    }
+    const rawValue = `${origin}/l/${id}`
+    expect(decodeZXing(pixels, width, width, ['QR_CODE'])).toEqual([{ format: 'QR_CODE', rawValue }])
+    expect(decodeRoomLabel(pixels, width)).toBe(rawValue)
+  })
+
+  it('rejects blank and incomplete room labels instead of supplying an expected address', () => {
+    const blank = new Uint8ClampedArray(164 * 164).fill(255)
+    expect(() => decodeRoomLabel(blank, 164)).toThrow()
+    expect(() => decodeRoomLabel(blank.subarray(1), 164)).toThrow('Invalid label raster')
+    expect(() => decodeRoomLabel(blank, 741)).toThrow('Invalid label raster')
   })
 
   it('decodes a QR raster, retaining exact Unicode and query text', () => {

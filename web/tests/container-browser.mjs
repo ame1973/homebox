@@ -4,7 +4,7 @@ import assert from 'node:assert/strict'
 import { createHash, X509Certificate } from 'node:crypto'
 import { readFileSync } from 'node:fs'
 import { chromium, expect } from '@playwright/test'
-import { BinaryBitmap, HybridBinarizer, QRCodeReader, RGBLuminanceSource } from '@zxing/library'
+import { decodeRoomLabel } from './container-qr.ts'
 import { unitLookup } from '../src/features/scan/unit-lookup-messages.ts'
 import { messages } from '../src/lib/messages.ts'
 import { runInBootstrapWindow } from './e2e/bootstrap-clock.ts'
@@ -628,8 +628,7 @@ async function makeRoomLabel(page, origin, room) {
       return { width, pixels: Array.from({ length: width * width }, (_, i) => rgba[i * 4]) }
     } finally { URL.revokeObjectURL(url) }
   })
-  const source = new RGBLuminanceSource(new Uint8ClampedArray(pixels), width, width)
-  const decoded = new QRCodeReader().decode(new BinaryBitmap(new HybridBinarizer(source))).getText()
+  const decoded = decodeRoomLabel(new Uint8ClampedArray(pixels), width)
   assert.equal(decoded, `${origin}/l/${room}`)
   await expect(page.getByText(decoded, { exact: true })).toBeVisible()
   return decoded
